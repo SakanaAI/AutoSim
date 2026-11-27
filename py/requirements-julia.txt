@@ -1,0 +1,5 @@
+# Extra `julia`: candidate programs in Julia (`--simulation-lang julia`), loaded through juliacall.
+# `autosim setup --extras julia` also adds the Julia packages of `julia-packages.json` to the
+# environment's juliapkg project and precompiles them; juliapkg downloads Julia when no compatible
+# `julia` is on PATH. Julia candidates run only under bubblewrap (Linux).
+juliacall>=0.9.20

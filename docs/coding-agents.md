@@ -1,0 +1,148 @@
+# Coding agents
+
+AutoSim does not bundle a language model. It invokes a coding agent that you install and log in to yourself. By default, AutoSim uses whichever coding agent session launched it.
+
+## Supported agents
+
+AutoSim runs all supported agents through [`@roberttlange/headless`](https://github.com/RobertTLange/headless-cli) (installed automatically with AutoSim), so you only need to install and authenticate the agent itself.
+
+| Agent | `--agent` name | Install | Log in |
+|---|---|---|---|
+| [Claude Code](https://code.claude.com/docs/en/overview) | `claude` | `npm install -g @anthropic-ai/claude-code` | Run `claude` once, or set `ANTHROPIC_API_KEY` |
+| [Codex CLI](https://developers.openai.com/codex/cli) | `codex` | `npm install -g @openai/codex` | `codex login`, or set `OPENAI_API_KEY` |
+| [Gemini CLI](https://geminicli.com/docs/) | `gemini` | `npm install -g @google/gemini-cli` | Run `gemini` once, or set `GEMINI_API_KEY` |
+| [OpenCode](https://opencode.ai/docs/) | `opencode` | `npm install -g opencode-ai` | `opencode auth login` |
+| [Pi](https://github.com/badlogic/pi-mono) | `pi` | `npm install -g @mariozechner/pi-coding-agent` | Set your provider's API key (`pi --help`) |
+| [Cursor CLI](https://cursor.com/docs/cli/headless) | `cursor` | `curl https://cursor.com/install -fsS \| bash` | See Cursor CLI docs |
+
+Run `autosim doctor` (or `autosim doctor --agent <spec>`) to verify that AutoSim can find and invoke your agent.
+
+## Choosing an agent, model, and effort
+
+Use `--agent <harness>[:<model>][@<effort>]` on the command line:
+
+```sh
+autosim run ... --agent claude
+autosim run ... --agent claude:claude-opus-5-5@high
+autosim run ... --agent codex@medium
+autosim run ... --agent opencode:ollama/qwen3-coder:30b
+```
+
+Or save the choice for an application in `<app>/agent.yaml` (beside `__init__.py`):
+
+```yaml
+# autosim/agent.yaml
+agent:
+  harness: claude          # claude | codex | gemini | opencode | pi | cursor
+  model: claude-opus-5-5   # optional; defaults to the harness's configured model
+  effort: high             # optional: low | medium | high | xhigh
+```
+
+The short form `agent: claude:claude-opus-5-5@high` is equivalent. Model names match the agent's own `--model` flag (including aliases such as `opus` or `sonnet` for Claude Code). Every call in a run uses the same agent, model, and effort.
+
+### Passing extra credentials
+
+If a custom adapter or provider needs an environment variable outside the built-in credential list, declare its name in `agent.yaml`:
+
+```yaml
+secret_env: [MY_PROVIDER_TOKEN]
+```
+
+AutoSim forwards these variables from your environment to each agent call, redacts their values from logs, and never writes them to the run bundle.
+
+## How AutoSim resolves the agent
+
+AutoSim resolves the agent in order:
+
+1. `--agent` passed to `autosim run` or `autosim init`.
+2. `<app>/agent.yaml` in your application directory.
+3. The coding agent session that launched `autosim` (detected from environment variables below).
+4. Otherwise, AutoSim stops before the first call with an error pointing here.
+
+| Launching agent | Detected via | Visible model env | Visible effort env |
+|---|---|---|---|
+| Claude Code | `CLAUDECODE=1` or `AI_AGENT=claude-code_...` | `ANTHROPIC_MODEL` | `CLAUDE_EFFORT` |
+| Codex CLI | `CODEX_THREAD_ID` | none | none |
+| Gemini CLI | `GEMINI_CLI=1` | `GEMINI_MODEL` | none |
+| OpenCode | `OPENCODE=1` | none | none |
+| Pi | `PI_CODING_AGENT=true` | none | none |
+
+AutoSim always passes an explicit model to the agent. If `--agent`, `agent.yaml`, and the launching environment do not provide one, AutoSim reads only the default model key from the harness's own config:
+
+| Agent | Default model source |
+|---|---|
+| Claude Code | `ANTHROPIC_MODEL`, else `model` in `~/.claude/settings.json` |
+| Codex CLI | `CODEX_MODEL`, else top-level `model` in `~/.codex/config.toml` |
+| Gemini CLI | `GEMINI_MODEL`, else `model.name` in `~/.gemini/settings.json` |
+| OpenCode | `model` in `~/.config/opencode/opencode.json` |
+| Pi | `PI_CODING_AGENT_MODEL`, else `defaultProvider` + `defaultModel` in `~/.pi/agent/settings.json` |
+| Cursor CLI | None (specify model explicitly) |
+
+Notes on resolution:
+- A model switched mid-session (such as `/model` in Claude Code) is not visible to child processes; specify it in `--agent` or `agent.yaml`.
+- If nested inside two agents (for example Codex launched by Claude Code), AutoSim refuses to guess and asks you to pass `--agent` or `agent.yaml`.
+- Supported effort values are `low`, `medium`, `high`, and `xhigh` (Gemini CLI ignores effort). Higher session efforts (such as Claude Code's `max`) are dropped with a notice.
+- Before iteration 1, AutoSim prints the resolved line:
+  ```text
+  [agent] calls: Claude Code (claude), model claude-opus-5-5 (from ~/.claude/settings.json), effort xhigh; chosen by detected (CLAUDECODE, AI_AGENT, CLAUDE_EFFORT)
+  ```
+- Provenance is recorded in `run.json` (`agentResolution`), and per-call model and token counts are written to `call_usage.jsonl`.
+
+## Using a local model
+
+Any harness that supports an OpenAI-compatible endpoint (OpenCode, Pi, Codex CLI) works with local servers such as [Ollama](https://ollama.com) or [vLLM](https://docs.vllm.ai). For OpenCode, add the server to `~/.config/opencode/opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Ollama",
+      "options": { "baseURL": "http://localhost:11434/v1" },
+      "models": { "qwen3-coder:30b": { "name": "Qwen3 Coder 30B" } }
+    }
+  }
+}
+```
+
+Then run with `--agent opencode:ollama/qwen3-coder:30b`. Use a model with at least a 128k context window: prompts grow to tens of thousands of tokens as versions accumulate.
+
+## Calls and cost
+
+Each iteration runs up to three calls per dataset (about `3N` calls for `--iterations N`):
+
+| Call | Runs on | Role |
+|---|---|---|
+| Selection | Iterations `2..N` | Picks the parent version to build on and updates the journal |
+| Modification | Iterations `1..N` | Writes `simulation.py` (or `simulation.jl`) and `proposal.json` |
+| Write-up | Iterations `1..N` | Summarizes what the attempt changed and what evaluation showed |
+
+- **Measured cost:** On small 1D problems with Claude Opus 5.5 at effort `xhigh`, one iteration used ~0.85 M tokens (mostly cached input). Costs scale with archive size and program length; choose a smaller model or lower effort to reduce spend.
+- **Retries and repair:** A failed preflight check triggers at most one repair round. Stalled or empty attempts are retried within the call time budget. Exact counts appear in `call_usage.jsonl` and `metrics.json` (`tokensByCall`).
+- **Usage limits:** If your provider refuses a call due to a quota limit, AutoSim exits immediately with code `75` and prints the exact continuation command.
+
+## Writing your own adapter (advanced)
+
+Any executable works as an agent. Pass its path to `--agent <path>` or set `command: <path>` in `agent.yaml` (resolved relative to `agent.yaml`). AutoSim runs the executable with no arguments in a fresh per-call working directory:
+
+- **Input:** AutoSim writes the prompt to `PROMPT.md` (or `PROMPT_REPAIR.md` on a repair round) and pipes the same text to `stdin`.
+- **Call type and output files:**
+
+| Call | `AUTOSIM_INTERNAL_AGENT_CALL` | Files AutoSim reads |
+|---|---|---|
+| Modification | unset | `simulation.py` (or `simulation.jl`), `proposal.json`, optional `candidate.json` (falls back to last fenced code block defining `rollout` on stdout) |
+| Selection | `selection` | `$AUTOSIM_INTERNAL_AGENT_REPLY_FILE` (for example `reply.md`), else stdout |
+| Write-up | `summary` | `$AUTOSIM_INTERNAL_AGENT_REPLY_FILE`, else stdout |
+
+- **Token reporting:** Print a single JSON line `{"input_tokens": N, "output_tokens": M}` on stdout.
+- **Usage-limit exit:** Print `AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT <ISO-UTC> <message>` as the last stdout line and exit with status `75`.
+
+### Expected file formats for scripted adapters
+
+- **`proposal.json`** (`src/protocol/proposalProtocol.ts`): exact keys `parentSimulationIds` (0 or 1 parent ID; `[]` on iteration 1), `observationIds` (1 to 12 IDs from the prompt), `hypothesis` (12 to 1,200 chars), `change` (8 to 1,200 chars), and `expectedChanges` (1 to 12 validation metric names mapped to `increase`, `decrease`, `toward_1`, or `unchanged`; no `test` or `ood` metrics). Invalid or missing proposals receive one repair round; if still invalid, evaluation proceeds with `proposalWaived`.
+- **`candidate.json`** (`src/protocol/candidateArtifactProtocol.ts`, optional): defaults to `{"schema": "autosim.candidate-choice/v1", "kind": "inline"}`. Other kinds (`configure`, `fork`, `author`, plus `uses`) manage reusable capabilities under `capability/` as described in the modification prompt's `Output` section.
+- **Selection reply:** Three sections in order: `### DESCRIPTION` (one paragraph), `### SELECTION` (up to 400 chars for the journal), and `### PARENT` (one simulation ID on its own line, or `none`, followed by one sentence).
+- **Write-up reply:** Plain text with no heading describing what was tried, what evaluation showed, and (for admitted versions) how equations map to code.
+
+See `examples/agents/persistence-agent.cjs` for a working scripted adapter. The shipped adapter (`adapters/headless.sh`) adds retries, stall detection, and output salvage under a default call budget of `AUTOSIM_AGENT_BUDGET_SECONDS=660` (540 s per attempt, 240 s idle cap; AutoSim enforces budget + 60 s). Override the headless binary with `AUTOSIM_HEADLESS_BIN`.

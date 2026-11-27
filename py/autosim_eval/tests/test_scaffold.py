@@ -1,0 +1,139 @@
+"""`autosim problem new` (``autosim_eval/scaffold.py``): the steps shared by every problem (data loading,
+draft refusals, the plan without writing, data referenced in place, the goal file, the evaluator
+environment). The rollout keys, windows and splits are tested in ``test_scaffold_rollout.py``."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+PY = Path(__file__).resolve().parents[2]  # py/
+sys.path.insert(0, str(PY))
+
+from autosim_eval import scaffold  # noqa: E402
+from autosim_eval.scaffold import ScaffoldError  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    for k in ("AUTOSIM_INTERNAL_EVAL_SEED", "AUTOSIM_INTERNAL_EVAL_SPLITS", "AUTOSIM_APP_DIR", "AUTOSIM_INTERNAL_RP_HORIZON", "AUTOSIM_INTERNAL_STATIC_FIELDS",
+              "AUTOSIM_INTERNAL_METRIC_SANDBOX"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def _arrays(n=8, t=24, nx=6, seed=0):
+    """A field u decaying at a per-trajectory rate k; dt 0.1."""
+    rng = np.random.default_rng(seed)
+    k = rng.uniform(0.2, 1.0, size=n)
+    decay = np.exp(-k[:, None] * (np.arange(t) * 0.1)[None, :])[:, :, None]
+    return {"u": rng.normal(size=(n, nx))[:, None, :] * decay, "k": k}
+
+
+def _data(tmp_path, name="traj.npz"):
+    path = tmp_path / name
+    np.savez(path, **_arrays())
+    return path
+
+
+def _draft(tmp_path, **over):
+    d = {"schema": "autosim-problem/1", "id": "toy_shared", "fields": {"u": {"unit": "m/s"}},
+         "scalars": {"k": {"unit": "1/s"}}, "dt": 0.1, "description": "A decaying field.",
+         "windows": {"input": 2, "horizon": 4, "stride": 6},
+         "split": {"rule": "trajectory", "seed": 0, "fractions": {"val": 0.25, "test": 0.25}}}
+    d.update(over)
+    path = tmp_path / "draft.json"
+    path.write_text(json.dumps(d))
+    return path
+
+
+def test_check_only_writes_nothing(tmp_path):
+    out = tmp_path / "app"
+    report = scaffold.run(str(_data(tmp_path)), str(_draft(tmp_path)), str(out), check_only=True)
+    assert report["status"] == "planned" and not out.exists()
+    assert str(out / "access" / "toy_shared.py") in report["files"]
+
+
+def test_check_restores_the_evaluator_environment(tmp_path):
+    report = scaffold.run(str(_data(tmp_path)), str(_draft(tmp_path)), str(tmp_path / "app"))
+    assert report["status"] == "written", report
+    leaked = [k for k in ("AUTOSIM_INTERNAL_EVAL_SPLITS", "AUTOSIM_APP_DIR", "AUTOSIM_INTERNAL_EVAL_SEED") if k in os.environ]
+    assert leaked == []
+
+
+def test_the_copied_data_stay_out_of_git_and_the_manifest_stays_in(tmp_path):
+    out = tmp_path / "app"
+    assert scaffold.run(str(_data(tmp_path)), str(_draft(tmp_path)), str(out))["status"] == "written"
+    ignored = [line for line in (out / ".gitignore").read_text().splitlines() if line and not line.startswith("#")]
+    assert ignored == ["data/*/trajectories.npz"]
+    in_place = tmp_path / "in-place"
+    assert scaffold.run(str(_data(tmp_path)), str(_draft(tmp_path)), str(in_place), data_root=True)["status"] == "written"
+    assert not (in_place / ".gitignore").exists()
+
+
+def test_a_draft_with_the_removed_protocol_key_is_refused_by_name(tmp_path):
+    with pytest.raises(ScaffoldError, match="draft key 'protocol' was removed .*delete it"):
+        scaffold.plan(str(_data(tmp_path)), json.loads(_draft(tmp_path, protocol="rollout").read_text()),
+                      str(tmp_path / "app"))
+
+
+def test_in_place_data_is_hash_checked(tmp_path):
+    data = _data(tmp_path)
+    out = tmp_path / "app"
+    report = scaffold.run(str(data), str(_draft(tmp_path)), str(out), data_root=True)
+    assert report["status"] == "written" and not (out / "data" / "toy_shared" / "trajectories.npz").exists()
+    assert str(tmp_path) in (out / "__init__.py").read_text()  # the data directory is the declared data root
+    z = dict(np.load(data))
+    z["u"] = z["u"] + 1.0
+    np.savez(data, **z)
+    with pytest.raises(RuntimeError, match="changed since"):
+        scaffold.check(str(out))
+
+
+def test_goal_file_is_written(tmp_path):
+    draft = _draft(tmp_path, goal={"question": "q?", "hypothesis": "h.", "criteria": ["c"]})
+    out = tmp_path / "app"
+    report = scaffold.run(str(_data(tmp_path)), str(draft), str(out))
+    assert report["status"] == "written", report
+    goal = json.loads((out / "goals" / "toy_shared.json").read_text())
+    assert "source" not in goal and goal["schema"] == "autosim-goal/1" and goal["question"] == "q?"
+
+
+def test_a_directory_of_npz_files_is_concatenated(tmp_path):
+    d = tmp_path / "parts"
+    d.mkdir()
+    for i in range(2):
+        np.savez(d / f"p{i}.npz", **_arrays(seed=i))
+    p = scaffold.plan(str(d), json.loads(_draft(tmp_path).read_text()), str(tmp_path / "app"))
+    assert p["trajectories"] == 16
+
+
+@pytest.mark.parametrize("over, match", [
+    ({"evaluator": "x.py"}, "unknown draft keys"),
+    ({"inputs": {"u": {}}}, "unknown draft keys"),
+    ({"schema": "autosim-problem/2"}, "schema must be"),
+    ({"id": "1bad"}, "identifier"),
+    ({"id": "registered_elsewhere"}, "already registered"),
+    ({"goal": {"question": "q?"}}, "goal needs"),
+    ({"aux": {"k": {}}}, "also a field"),
+])
+def test_refusals(tmp_path, monkeypatch, over, match):
+    import dataset_registry as reg  # noqa: PLC0415
+
+    monkeypatch.setitem(reg.BUILTIN, "registered_elsewhere",
+                        reg.ProblemSpec(problem_id="registered_elsewhere", well_dataset_name="registered_elsewhere"))
+    with pytest.raises(ScaffoldError, match=match):
+        scaffold.plan(str(_data(tmp_path)), json.loads(_draft(tmp_path, **over).read_text()), str(tmp_path / "app"))
+
+
+def test_data_format_and_existing_directory_are_refused(tmp_path):
+    (tmp_path / "t.csv").write_text("a,b\n1,2\n")
+    with pytest.raises(ScaffoldError, match="an .npz file or a directory"):
+        scaffold.plan(str(tmp_path / "t.csv"), json.loads(_draft(tmp_path).read_text()), str(tmp_path / "app"))
+    (tmp_path / "taken").mkdir()
+    with pytest.raises(ScaffoldError, match="never overwrites"):
+        scaffold.plan(str(_data(tmp_path)), json.loads(_draft(tmp_path).read_text()), str(tmp_path / "taken"))

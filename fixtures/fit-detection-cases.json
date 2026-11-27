@@ -1,0 +1,84 @@
+{
+  "_comment": [
+    "THE canonical fit-detection corpus, read by BOTH language stacks so the three detector sites",
+    "cannot drift apart again.",
+    "",
+    "Why it exists. `fit` detection is implemented three times, in two languages:",
+    "  1. src/loop/discovery.ts        definesFit()   - decides whether the train split is REQUESTED",
+    "  2. src/analysis/extract.ts      extractFit()   - decides whether a calibration is HARVESTED",
+    "  3. py/autosim_eval/fit_detect.py   defines_fit()  - restage.py: deep re-eval fits or does not",
+    "A Python-only regex /\\bdef\\s+fit\\s*\\(/ answers NO for a Julia candidate, which writes",
+    "`function fit(train)`; every site must recognize both languages.",
+    "",
+    "Fixing them one at a time is how they diverged in the first place. Both test suites assert",
+    "against THIS file, so a fix or a regression on either side shows up on both."
+  ],
+  "cases": [
+    {
+      "name": "python-def",
+      "language": "python",
+      "definesFit": true,
+      "code": "def fit(train):\n    return 'k'\ndef rollout(w, s, dt, n):\n    return w"
+    },
+    {
+      "name": "python-def-loose-spacing",
+      "language": "python",
+      "definesFit": true,
+      "code": "def  fit (train):\n    pass"
+    },
+    {
+      "name": "julia-function",
+      "language": "julia",
+      "definesFit": true,
+      "code": "function fit(train)\n    return \"k\"\nend\nfunction rollout(w, s, dt, n)\n    return w\nend"
+    },
+    {
+      "name": "julia-function-loose-spacing",
+      "language": "julia",
+      "definesFit": true,
+      "code": "function  fit ( train )\n    return \"k\"\nend"
+    },
+    {
+      "name": "julia-short-form-begin-block",
+      "language": "julia",
+      "definesFit": true,
+      "code": "fit(train) = begin\n    global K = 1.0\n    \"k\"\nend"
+    },
+    {
+      "name": "julia-short-form-typed-oneline",
+      "language": "julia",
+      "definesFit": true,
+      "code": "fit(train)::String = \"noop\""
+    },
+    {
+      "name": "python-rollout-only",
+      "language": "python",
+      "definesFit": false,
+      "code": "def rollout(d, s, dt, n):\n    return d"
+    },
+    {
+      "name": "julia-rollout-only",
+      "language": "julia",
+      "definesFit": false,
+      "code": "function rollout(w, s, dt, n)\n    return w\nend"
+    },
+    {
+      "name": "julia-calls-fit-but-defines-none",
+      "language": "julia",
+      "definesFit": false,
+      "code": "function rollout(w, s, dt, n)\n    p = fit(w)\n    return w\nend"
+    },
+    {
+      "name": "julia-fit-suffixed-name-is-not-fit",
+      "language": "julia",
+      "definesFit": false,
+      "code": "bestfit(x) = x"
+    },
+    {
+      "name": "julia-curvefit-call-is-not-a-definition",
+      "language": "julia",
+      "definesFit": false,
+      "code": "function rollout(w, s, dt, n)\n    return curvefit(w)\nend"
+    }
+  ]
+}

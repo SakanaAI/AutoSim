@@ -1,0 +1,10 @@
+{
+  "turbulent_radiative_layer_2D": [
+    {
+      "file": "athena_kh_cpp.txt",
+      "tags": ["generator", "reference"],
+      "source": "github.com/PrincetonUniversity/athena @ src/pgen/kh.cpp (Athena++)",
+      "notes": "Closest published Athena++ pgen (KH mixing layer); TRL adds optically-thin radiative cooling."
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+# Run options and settings
+
+Complete reference for `autosim run` flags, fixed release behaviors, automatic stops, and optional `AUTOSIM_*` environment variables. Run `autosim run --help` for the options of your installed version. `autosim init` accepts the same options ([running in steps](steps.md)).
+
+## Options of `autosim run`
+
+| Option | Default | Effect |
+|---|---|---|
+| `--kb <path>` | required | Path to `<run-dir>/kb.sqlite`. AutoSim writes the run bundle beside it ([run bundle](run-bundle.md)) and refuses a directory that already holds a run |
+| `--datasets <csv>` | required | Comma-separated dataset IDs, searched in order on one shared KB |
+| `--app <dir>` | none | Application directory defining datasets ([applications](applications.md)); repeatable. Exported as `AUTOSIM_APP_DIR` to subprocesses and recorded in `run.json` |
+| `--iterations <n>` | `0` | Iterations per dataset (`0` prepares the run and scores reference controls only) |
+| `--agent <spec>` | `agent.yaml`, else launching agent | Coding agent: `claude`, `codex`, `gemini`, `opencode`, `pi`, or `cursor`, with optional `:<model>` and `@<effort>` (for example `claude:claude-opus-5-5@high`), or a custom adapter path ([coding agents](coding-agents.md)) |
+| `--simulation-lang <lang>` | `python` | Candidate language: `python` or `julia` (Julia requires Linux with `bubblewrap`) |
+| `--solved-rmse <value>` | `1e-4` | Early stop per dataset once every scored channel of its reported version has validation RMSE <= `<value>` (absolute, in data units; `0` disables early stop) |
+| `--previous-kb <path>` | none | Continue a finished run by copying its `kb.sqlite` (or run directory) as the starting KB for a new `--kb` |
+| `--seed <path>` | generated from `--app` | Pre-built seed JSON defining datasets (`src/protocol/seed.ts`), for integrations without `--app` |
+| `--quiet` | off | Suppress per-call and per-iteration progress lines on stderr |
+| `--verbose` | off | Print diagnostic lines on stderr, including provider command lines (`[provider-argv]`) and held-out horizon notes (`[terminal]`) |
+
+Progress lines count iterations starting from `1` per dataset (while `trace.jsonl` and the KB index from `0`).
+
+Other run-related commands:
+- `autosim init`: takes the same options as `autosim run`.
+- `autosim iter`: takes `--kb`, `--quiet`, and `--verbose`.
+- `autosim evaluate`: takes `--program <file>` plus either `--kb <path>` or `--app`/`--datasets`/`--dataset`/`--seed` ([steps.md](steps.md)).
+
+## Fixed behaviors
+
+These defaults have no CLI toggle in the public release (details in [design](design.md)):
+
+- The KB starts with each dataset's description, rubric, and reference sources (if provided); `--previous-kb` copies a prior run's KB instead.
+- Admission requires tier `execution` (the program ran and returned the expected shape); every admitted candidate is re-scored on one fresh confirmation seed.
+- The reported version applies the dynamics gate (`valDynamicsPenalty < 0.7`) and code-copy check unless the application sets `penalties.dynamics: false`.
+- Declared static fields are passed to `rollout()`, and scored channels follow `ProblemSpec.n_scored_fields` (default: all channels).
+- Every scored rollout of admitted candidates is retained for replay.
+- Extra credential variable names belong in `agent.yaml` under `secret_env` ([coding agents](coding-agents.md)).
+
+## Automatic stops and exit codes
+
+- **Solved dataset (exit `0`):** prints `stopped early: solved at iteration N of M` when validation RMSE meets `--solved-rmse`.
+- **Stalled search (exit `24`):** 5 consecutive iterations reject the same simulation without evaluating it.
+- **Failed agent calls (exit `25`):** 2 consecutive iterations end with a failed agent or metric-worker call.
+- **Provider usage limit (exit `75`):** provider refuses a call for quota/usage limits.
+
+On exits `24`, `25`, and `75`, the final log lines print the exact continuation command ([steps.md](steps.md)).
+
+## Environment variables (settings)
+
+All variables are optional.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `AUTOSIM_EVAL_PYTHON` | interpreter recorded by `autosim setup` | Custom Python interpreter for the data plane |
+| `AUTOSIM_EVAL_PYDIR` | `py/` of the installed package | Path to AutoSim's Python sources (`autosim setup --show` prints both) |
+| `AUTOSIM_APP_DIR` | none | Colon-separated application directories (equivalent to repeatable `--app`) |
+| `AUTOSIM_AGENT_SANDBOX` | on | Set to `none` to disable the Linux `bubblewrap` agent sandbox (macOS has no agent sandbox) |
+| `AUTOSIM_SANDBOX_HIDE` | none | Colon-separated extra directories to hide from the agent sandbox |
+| `AUTOSIM_HEADLESS_BIN` | bundled headless CLI | Path to an alternate headless CLI binary ([coding agents](coding-agents.md)) |
+| `AUTOSIM_AGENT_BUDGET_SECONDS` | `660` | Per-call adapter time budget in seconds (AutoSim enforces budget + 60 s) |
+| `AUTOSIM_EVAL_WALL_SECONDS` | `3600` | Wall-clock limit per candidate evaluation (seconds) |
+| `AUTOSIM_EVAL_CPU_SECONDS` | `3600` | CPU time limit per candidate evaluation (seconds) |
+| `AUTOSIM_EVAL_CONCURRENCY` | `4` | Maximum concurrent evaluations |
+| `AUTOSIM_EVAL_SCRATCH_DIR` | run dir under `$TMPDIR` | Directory for temporary evaluation arrays (point at fast storage with free space for 3D data) |
+| `AUTOSIM_JULIA_DEPOT` | `~/.julia` | Precompiled Julia depot for Julia candidates |
+
+Variables prefixed with `AUTOSIM_INTERNAL_` (parent-to-child channels) and `AUTOSIM_TEST_` (test harness) are not user settings.
+
+See [glossary.md](glossary.md) for the four meanings of **seed** (seed JSON, evaluation seed, confirmation seed, and sample seed).

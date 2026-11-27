@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Install AutoSim outside any checkout and run it on an application directory that lives outside
+# the installed package. Steps, each of which must succeed:
+#   1. install the package into a fresh npm prefix (from `npm pack` of this checkout, a given .tgz,
+#      or a Git URL) and record a checksum of every installed file;
+#   2. autosim --version, autosim setup, autosim doctor;
+#   3. copy the example application out of the package, make its toy data, and write a new
+#      application directory from that data with autosim problem new;
+#   4. autosim run --app on it: two iterations, the scripted agent of examples/agents/ (no provider call), the
+#      subprocess evaluator; autosim doctor --app; the example application's reference program
+#      scored on its staged data (core profile only);
+#   5. check that no installed file changed, that the agent adapters are executable, and that the
+#      run recorded the package and the application directory.
+#
+# Usage: pack-install-smoke.sh <work dir> [<package source>]
+#   <package source>  a .tgz from npm pack, or a Git URL (git+file:///path#branch,
+#                     github:owner/repo#branch). Default: npm pack of this checkout.
+# Environment:
+#   SMOKE_SETUP_ARGS  extra arguments of autosim setup (for example "--installer pip")
+#   SMOKE_PYTHON      skip autosim setup and use this interpreter (exported as AUTOSIM_EVAL_PYTHON)
+#   SMOKE_JULIA=1     also run autosim setup --extras julia and evaluate a Julia persistence program
+#                     on the application (Linux with a working bubblewrap: the evaluator refuses
+#                     Julia candidates without it); the Julia depot is JULIA_DEPOT_PATH, default
+#                     <work dir>/julia-depot
+set -euo pipefail
+
+work="$(mkdir -p "$1" && cd "$1" && pwd)"
+source_arg="${2:-}"
+here="$(cd "$(dirname "$0")/../.." && pwd)"
+log() { printf '[smoke] %s\n' "$*"; }
+
+prefix="$work/prefix"
+rm -rf "$prefix" "$work/app-template" "$work/project" "$work/run" "$work/config"
+mkdir -p "$prefix"
+# Configuration, caches and the Python environment stay inside the work directory.
+export XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" npm_config_cache="$work/npm-cache"
+export npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false
+unset AUTOSIM_APP_DIR AUTOSIM_EVAL_PYDIR
+
+# 1. Install.
+if [ -z "$source_arg" ]; then
+  log "npm pack $here"
+  source_arg="$(cd "$here" && npm pack --silent --pack-destination "$work" | tail -n 1)"
+  source_arg="$work/$source_arg"
+fi
+log "npm install -g $source_arg (prefix $prefix)"
+npm install --global --prefix "$prefix" "$source_arg" >"$work/npm-install.log" 2>&1 \
+  || { tail -n 40 "$work/npm-install.log"; exit 1; }
+autosim="$prefix/bin/autosim"
+pkg="$(cd "$prefix/lib/node_modules/autosim" && pwd)"
+manifest() { (cd "$pkg" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256); }
+manifest >"$work/manifest-before.txt"
+log "installed $(wc -l <"$work/manifest-before.txt" | tr -d ' ') files in $pkg"
+
+# 2. Version, setup, doctor. The commands run from the work directory, outside the package.
+cd "$work"
+version="$("$autosim" --version)"
+expected="$(node -p "require('$pkg/package.json').version")"
+[ "$version" = "$expected" ] || { echo "autosim --version printed '$version', package.json says '$expected'" >&2; exit 1; }
+log "autosim --version: $version"
+if [ -n "${SMOKE_PYTHON:-}" ]; then
+  export AUTOSIM_EVAL_PYTHON="$SMOKE_PYTHON"
+  log "setup skipped; AUTOSIM_EVAL_PYTHON=$AUTOSIM_EVAL_PYTHON"
+else
+  unset AUTOSIM_EVAL_PYTHON
+  # shellcheck disable=SC2086
+  "$autosim" setup ${SMOKE_SETUP_ARGS:-}
+fi
+"$autosim" doctor
+
+# 3. The example application, copied out of the package, makes the toy data; problem new writes a
+#    new application directory from that data.
+"$autosim" example copy "$work/app-template" >/dev/null
+[ -f "$work/app-template/.gitignore" ] || { echo "autosim example copy wrote no .gitignore" >&2; exit 1; }
+python="$(node -p "JSON.parse(require('fs').readFileSync('$XDG_CONFIG_HOME/autosim/python.json','utf8')).python" 2>/dev/null || true)"
+python="${AUTOSIM_EVAL_PYTHON:-$python}"
+mkdir -p "$work/data"
+"$python" - "$work/app-template/autosim/tools/stage_toy.py" "$work/data/toy.npz" <<'PY'
+import importlib.util, sys
+import numpy as np
+spec = importlib.util.spec_from_file_location("stage_toy", sys.argv[1])
+toy = importlib.util.module_from_spec(spec); spec.loader.exec_module(toy)
+fields, scalars = zip(*(toy.trajectories(split, n) for split, n in toy.SPLITS.items()))
+u = np.concatenate(fields)[..., 0]           # [trajectory, time, y, x]
+s = np.concatenate(scalars)
+np.savez(sys.argv[2], u=u, damping=s[:, 0], speed=s[:, 1])
+print(f"[smoke] toy data {u.shape} -> {sys.argv[2]}")
+PY
+cat >"$work/data/draft.json" <<'JSON'
+{"schema": "autosim-problem/1", "id": "toy_wave",
+ "description": "A damped wave travelling along x on a 4 x 16 grid; one trajectory per damping and speed.",
+ "fields": {"u": {"unit": "1", "description": "wave amplitude"}},
+ "scalars": {"damping": {"unit": "1/s", "description": "damping rate"}, "speed": {"unit": "rad/s", "description": "phase speed"}},
+ "dt": 0.1,
+ "windows": {"input": 4, "horizon": 8, "perTrajectory": "all"},
+ "split": {"rule": "trajectory", "seed": 0, "fractions": {"val": 0.25, "test": 0.25}}}
+JSON
+mkdir -p "$work/project"
+app="$work/project/autosim"
+"$autosim" problem new --data "$work/data/toy.npz" --draft "$work/data/draft.json" --out "$app"
+grep -qx 'data/\*/trajectories.npz' "$app/.gitignore" || { echo "problem new wrote no .gitignore for its data" >&2; exit 1; }
+
+# 4. A short run with a scripted agent on PATH: it answers each call kind with a fixed reply and
+#    writes a persistence program; no provider is called.
+# The scripted agent that `autosim example copy` placed in the copy answers every call; no provider
+# is called. AUTOSIM_AGENT_SANDBOX=on (the CI sandbox job) runs it inside the agent sandbox.
+agent="$work/app-template/agents/persistence-agent.cjs"
+[ -x "$agent" ] || { echo "autosim example copy wrote no executable agents/persistence-agent.cjs" >&2; exit 1; }
+export AUTOSIM_AGENT_SANDBOX="${AUTOSIM_AGENT_SANDBOX:-none}"
+"$autosim" run --app "$app" --datasets toy_wave --agent "$agent" --iterations 2 --kb "$work/run/kb.sqlite"
+"$autosim" doctor --app "$app"
+
+# 4a. The example application itself, on the core profile: its data staged into its copy, its
+#     reference program scored by the evaluator at a near-zero error.
+template="$work/app-template/autosim"
+eval "$("$autosim" setup --show)"
+"$AUTOSIM_EVAL_PYTHON" "$template/tools/stage_toy.py" "$template/data" >/dev/null
+"$autosim" doctor --app "$template" | grep -E "^(pass|warn|fail) +application"
+"$autosim" evaluate --app "$template" --datasets app_template_toy \
+  --program "$template/tools/reference_toy.py" >"$work/template-eval.json" || true
+node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const v=r.scored ? r.evaluation?.valRmse : undefined;
+  if (!(v < 1e-3)) { console.error("[smoke] template reference not scored near zero: " + JSON.stringify(r).slice(0, 400)); process.exit(1); }
+  console.log("[smoke] template: reference program scored, valRmse " + v.toExponential(2));' "$work/template-eval.json"
+unset AUTOSIM_EVAL_PYDIR
+[ -n "${SMOKE_PYTHON:-}" ] || unset AUTOSIM_EVAL_PYTHON
+
+# 4b. Julia (optional): the julia extra, then one Julia program scored by the real evaluator.
+if [ "${SMOKE_JULIA:-0}" = 1 ]; then
+  export JULIA_DEPOT_PATH="${JULIA_DEPOT_PATH:-$work/julia-depot}"
+  export AUTOSIM_JULIA_DEPOT="$JULIA_DEPOT_PATH"
+  started=$(date +%s)
+  # shellcheck disable=SC2086
+  "$autosim" setup ${SMOKE_SETUP_ARGS:-} --extras julia
+  log "julia extra in $(( $(date +%s) - started )) s; depot $(du -sh "$JULIA_DEPOT_PATH" | cut -f1)"
+  cat >"$work/persist.jl" <<'JL'
+# Persistence: every step repeats the last input frame.
+function rollout(initial_window, scalars, dt, n_steps)
+    rest = ntuple(_ -> Colon(), ndims(initial_window) - 1)
+    last = initial_window[end:end, rest...]
+    return repeat(last, n_steps, ntuple(_ -> 1, ndims(initial_window) - 1)...)
+end
+JL
+  "$autosim" evaluate --app "$app" --datasets toy_wave \
+    --program "$work/persist.jl" >"$work/julia-eval.json" || true
+  node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const v=r.scored ? r.evaluation?.valRmse : undefined;
+    if (!Number.isFinite(v)) { console.error("[smoke] the Julia program was not scored: " + JSON.stringify(r).slice(0, 400)); process.exit(1); }
+    console.log("[smoke] julia: persistence scored, valRmse " + v.toPrecision(4));' "$work/julia-eval.json"
+  "$autosim" doctor --app "$app" | grep -E "^(pass|warn|info|fail) +julia"
+fi
+
+# 5. Checks.
+manifest >"$work/manifest-after.txt"
+if ! diff -u "$work/manifest-before.txt" "$work/manifest-after.txt" >"$work/manifest.diff"; then
+  echo "the installed package changed:" >&2; head -n 40 "$work/manifest.diff" >&2; exit 1
+fi
+log "installed package unchanged ($(wc -l <"$work/manifest-after.txt" | tr -d ' ') files)"
+# Files that setup, doctor and the agent resolution read from the installed package.
+for f in py/requirements.txt py/requirements-media.txt py/requirements-julia.txt py/julia-packages.json \
+         adapters/headless.sh examples/application-template/autosim/__init__.py LICENSE; do
+  [ -f "$pkg/$f" ] || { echo "the installed package lacks $f" >&2; exit 1; }
+done
+[ -x "$pkg/adapters/headless.sh" ] || { echo "adapters/headless.sh is not executable" >&2; exit 1; }
+[ -x "$pkg/node_modules/.bin/headless" ] || [ -x "$pkg/../.bin/headless" ] \
+  || { echo "the headless CLI dependency is not installed with the package" >&2; exit 1; }
+log "adapters: $(cd "$pkg/adapters" && ls | tr '\n' ' ')"
+node - "$work/run" "$app" "$pkg" <<'NODE'
+const fs = require("fs"), path = require("path");
+const [run, app, pkg] = process.argv.slice(2);
+const spec = JSON.parse(fs.readFileSync(path.join(run, "run.json"), "utf8"));
+const trace = fs.readFileSync(path.join(run, "trace.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const fail = (m) => { console.error(`[smoke] ${m}`); process.exit(1); };
+const version = JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8")).version;
+if (spec.package?.version !== version) fail(`run.json package ${JSON.stringify(spec.package)}, expected version ${version}`);
+if (spec.git?.sha !== null) fail(`run.json git.sha ${spec.git?.sha}: an installed package records no commit`);
+const apps = (spec.applications ?? []).map((a) => a.dir);
+if (!apps.includes(fs.realpathSync(app)) && !apps.includes(app)) fail(`run.json applications ${JSON.stringify(apps)} lack ${app}`);
+if (apps.some((d) => d.startsWith(pkg))) fail("an application directory lies inside the installed package");
+const scored = trace.filter((e) => Number.isFinite(e?.eval?.valRmse));
+const waived = trace.filter((e) => e?.proposalWaived);
+if (waived.length) fail(`the scripted agent's proposal was waived in ${waived.length} iteration(s): ${JSON.stringify(waived[0].proposalWaived)}`);
+if (scored.length < 2) fail(`expected 2 scored iterations in trace.jsonl, found ${scored.length}`);
+console.log(`[smoke] run: ${scored.length} scored iterations, valRmse ${scored.map((e) => e.eval.valRmse.toPrecision(4)).join(", ")}; ` +
+  `package ${spec.package.name} ${spec.package.version}; application ${apps.join(", ")}`);
+NODE
+log "ok"
