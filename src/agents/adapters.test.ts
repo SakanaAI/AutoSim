@@ -185,12 +185,27 @@ describe("adapters/headless.sh", () => {
     expect(r.stdout.trim().split("\n").at(-1)).toBe('{"input_tokens": 1000, "output_tokens": 50}');
   });
 
-  it("passes no effort to Gemini CLI", () => {
+  it("passes no effort to Gemini CLI and harvests headless.retry-* logs", async () => {
     const f = fixture({ headless: FAKE_HEADLESS });
     const r = run(f, { AUTOSIM_INTERNAL_AGENT_HARNESS: "gemini", AUTOSIM_INTERNAL_AGENT_EFFORT: "high" });
     expect(r.status).toBe(0);
     expect(read(`${f.log}.argv`).trim()).toBe(
       `gemini --debug --usage --model m-fixture --work-dir ${f.wd} --prompt-file headless.retry-001.prompt.md`);
+    const adapter = adapterCopy(f.root);
+    const out = await runAuxCall({
+      agent: "gemini:m-fixture", prompt: "# task\nWrite reply.md.\n", label: "summary", sandbox: false,
+      env: { PATH: `${f.bin}:${process.env.PATH ?? ""}`, HOME: f.root, FAKE: f.log, AUTOSIM_HEADLESS_BIN: join(f.bin, "headless"),
+        AUTOSIM_TEST_ADAPTER_DIR: dirname(adapter) },
+    });
+    const attempt = out.providerRounds.flatMap((rd) => rd.attempts)[0];
+    expect(attempt).toMatchObject({ provider: "headless", manifestStatus: "verified" });
+  });
+
+  it("still runs attempt 1 when AUTOSIM_AGENT_BUDGET_SECONDS is at or below 240", () => {
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const r = run(f, { AUTOSIM_AGENT_BUDGET_SECONDS: "60" });
+    expect(r.status).toBe(0);
+    expect(existsSync(join(f.wd, "claude.retry-001.meta.json"))).toBe(true);
   });
 
   it("refuses before any call: no model, an unknown agent, an effort headless does not accept", () => {

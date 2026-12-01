@@ -4,7 +4,8 @@
 
 // First: filters the SQLite experimental warning of Node 22 before any module loads node:sqlite.
 import "./nodeWarnings.js";
-import { basename, dirname, join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { Command, Option } from "commander";
 
 import { BundleReuseError } from "../loop/bundle.js";
@@ -42,6 +43,8 @@ import {
 const resolveKb = (kb?: string): string => {
   const p = kb ?? process.env.AUTOSIM_INTERNAL_KB;
   if (!p) throw new Error("KB path required: pass --kb <path> or set AUTOSIM_INTERNAL_KB");
+  const abs = resolve(p);
+  if (existsSync(abs) && statSync(abs).isDirectory()) return join(abs, "kb.sqlite");
   return p;
 };
 

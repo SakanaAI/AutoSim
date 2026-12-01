@@ -127,17 +127,21 @@ function scoredFieldNames(real: readonly string[], nScored: number | undefined):
 // user's cache and configuration directories (src/util/pythonPlane.ts), as the run itself uses.
 const ENV_ALLOW = new Set<string>([
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM",
-  "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "PYTHONPYCACHEPREFIX",
+  "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "PYTHONPYCACHEPREFIX",
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
-  "http_proxy", "https_proxy", "no_proxy", "CODEX_HOME", "CLAUDE_CONFIG_DIR",
-  "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "GOOGLE_APPLICATION_CREDENTIALS",
+  "http_proxy", "https_proxy", "no_proxy", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR",
+  "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "OLLAMA_HOST",
+  "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_GENAI_USE_VERTEXAI",
+  "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_VERTEX_PROJECT_ID", "CLOUD_ML_REGION",
+  "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE",
 ]);
 // Named backend credentials the parent forwards to the agent child. Membership is also what
 // `secretNames()` inventories, so every name here is redacted out of transcripts/logs and stripped
 // before the provider `--version` probe. A credential under another name is forwarded only when the
 // application names it (`secret_env` in agent.yaml); the adapters never read a credential file themselves.
 const SECRET_ENV = new Set([
-  "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CODEX_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
+  "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CODEX_API_KEY",
+  "GOOGLE_API_KEY", "GEMINI_API_KEY", "CURSOR_API_KEY", "OPENROUTER_API_KEY",
   "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
 ]);
 const SECRET_NAME = /(?:secret|token|password|credential|authorization|private[_-]?key|api[_-]?key|access[_-]?key)/i;
@@ -555,11 +559,11 @@ function readProviderAttempts(workdir: string, expectedAttemptId?: string,
   transform: (text: string) => string = (text) => text,
   cap: (text: string) => string = capRetainedText): ProviderAttemptArtifact[] {
   const files = readdirSync(workdir);
-  const retryLogs = files.filter((f) => /^(codex|claude)\.retry-\d{3}\.log$/.test(f)).sort();
-  const logs = retryLogs.length > 0 ? retryLogs : files.filter((f) => /^(codex|claude)\.log$/.test(f)).sort();
+  const retryLogs = files.filter((f) => /^(codex|claude|headless)\.retry-\d{3}\.log$/.test(f)).sort();
+  const logs = retryLogs.length > 0 ? retryLogs : files.filter((f) => /^(codex|claude|headless)\.log$/.test(f)).sort();
   return logs.map((name, index) => {
-    const m = /^(codex|claude)(?:\.retry-(\d{3}))?\.log$/.exec(name)!;
-    const provider = m[1] as "codex" | "claude";
+    const m = /^(codex|claude|headless)(?:\.retry-(\d{3}))?\.log$/.exec(name)!;
+    const provider = m[1] as "codex" | "claude" | "headless";
     const retry = m[2] ? Number(m[2]) : index + 1;
     const log = readCapped(join(workdir, name), transform, cap);
     const stem = name.slice(0, -4);
@@ -735,7 +739,7 @@ function mergeViewNotes(view: AgentKbView, kbPath: string, call: string): void {
 
 /** The provider files a wrapper leaves in the workdir: numbered attempt files and the fixed-name
  *  compatibility copies (`codex.log` symlink, `codex.rollout.jsonl`). */
-const PROVIDER_FILE = /^(codex|claude)\.(retry-\d{3}\..+|log|rollout\.jsonl)$/;
+const PROVIDER_FILE = /^(codex|claude|headless)\.(retry-\d{3}\..+|log|rollout\.jsonl)$/;
 
 /** Remove a harvested round's provider files, so the next round's wrapper (which numbers its
  *  attempts from `retry-001` again) cannot leave an earlier round's higher-numbered attempts beside

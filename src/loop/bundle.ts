@@ -13,7 +13,7 @@
 // Required audit writes are durable and fail loudly. Optional rollout retention stays best-effort.
 
 import { goalNoteLines, goalNotesOf, goalReport, goalSummaryLines } from "../goal/report.js";
-import { mkdirSync, readFileSync, readdirSync, rmSync, existsSync, openSync, writeSync, fsyncSync, closeSync, renameSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, existsSync, openSync, writeSync, fsyncSync, closeSync, renameSync, statSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
@@ -108,8 +108,11 @@ function nonEmptyDirectory(path: string): boolean {
   try { return readdirSync(path).length > 0; } catch { return false; }
 }
 
-/** Refuse a target containing evidence from an earlier run before callers mutate it. */
+/** Refuse an existing directory passed as --kb or a target containing evidence from an earlier run. */
 export function assertFreshBundleDestination(kbPath: string): void {
+  if (existsSync(kbPath) && statSync(kbPath).isDirectory()) {
+    throw new Error(`--kb must name a KB file path (for example ${join(kbPath, "kb.sqlite")}), not an existing directory '${kbPath}'`);
+  }
   const dir = dirname(kbPath);
   const staleFile = ["run.json", "trace.jsonl", "tool_calls.log", "metrics.json", "summary.md"]
     .map((name) => join(dir, name)).find(existsSync);

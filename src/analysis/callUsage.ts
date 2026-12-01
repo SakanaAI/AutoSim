@@ -87,15 +87,18 @@ export function sessionCounts(rolloutLog: string | undefined | null): { turns: n
   return { turns: turns > 0 ? turns : usageRecords, toolCalls };
 }
 
-const LIMIT = /usage limit/i;
+const LIMIT = /usage limit|hit your (?:usage |session |weekly )?limit/i;
+const LIMIT_EVENT_TYPES = new Set(["error", "turn.failed", "result", "rate_limit_event", "status"]);
 
-/** The first usage-limit refusal in the sessions of a call: a JSON event of the provider log or
- *  rollout (`turn.failed`, `error`, or an event whose message names a usage limit), or a plain text
- *  line of the log that names one. */
+/** The first usage-limit refusal in the failed sessions of a call: a JSON error/status event of the
+ *  provider log or rollout (`turn.failed`, `error`, `result` with error), or a plain text line of a
+ *  non-solution attempt's log. Succeeded (`outcome: "solution"`) attempts and normal tool/assistant
+ *  message payloads are ignored so file reads mentioning "usage limit" never falsely abort a run. */
 export function limitRefusalOf(
   attempts: readonly ProviderAttemptArtifact[], fallbackAt: string | null = null,
 ): { text: string; at: string | null } | null {
   for (const a of attempts) {
+    if (a.wrapper?.outcome === "solution") continue;
     const attemptEnd = a.wrapper && a.wrapper.endedAtEpoch > 0 ? new Date(a.wrapper.endedAtEpoch * 1000).toISOString() : fallbackAt;
     for (const source of [a.log, a.rolloutLog]) {
       if (!source || !LIMIT.test(source)) continue;
@@ -105,7 +108,10 @@ export function limitRefusalOf(
         let at: string | null = null;
         try {
           const d = JSON.parse(line) as Record<string, unknown>;
-          const msg = JSON.stringify(d).match(/"(?:message|text|error)"\s*:\s*"([^"]*usage limit[^"]*)"/i);
+          const typ = typeof d.type === "string" ? d.type : "";
+          const isErrorEvent = LIMIT_EVENT_TYPES.has(typ) || d.is_error === true || d.error != null;
+          if (!isErrorEvent) continue;
+          const msg = JSON.stringify(d).match(/"(?:message|text|error|result)"\s*:\s*"([^"]*limit[^"]*)"/i);
           if (msg) text = msg[1]!;
           const ts = d.timestamp ?? d.ts ?? d.time;
           if (typeof ts === "string") at = ts;

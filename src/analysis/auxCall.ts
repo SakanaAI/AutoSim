@@ -45,6 +45,7 @@ import { ADAPTER_IDLE_LIMIT_S, callTimeoutMs } from "../agents/budget.js";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { chmodSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   buildAgentEnv, buildSecretInventory, clearProviderFiles, containsSecret,
@@ -254,7 +255,7 @@ export interface AuxCallResult {
   durationMs: number;
 }
 
-const CLI_ENTRY = new URL("../cli/index.js", import.meta.url).pathname;
+const CLI_ENTRY = fileURLToPath(new URL("../cli/index.js", import.meta.url));
 
 /** Send one auxiliary prompt to the run's agent and return what came back, with provenance.
  *

@@ -737,13 +737,14 @@ export async function initCommand(opts: RunCmdOpts): Promise<void> {
  *  spec and options stored in the KB. On a complete run it writes nothing and exits with
  *  RUN_COMPLETE_EXIT_CODE. */
 export async function iterCommand(opts: { kb: string; quiet?: boolean }): Promise<void> {
-  if (!existsSync(opts.kb)) throw new Error(`no knowledge base at ${opts.kb}; prepare one with \`autosim init\``);
-  const probe = new KB(opts.kb);
+  const kbPath = existsSync(opts.kb) && statSync(opts.kb).isDirectory() ? join(opts.kb, "kb.sqlite") : opts.kb;
+  if (!existsSync(kbPath)) throw new Error(`no knowledge base at ${kbPath}; prepare one with \`autosim init\``);
+  const probe = new KB(kbPath);
   let state: StepState;
   try { state = readStepState(probe); } finally { probe.close(); }
   if (state.cursor.done) {
     process.stdout.write(JSON.stringify({
-      kb: resolve(opts.kb), runId: state.spec.id, step: "iter", iterations: [], cursor: state.cursor,
+      kb: resolve(kbPath), runId: state.spec.id, step: "iter", iterations: [], cursor: state.cursor,
     }, null, 2) + "\n");
     process.exitCode = RUN_COMPLETE_EXIT_CODE;
     return;
@@ -754,7 +755,7 @@ export async function iterCommand(opts: { kb: string; quiet?: boolean }): Promis
   // working directory.
   const app = state.spec.applications?.length ? state.spec.applications : options.app;
   await runCommand(
-    { ...options, ...(app ? { app } : {}), kb: opts.kb, quiet: opts.quiet } as RunCmdOpts,
+    { ...options, ...(app ? { app } : {}), kb: kbPath, quiet: opts.quiet } as RunCmdOpts,
     {
       kind: "iter", spec: state.spec, cursor: state.cursor, logs: state.logs,
       ...(state.carry ? { carry: state.carry } : {}), ...(state.environment ? { environment: state.environment } : {}),

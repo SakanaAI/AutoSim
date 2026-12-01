@@ -287,9 +287,21 @@ describe("viz ui plan", () => {
     expect(tomlPlan.env.AUTOSIM_VIZ_RUN_PATHS).toBeUndefined();
   });
 
-  it("rejects missing paths and invalid ports", () => {
+  it("rejects missing paths, non-run directories, and invalid ports", () => {
     expect(() => buildVizUiPlan([], {})).toThrow(/at least one/);
     expect(() => buildVizUiPlan([join(dir, "missing")], {})).toThrow(/path not found/);
     expect(() => buildVizUiPlan([dir], { port: 70000 })).toThrow(/--port must be an integer/);
+    const parent = mkdtempSync(join(tmpdir(), "autosim-viz-parent-"));
+    const child = join(parent, "run1");
+    mkdirSync(child);
+    writeFileSync(join(child, "run.json"), "{}");
+    const empty = join(parent, "empty");
+    mkdirSync(empty);
+    try {
+      expect(() => buildVizUiPlan([parent], {})).toThrow(/found run directories:.*run1/);
+      expect(() => buildVizUiPlan([empty], {})).toThrow(/not a run directory/);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 });

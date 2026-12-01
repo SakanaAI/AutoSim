@@ -273,7 +273,7 @@ export interface PromptProvenance {
 
 export interface ProviderAttemptArtifact {
   retry: number;
-  provider: "codex" | "claude" | "unknown";
+  provider: "codex" | "claude" | "headless" | "unknown";
   sessionId?: string;
   model?: string;
   reasoningEffort?: string;

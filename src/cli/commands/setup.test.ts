@@ -27,9 +27,10 @@ describe("autosim setup", () => {
   it("refuses Python older than 3.10 and warns above the newest tested version", () => {
     expect(compareMinor("3.12.1", [3, 12])).toBe(0);
     expect(compareMinor("3.9.18", [3, 10])).toBeLessThan(0);
-    expect(versionVerdict("3.9.18").error).toMatch(/older than 3\.10/);
+    expect(versionVerdict("3.9.18").error).toMatch(/older than 3\.10.*uv/);
     expect(versionVerdict("3.12.13")).toEqual({});
-    expect(versionVerdict("3.15.2").warning).toMatch(/newer than 3\.14/);
+    expect(versionVerdict("3.15.2", "uv").warning).toMatch(/newer than 3\.14.*--python 3\.12/);
+    expect(versionVerdict("3.15.2", "pip").warning).toMatch(/\/path\/to\/python3\.12/);
   });
 
   it("plans without writing: environment, base, installer, profiles and record", () => {

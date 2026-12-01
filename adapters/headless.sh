@@ -44,11 +44,18 @@ AD_BIN="${AUTOSIM_HEADLESS_BIN:-headless}"
 case "$AD_HARNESS" in claude|codex) AD_STEM="$AD_HARNESS" ;; *) AD_STEM=headless ;; esac
 
 TOTAL="${AUTOSIM_AGENT_BUDGET_SECONDS:-660}"
+case "$TOTAL" in ''|*[!0-9]*) TOTAL=660 ;; esac
+[ "$TOTAL" -lt 15 ] && TOTAL=15
 # Attempt limits in seconds: per attempt, without output, a fast empty exit, the first and the
 # largest backoff, the poll interval, and the settle time of the declaration files.
 HARDMAX=540
 IDLEMAX=240
+if [ "$IDLEMAX" -ge "$TOTAL" ]; then
+  IDLEMAX=$(( TOTAL - 1 ))
+  [ "$IDLEMAX" -lt 10 ] && IDLEMAX=10
+fi
 STARTMIN="$IDLEMAX"
+[ "$STARTMIN" -ge "$TOTAL" ] && STARTMIN=0
 REJECTFAST=30
 BACKOFF0=8
 BACKMAX=60
@@ -254,11 +261,15 @@ $PROMPT"
   fi
   add_usage "$attempt_stem.usage.json"
   USAGE_LIMITED=0
-  if ! have_output && [ -f "$attempt_stem.log" ] && grep -a -q -i -E 'usage limit|hit your (usage |session |weekly )?limit' "$attempt_stem.log"; then
-    USAGE_LIMITED=1
-    _msg=$(grep -a -i -E -m 1 'usage limit|hit your (usage |session |weekly )?limit' "$attempt_stem.log" \
-      | sed -E 's/.*"(message|text|error|result)"[[:space:]]*:[[:space:]]*"([^"]*[Ll]imit[^"]*)".*/\2/' | cut -c1-300)
-    LIMIT_LINE="$USAGE_LIMIT_MARKER $(date -u +%Y-%m-%dT%H:%M:%SZ) $_msg"
+  if ! have_output && [ -f "$attempt_stem.log" ]; then
+    _limit_hit=$(grep -a -v -E '"type"[[:space:]]*:[[:space:]]*"(tool_result|response_item|user)"' "$attempt_stem.log" \
+      | grep -a -i -E -m 1 'usage limit|hit your (usage |session |weekly )?limit' || true)
+    if [ -n "$_limit_hit" ]; then
+      USAGE_LIMITED=1
+      _msg=$(printf '%s\n' "$_limit_hit" \
+        | sed -E 's/.*"(message|text|error|result)"[[:space:]]*:[[:space:]]*"([^"]*[Ll]imit[^"]*)".*/\2/' | cut -c1-300)
+      LIMIT_LINE="$USAGE_LIMIT_MARKER $(date -u +%Y-%m-%dT%H:%M:%SZ) $_msg"
+    fi
   fi
   [ "$USAGE_LIMITED" -eq 1 ] || have_output || salvage
   if [ "$USAGE_LIMITED" -eq 1 ]; then outcome=usage_limit
@@ -282,7 +293,8 @@ ATTEMPT=0
 backoff="$BACKOFF0"
 while : ; do
   remain=$(( TOTAL - ($(now) - begin) ))
-  [ "$remain" -le "$STARTMIN" ] && break
+  [ "$remain" -le 0 ] && break
+  [ "$ATTEMPT" -gt 0 ] && [ "$remain" -le "$STARTMIN" ] && break
   cap="$HARDMAX"; [ "$remain" -lt "$cap" ] && cap="$remain"
   run_attempt "$cap"
   [ "$outcome" = usage_limit ] && break

@@ -17,7 +17,7 @@
 // depot). `PYTHON_JULIAPKG_EXE` still selects a Julia of the user's choice.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 
 import {
@@ -152,12 +152,18 @@ export function compareMinor(version: string, ref: [number, number]): number {
 }
 
 /** Warnings for a base version, or an error when it is below the minimum. */
-export function versionVerdict(version: string): { error?: string; warning?: string } {
+export function versionVerdict(version: string, installer: "uv" | "pip" = "uv"): { error?: string; warning?: string } {
   if (compareMinor(version, PYTHON_MIN) < 0) {
-    return { error: `Python ${version} is older than ${PYTHON_MIN.join(".")}, the oldest version AutoSim supports` };
+    return {
+      error: `Python ${version} is older than ${PYTHON_MIN.join(".")}, the oldest version AutoSim supports` +
+        " (install Python 3.10+ or install uv from https://docs.astral.sh/uv/ which downloads Python 3.12 automatically)",
+    };
   }
   if (compareMinor(version, PYTHON_TESTED_MAX) > 0) {
-    return { warning: `Python ${version} is newer than ${PYTHON_TESTED_MAX.join(".")}; a requirement without a binary wheel for it is compiled from source and may fail (pass --python 3.12)` };
+    const hint = installer === "uv"
+      ? "pass --python 3.12"
+      : "pass --python /path/to/python3.12 or install uv";
+    return { warning: `Python ${version} is newer than ${PYTHON_TESTED_MAX.join(".")}; a requirement without a binary wheel for it is compiled from source and may fail (${hint})` };
   }
   return {};
 }
@@ -229,7 +235,7 @@ export function setup(o: SetupOptions, env: NodeJS.ProcessEnv = process.env): Se
     const v = pythonVersion(base);
     if (!v) return fail(`cannot run the base interpreter '${base}'`);
     report.baseVersion = v;
-    const verdict = versionVerdict(v);
+    const verdict = versionVerdict(v, installer);
     if (verdict.error) return fail(verdict.error);
     if (verdict.warning) report.warnings.push(verdict.warning);
   }
@@ -243,14 +249,19 @@ export function setup(o: SetupOptions, env: NodeJS.ProcessEnv = process.env): Se
 
   const started = Date.now();
   const quiet = Boolean(o.json);
-  if (exists && (o.force || !existsSync(python))) rmSync(venv, { recursive: true, force: true });
+  const usablePip = installer === "uv"
+    || (existsSync(python) && spawnSync(python, ["-m", "pip", "--version"], { stdio: "ignore" }).status === 0);
+  if (exists && (o.force || !existsSync(python) || !usablePip)) rmSync(venv, { recursive: true, force: true });
   const reuse = existsSync(python);
   if (!reuse) {
     mkdirSync(dirname(venv), { recursive: true });
     const made = installer === "uv"
       ? run(uv!, ["venv", "--quiet", "--python", base, venv], quiet)
       : run(base, ["-m", "venv", venv], quiet);
-    if (!made.ok) return fail(`creating the environment failed: ${made.detail}`);
+    if (!made.ok) {
+      if (existsSync(venv)) rmSync(venv, { recursive: true, force: true });
+      return fail(`creating the environment failed: ${made.detail}`);
+    }
   }
   const reqArgs = files.flatMap((f) => ["-r", f]);
   const installed = installer === "uv"
@@ -282,9 +293,19 @@ export function setup(o: SetupOptions, env: NodeJS.ProcessEnv = process.env): Se
     }
   }
 
+  let profiles = report.profiles;
+  if (reuse && existsSync(record)) {
+    try {
+      const prev = JSON.parse(readFileSync(record, "utf8")) as Partial<PythonRecord>;
+      if (prev.venv && resolve(prev.venv) === venv && Array.isArray(prev.profiles)) {
+        profiles = [...new Set([...prev.profiles, ...report.profiles])];
+      }
+    } catch { /* ignore unreadable prior record */ }
+  }
+  report.profiles = profiles;
   const rec: PythonRecord = {
     schema: "autosim-python/1", python, venv, base, baseVersion: report.baseVersion ?? "", installer,
-    profiles: report.profiles, packageVersion: packageInfo().version, createdAt: new Date().toISOString(),
+    profiles, packageVersion: packageInfo().version, createdAt: new Date().toISOString(),
   };
   mkdirSync(dirname(record), { recursive: true });
   writeFileSync(record, JSON.stringify(rec, null, 2) + "\n");

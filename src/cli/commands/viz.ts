@@ -11,10 +11,10 @@ import { renderAnimation, cachedAnimations } from "../../viz/animate.js";
 import { renderFrames } from "../../viz/frames.js";
 import { exportRunView, writeRunViewAtomic, withIsolatedKb } from "../../viz/export.js";
 import { resolveStagedRollout } from "../../loop/rolloutStaging.js";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { copyFileSync, readFileSync, existsSync, mkdirSync, mkdtempSync, statSync } from "node:fs";
+import { copyFileSync, readFileSync, readdirSync, existsSync, mkdirSync, mkdtempSync, statSync } from "node:fs";
 import { isInstalledPackage, pyDir, resolveEvalPython } from "../../util/pythonPlane.js";
 
 export function vizGraph(pathArg: string): void {
@@ -287,6 +287,10 @@ export interface VizUiPlan {
   copiedNote?: string;
 }
 
+function isRunDir(dir: string): boolean {
+  return existsSync(join(dir, "kb.sqlite")) || existsSync(join(dir, "run.json")) || existsSync(join(dir, "trace.jsonl"));
+}
+
 /** Build the command and environment for `autosim viz ui` without spawning Marimo. */
 export function buildVizUiPlan(
   experiments: readonly string[],
@@ -304,6 +308,18 @@ export function buildVizUiPlan(
     for (const t of targets) {
       if (t.toLowerCase().endsWith(".toml")) {
         throw new Error(`viz ui: pass a single runs.toml catalog or one or more run directories (got ${t})`);
+      }
+      if (statSync(t).isDirectory() && !isRunDir(t)) {
+        const childRuns = readdirSync(t)
+          .map((name) => join(t, name))
+          .filter((p) => { try { return statSync(p).isDirectory() && isRunDir(p); } catch { return false; } });
+        if (childRuns.length > 0) {
+          throw new Error(
+            `viz ui: ${t} is not a run directory (no kb.sqlite or run.json); found run directories: ` +
+            `${childRuns.slice(0, 5).join(", ")}. Pass one or more of them directly.`
+          );
+        }
+        throw new Error(`viz ui: ${t} is not a run directory (no kb.sqlite, run.json, or trace.jsonl)`);
       }
     }
   }
@@ -389,5 +405,13 @@ export async function vizUi(experiments: readonly string[], opts: VizUiOptions =
       else resolveExit(status ?? 1);
     });
   });
-  if (code !== 0) process.exitCode = code;
+  if (code !== 0) {
+    const probe = spawnSync(plan.python, ["-c", "import marimo"], { stdio: "ignore" });
+    if (probe.status !== 0) {
+      process.stderr.write(
+        `[viz ui] marimo is not installed in ${plan.python}. Run \`autosim setup\` to install the UI dependencies and try again.\n`,
+      );
+    }
+    process.exitCode = code;
+  }
 }

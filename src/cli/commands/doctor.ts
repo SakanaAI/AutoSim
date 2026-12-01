@@ -269,14 +269,18 @@ export function doctor(o: DoctorOptions, env: NodeJS.ProcessEnv = process.env): 
   // iteration. An agent named by --agent or by the application's agent.yaml that cannot run fails
   // the check; without a named agent the failure is a warning, since `autosim run --agent` can
   // still name one.
-  const named = Boolean(o.agent?.trim()) || applicationAgentConfig(appEnv) !== null;
+  let named = Boolean(o.agent?.trim());
   try {
+    if (!named) named = applicationAgentConfig(appEnv) !== null;
     const { main } = resolveRunAgents({ agent: o.agent, needAgent: true, env: appEnv });
     const harness = main.harnessBinary ? `; ${main.harnessBinary.path}${main.harnessBinary.version ? ` (${main.harnessBinary.version})` : ""}` : "";
     checks.push({ name: "agent", status: "pass", detail: describeAgentLine("calls", main).replace(/^\[agent\] calls: /, "") + harness });
   } catch (e) {
-    if (!(e instanceof AgentResolutionError)) throw e;
-    checks.push({ name: "agent", status: named ? "fail" : "warn", detail: e.message });
+    if (e instanceof AgentResolutionError) {
+      checks.push({ name: "agent", status: named ? "fail" : "warn", detail: e.message });
+    } else {
+      checks.push({ name: "agent", status: "fail", detail: e instanceof Error ? e.message : String(e) });
+    }
   }
   return checks;
 }

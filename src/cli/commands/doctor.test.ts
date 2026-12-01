@@ -75,4 +75,14 @@ describe("autosim doctor", () => {
       status: "warn", detail: expect.stringMatching(/^app_template_toy: the data directory .*autosim\/data\/app_template_toy does not exist/),
     });
   }, 120_000);
+
+  it("reports invalid agent.yaml as a failed agent check instead of crashing", () => {
+    const app = join(tmp(), "bad-agent-app");
+    cpSync(template, app, { recursive: true });
+    writeFileSync(join(app, "agent.yaml"), "agent: [not: valid: yaml\n");
+    const checks = doctor({ app: [app] }, { HOME: tmp(), PATH: process.env.PATH, AUTOSIM_EVAL_PYTHON: join(tmp(), "missing-python") });
+    expect(checks.find((c) => c.name === "agent")).toMatchObject({
+      status: "fail", detail: expect.stringMatching(/agent\.yaml/),
+    });
+  });
 });

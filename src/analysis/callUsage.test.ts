@@ -72,6 +72,19 @@ describe("call usage", () => {
     expect(ok).toMatchObject({ startedAt: "2026-11-15T10:00:00.000Z", endedAt: "2026-11-15T10:00:05.000Z" });
     expect(ok.limitRefusal).toBeUndefined();
     expect(limitRefusalLine(ok)).toBeNull();
+
+    // Succeeded attempts and non-error tool outputs mentioning "usage limit" must NOT abort the run.
+    const succeededWithPhrase = {
+      ...attempt(10, 0, 1),
+      wrapper: { ...wrapper(1_763_200_000, 1_763_200_010), exitCode: 0, outcome: "solution" },
+      log: JSON.stringify({ type: "turn.failed", error: { message: "usage limit" } }),
+    } as unknown as ProviderAttemptArtifact;
+    expect(limitRefusalOf([succeededWithPhrase])).toBeNull();
+    const toolReadWithPhrase = {
+      ...refused,
+      log: JSON.stringify({ type: "response_item", payload: { type: "function_call_output", output: "const LIMIT = /usage limit/i;" } }),
+    } as unknown as ProviderAttemptArtifact;
+    expect(limitRefusalOf([toolReadWithPhrase])).toBeNull();
   });
 
   it("appends a ledger line per call and aggregates by call kind and by agent", () => {

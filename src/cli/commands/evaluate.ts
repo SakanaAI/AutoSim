@@ -8,7 +8,7 @@
 // is deleted afterwards. The request carries the run's objective, so `objectiveScore` is the one a
 // candidate of that run would receive.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { copyKbFile } from "../../kb/readOnly.js";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
@@ -66,20 +66,20 @@ function languageOf(program: string): "python" | "julia" {
 /** Open the problem: a copy of `--kb`, or a temporary KB seeded from the options. */
 function openProblem(opts: EvaluateOpts, scratch: string): { kb: KB; spec: RunSpec } {
   if (opts.kb) {
-    if (!existsSync(opts.kb)) throw new Error(`no knowledge base at ${opts.kb}`);
+    const kbPath = existsSync(opts.kb) && statSync(opts.kb).isDirectory() ? join(opts.kb, "kb.sqlite") : opts.kb;
+    if (!existsSync(kbPath)) throw new Error(`no knowledge base at ${kbPath}`);
     const copy = join(scratch, "kb.sqlite");
     // Through SQLite: one consistent snapshot, including records still in the source's `-wal`.
-    copyKbFile(opts.kb, copy);
+    copyKbFile(kbPath, copy);
     const kb = new KB(copy);
-    const state = { spec: problemSpec(kb, opts.kb) };
-    // The application directories of the run: the stored options of `init`, else the spec's record.
+    const state = { spec: problemSpec(kb, kbPath) };
     // The application directories of the run: the spec's resolved (absolute) record, else the
     // stored options of `init`.
     const apps = state.spec.applications?.length ? state.spec.applications
       : (() => { try { return readStepState(kb).options.app ?? []; } catch { return []; } })();
     if (apps.length) applyAppOption(apps);
     // A run with a goal: the evaluator reports the goal metrics of its problem directory.
-    exportProblemRoot(dirname(resolve(opts.kb)));
+    exportProblemRoot(dirname(resolve(kbPath)));
     exportMetricSandbox();
     addPlaceholders(kb, state.spec);
     return { kb, spec: state.spec };

@@ -84,7 +84,12 @@ describe("application directories", () => {
     execFileSync("git", ["init", "-q", repo]);
     expect(applicationHiddenRoots({})).toEqual([]);
     registerSeedApplications([{ dataRoots: [data, join(data, "missing")] }]);
-    expect(applicationHiddenRoots({ [APP_DIR_ENV]: app })).toEqual([app, repo, data]);
+    try {
+      expect(applicationHiddenRoots({ [APP_DIR_ENV]: app })).toEqual([app, repo, data]);
+      expect(applicationHiddenRoots({})).toEqual([data]);
+    } finally {
+      registerSeedApplications([]);
+    }
   });
 });
 

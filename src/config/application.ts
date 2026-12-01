@@ -146,12 +146,14 @@ export function registerSeedApplications(apps: readonly { dataRoots?: readonly s
  */
 export function applicationHiddenRoots(env: NodeJS.ProcessEnv = process.env): string[] {
   const dirs = applicationDirs(env);
-  if (dirs.length === 0) return [];
-  const out: string[] = [];
+  const candidates: (string | null)[] = [];
   for (const d of dirs) {
-    for (const r of [d, git(d, ["rev-parse", "--show-toplevel"]), ...seedDataRoots]) {
-      if (r && !out.includes(r) && isDirectory(r)) out.push(r);
-    }
+    candidates.push(d, git(d, ["rev-parse", "--show-toplevel"]));
+  }
+  candidates.push(...seedDataRoots);
+  const out: string[] = [];
+  for (const r of candidates) {
+    if (r && !out.includes(r) && isDirectory(r)) out.push(r);
   }
   return out;
 }
