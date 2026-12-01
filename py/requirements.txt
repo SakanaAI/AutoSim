@@ -1,8 +1,11 @@
-# Python data plane of AutoSim, minimal CPU profile: the evaluator, seed generation, the scaffold of
-# `autosim problem new`, the metrics and the explanation media (GIF clips). `autosim setup` installs
-# this file into the environment it creates; extras are the files `requirements-<extra>.txt`.
+# Python data plane of AutoSim, default CPU profile: the evaluator, seed generation, the scaffold of
+# `autosim problem new`, the metrics, rendering (GIF clips), and the interactive Marimo analysis UI.
+# `autosim setup` installs this file into the environment it creates; extras are `requirements-<extra>.txt`.
 numpy>=1.26
 scipy>=1.11
 h5py>=3.9
 matplotlib>=3.8
 pillow>=10.0
+marimo>=0.18
+pandas>=2.2
+plotly>=5.24

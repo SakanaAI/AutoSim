@@ -19,6 +19,12 @@
 // `src/analysis/prompt.ts` (call 2, MODIFICATION — candidate generation).
 
 import { goalSectionLines, type GoalPromptView } from "../goal/prompt.js";
+import { lineCount, numberedSource } from "../analysisContent/format.js";
+import {
+  WRITEUP_DISCOVERIES_HEADING, WRITEUP_MAPPING_HEADING,
+  writeupDiscoveriesLines, writeupMappingLines, type WriteupMappingTask,
+} from "../analysisContent/prompts.js";
+import type { WriteupDiscoveriesTask } from "../analysisContent/writeup.js";
 import { AUX_REPLY_FILE } from "./auxCall.js";
 
 /** Hard cap on the admitted-candidate summary, in characters. The user's specification: the point
@@ -60,6 +66,12 @@ export interface SummaryPromptContext {
   datasetNotes?: string | null;
   /** The run's scientific goal. Absent without one, which renders the prompt as before. */
   goal?: GoalPromptView;
+  /** Analysis content (default on): when present on an admitted attempt, asks for the math-to-code
+   *  mapping as a `### MATH-TO-CODE MAPPING` section of the reply. */
+  mapping?: WriteupMappingTask;
+  /** Analysis content (default on): when due, asks for the run discoveries narrative as a
+   *  `### DISCOVERIES OF THE RUN` section of the reply. */
+  discoveries?: WriteupDiscoveriesTask;
 }
 
 /** The write-up prompt. */
@@ -100,9 +112,16 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
     lines.push("");
     lines.push(`> ${ctx.intent.split("\n").join("\n> ")}`);
   }
+  const withMapping = ctx.admitted && ctx.mapping !== undefined;
+  const withDiscoveries = ctx.discoveries !== undefined;
+  const extraSections = [
+    ...(withMapping ? [`\`${WRITEUP_MAPPING_HEADING}\``] : []),
+    ...(withDiscoveries ? [`\`${WRITEUP_DISCOVERIES_HEADING}\``] : []),
+  ];
   lines.push("");
+  if (withMapping) lines.push(`The candidate source (${lineCount(ctx.runCode)} lines, numbered from 1):`, "");
   lines.push(`\`\`\`${ctx.language}`);
-  lines.push(ctx.runCode);
+  lines.push(withMapping ? numberedSource(ctx.runCode) : ctx.runCode);
   lines.push("```");
   lines.push("");
 
@@ -151,7 +170,9 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
   if (ctx.admitted) {
     lines.push(
       `Its contents: a markdown summary of this simulation, **at most ${SUMMARY_MAX_CHARS} characters**. ` +
-      "The summary and nothing else — no preamble, no heading, no code fence around the whole thing.",
+      (extraSections.length
+        ? `No preamble, no heading and no code fence around the summary; follow it with ${extraSections.join(" and ")} below (the character limit covers the summary alone).`
+        : "The summary and nothing else — no preamble, no heading, no code fence around the whole thing."),
     );
     lines.push("");
     lines.push("Cover, in this order and as compactly as you can:");
@@ -194,7 +215,9 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
     lines.push(
       "This candidate was not kept, so there is no record of it anywhere except what you write now. " +
       `Its contents: ONE short entry for the problem's development log — **at most 400 characters** ` +
-      "— so the next iteration does not repeat it. The entry and nothing else.",
+      (extraSections.length
+        ? `— so the next iteration does not repeat it, followed by ${extraSections.join(" and ")} below (the character limit covers the log entry alone).`
+        : "— so the next iteration does not repeat it. The entry and nothing else."),
     );
     if (ctx.datasetNotes && ctx.datasetNotes.trim()) {
       lines.push("");
@@ -223,6 +246,12 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
     );
   }
   lines.push("");
+  if (withMapping && ctx.mapping) {
+    lines.push(...writeupMappingLines(ctx.mapping, { lines: lineCount(ctx.runCode) }));
+  }
+  if (withDiscoveries && ctx.discoveries) {
+    lines.push(...writeupDiscoveriesLines({ ...ctx.discoveries, withMapping }));
+  }
   return { text: lines.join("\n") };
 }
 

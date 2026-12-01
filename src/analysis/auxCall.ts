@@ -155,7 +155,7 @@ interface AuxCallOptions {
   /** Rendered prompt. Already built; this module only sends and reads. */
   prompt: string;
   /** Names this call for the workdir and the persisted prompt file. */
-  label: "selection" | "summary";
+  label: "selection" | "summary" | "content";
   /** Extra environment (tests override PATH here). */
   env?: NodeJS.ProcessEnv;
   secretEnv?: NodeJS.ProcessEnv;

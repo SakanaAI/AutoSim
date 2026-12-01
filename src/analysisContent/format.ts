@@ -1,0 +1,293 @@
+// Formats of the analysis content a run writes into `<bundle>/analysis-content/`, and the checks a
+// generated file passes before it is written. The formats are the ones the analysis notebook reads
+// (`docs/analysis-content.md`):
+//
+//   analysis-content/mappings/<version id>.json   schema autosim.math-code-mapping/v1
+//   analysis-content/parameters.json              schema autosim.parameter-tracking/v1
+//   analysis-content/discoveries.md               Markdown, at most about 250 words
+//   analysis-content/provenance.json              schema autosim.analysis-content-provenance/v1
+//
+// `checkMapping` holds the notebook reader's own checks (ranges inside the source, entries with
+// lines, the source hash) plus the stricter ones a generated file must pass (documented category,
+// non-empty equation and description, the version id the framework asked for).
+
+import { createHash } from "node:crypto";
+
+export const CONTENT_DIR = "analysis-content";
+export const MAPPINGS_DIR = "mappings";
+export const TRACKING_FILE = "parameters.json";
+export const DISCOVERIES_FILE = "discoveries.md";
+export const PROVENANCE_FILE = "provenance.json";
+/** One line per generation call: kind, version, outcome, tokens, duration. */
+export const CALLS_FILE = "calls.jsonl";
+/** Prompts and replies of the generation calls, for audit. */
+export const CALL_RECORDS_DIR = "calls";
+
+export const MAPPING_SCHEMA = "autosim.math-code-mapping/v1";
+export const TRACKING_SCHEMA = "autosim.parameter-tracking/v1";
+export const PROVENANCE_SCHEMA = "autosim.analysis-content-provenance/v1";
+
+/** When the discoveries narrative is rewritten during a run. */
+export type DiscoveriesWhen = "every" | "best-change";
+
+/** The term categories of the mapping format. A generated entry must use one of these. */
+export const CATEGORIES = [
+  "advection",
+  "diffusion",
+  "reaction",
+  "forcing",
+  "closure",
+  "boundary condition",
+  "initial condition",
+  "numerical scheme",
+  "fitted parameter",
+  "constraint",
+  "other",
+] as const;
+export type Category = typeof CATEGORIES[number];
+
+/** Word limit of the discoveries text: the format asks for 150 to 250 words; a reply up to this
+ *  bound is accepted, a longer one is repaired once and otherwise not written. */
+export const DISCOVERIES_MAX_WORDS = 300;
+/** Upper bound on entries of one mapping (the instructions ask for 4 to 10). */
+export const MAPPING_MAX_ENTRIES = 16;
+
+export interface MappingEntry {
+  term: string;
+  category: Category;
+  equation: string;
+  description: string;
+  lines: Array<[number, number]>;
+  parameters?: string[];
+}
+
+export interface MappingSymbol {
+  symbol: string;
+  meaning: string;
+  unit?: string;
+}
+
+export interface Mapping {
+  schema: typeof MAPPING_SCHEMA;
+  versionId: string;
+  language: string;
+  sourceSha256: string;
+  overview: string;
+  symbols?: MappingSymbol[];
+  entries: MappingEntry[];
+}
+
+export interface TrackedValue {
+  value: number;
+  unit: string;
+  fitted: boolean;
+  /** `recorded`: the run's fit record holds the value. `initial`: a fitted parameter whose fitted
+   *  value the run did not record; the value is the program's starting value. Absent on a fixed
+   *  value read from the source. */
+  valueKind?: "recorded" | "initial";
+  description?: string;
+}
+
+export interface TrackingVersion {
+  versionId: string;
+  parameters: Record<string, TrackedValue>;
+  categories: string[];
+  terms: string[];
+}
+
+export interface TrackingParameter {
+  name: string;
+  unit: string;
+  description: string;
+}
+
+export interface Tracking {
+  schema: typeof TRACKING_SCHEMA;
+  runKey: string;
+  parameters: TrackingParameter[];
+  categories: string[];
+  termCategories: Record<string, string>;
+  versions: TrackingVersion[];
+}
+
+export function sha256Text(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/** Number of lines as Python's `str.splitlines()` counts them for program text (the notebook
+ *  reader counts with it): a final line break does not start a new line. */
+export function lineCount(source: string): number {
+  if (source.length === 0) return 0;
+  const parts = source.split(/\r\n|\r|\n/);
+  return /(\r\n|\r|\n)$/.test(source) ? parts.length - 1 : parts.length;
+}
+
+/** The source with 1-based line numbers, as the generation prompt shows it. */
+export function numberedSource(source: string): string {
+  const lines = source.split(/\r\n|\r|\n/).slice(0, lineCount(source));
+  const width = String(lines.length).length;
+  return lines.map((line, i) => `${String(i + 1).padStart(width)}| ${line}`).join("\n");
+}
+
+/** The JSON object of a reply: the reply itself, or the first fenced block, or the text from the
+ *  first `{` to the last `}`. Null when none of these parses to an object. */
+export function extractJsonObject(text: string): Record<string, unknown> | null {
+  const candidates: string[] = [text.trim()];
+  const fence = /```(?:json)?\s*\n([\s\S]*?)```/i.exec(text);
+  if (fence) candidates.push(fence[1]!.trim());
+  const first = text.indexOf("{");
+  const last = text.lastIndexOf("}");
+  if (first >= 0 && last > first) candidates.push(text.slice(first, last + 1));
+  for (const candidate of candidates) {
+    try {
+      const value: unknown = JSON.parse(candidate);
+      if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+    } catch { /* try the next form */ }
+  }
+  // LaTeX in the equation strings often carries a backslash that is no JSON escape (`\ `, `\alpha`,
+  // `\mathrm`): read such a backslash as a literal one. Valid escapes are left as written.
+  for (const candidate of candidates) {
+    const repaired = candidate.replace(/\\(\\|["\/bfnrt]|u[0-9a-fA-F]{4})|\\/g, (m, valid: string | undefined) => (valid ? m : "\\\\"));
+    if (repaired === candidate) continue;
+    try {
+      const value: unknown = JSON.parse(repaired);
+      if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+    } catch { /* try the next form */ }
+  }
+  return null;
+}
+
+const isCategory = (value: unknown): value is Category =>
+  typeof value === "string" && (CATEGORIES as readonly string[]).includes(value);
+
+function toRanges(value: unknown, where: string, problems: string[]): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  if (!Array.isArray(value)) {
+    problems.push(`${where}: lines must be a list of [start, end]`);
+    return out;
+  }
+  for (const item of value) {
+    const pair = Number.isInteger(item) ? [item, item] : item;
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every((n) => Number.isInteger(n))) {
+      problems.push(`${where}: line range ${JSON.stringify(item)} is not [start, end]`);
+      continue;
+    }
+    const [start, end] = pair as [number, number];
+    if (start < 1 || end < start) {
+      problems.push(`${where}: line range [${start}, ${end}] is empty or starts before line 1`);
+      continue;
+    }
+    out.push([start, end]);
+  }
+  return out;
+}
+
+const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+
+export interface MappingCheck {
+  mapping: Mapping | null;
+  problems: string[];
+}
+
+/** Build and check the mapping of one version from the decoded reply. The framework sets
+ *  `schema`, `versionId`, `language` and `sourceSha256` from what it knows; the reply supplies the
+ *  overview, symbols and entries. `problems` is empty when the mapping can be written. */
+export function checkMapping(
+  data: Record<string, unknown> | null,
+  version: { versionId: string; language: string; source: string },
+): MappingCheck {
+  const problems: string[] = [];
+  if (data === null) return { mapping: null, problems: ["the reply holds no JSON object"] };
+  const replyId = text(data.versionId);
+  if (replyId && replyId !== version.versionId && !version.versionId.endsWith(`-${replyId}`)) {
+    problems.push(`versionId is ${JSON.stringify(replyId)}, expected ${JSON.stringify(version.versionId)}`);
+  }
+  const n = lineCount(version.source);
+  const rawEntries = Array.isArray(data.entries) ? data.entries : [];
+  if (rawEntries.length === 0) problems.push("the mapping has no entries");
+  if (rawEntries.length > MAPPING_MAX_ENTRIES) {
+    problems.push(`the mapping has ${rawEntries.length} entries; at most ${MAPPING_MAX_ENTRIES} are allowed`);
+  }
+  const entries: MappingEntry[] = [];
+  const seen = new Set<string>();
+  rawEntries.forEach((raw, i) => {
+    const where = `entry ${i + 1}`;
+    if (!raw || typeof raw !== "object") {
+      problems.push(`${where} is not an object`);
+      return;
+    }
+    const r = raw as Record<string, unknown>;
+    const term = text(r.term);
+    const equation = text(r.equation);
+    const description = text(r.description);
+    const label = term ? `${where} (${term})` : where;
+    if (!term) problems.push(`${where} has no term`);
+    if (term && seen.has(term)) problems.push(`${label}: the term name is used twice`);
+    seen.add(term);
+    if (!equation) problems.push(`${label} has no equation`);
+    if (equation.includes("$")) problems.push(`${label}: the equation must be LaTeX without $ delimiters`);
+    if (!description) problems.push(`${label} has no description`);
+    if (!isCategory(r.category)) {
+      problems.push(`${label}: category ${JSON.stringify(r.category)} is not one of: ${CATEGORIES.join(", ")}`);
+    }
+    const lines = toRanges(r.lines, label, problems);
+    if (lines.length === 0) problems.push(`${label} maps to no lines`);
+    for (const [start, end] of lines) {
+      if (end > n) problems.push(`${label}: lines ${start} to ${end} end after the last line (${n})`);
+    }
+    const parameters = Array.isArray(r.parameters)
+      ? r.parameters.filter((p): p is string => typeof p === "string" && p.trim().length > 0).map((p) => p.trim())
+      : [];
+    entries.push({
+      term, category: (isCategory(r.category) ? r.category : "other"), equation, description, lines,
+      ...(parameters.length ? { parameters } : {}),
+    });
+  });
+  const symbols: MappingSymbol[] = (Array.isArray(data.symbols) ? data.symbols : [])
+    .filter((s): s is Record<string, unknown> => Boolean(s) && typeof s === "object")
+    .map((s) => ({ symbol: text(s.symbol), meaning: text(s.meaning), ...(text(s.unit) ? { unit: text(s.unit) } : {}) }))
+    .filter((s) => s.symbol && s.meaning);
+  const mapping: Mapping = {
+    schema: MAPPING_SCHEMA,
+    versionId: version.versionId,
+    language: version.language,
+    sourceSha256: sha256Text(version.source),
+    overview: text(data.overview),
+    ...(symbols.length ? { symbols } : {}),
+    entries,
+  };
+  if (!mapping.overview) problems.push("the mapping has no overview");
+  return { mapping: problems.length ? null : mapping, problems };
+}
+
+/** Problems of a mapping file already on disk against the version's current source: the checks of
+ *  the notebook reader (`check_mapping`). Empty means the file is valid for this source. */
+export function checkStoredMapping(data: unknown, source: string): string[] {
+  if (!data || typeof data !== "object") return ["the file does not hold a JSON object"];
+  const m = data as Record<string, unknown>;
+  const problems: string[] = [];
+  if (m.schema !== MAPPING_SCHEMA) problems.push(`schema is ${JSON.stringify(m.schema)}, expected ${MAPPING_SCHEMA}`);
+  if (typeof m.sourceSha256 === "string" && m.sourceSha256 && m.sourceSha256 !== sha256Text(source)) {
+    problems.push("the source differs from the one the mapping was written for");
+  }
+  const n = lineCount(source);
+  const entries = Array.isArray(m.entries) ? m.entries : [];
+  if (entries.length === 0) problems.push("the mapping has no entries");
+  entries.forEach((raw, i) => {
+    const e = (raw ?? {}) as Record<string, unknown>;
+    const local: string[] = [];
+    const lines = toRanges(e.lines ?? [], `entry ${i + 1}`, local);
+    problems.push(...local);
+    if (!text(e.term) || !text(e.equation)) problems.push(`entry ${i + 1} needs a term and an equation`);
+    if (lines.length === 0) problems.push(`entry ${i + 1} maps to no lines`);
+    for (const [start, end] of lines) {
+      if (end > n) problems.push(`entry ${i + 1}: lines ${start} to ${end} end after the last line (${n})`);
+    }
+  });
+  return problems;
+}
+
+/** Words of a Markdown text, counted as whitespace-separated tokens outside Markdown markers. */
+export function wordCount(markdown: string): number {
+  return markdown.replace(/[#*_`>|-]+/g, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+}

@@ -708,8 +708,8 @@ describe("scoreHeldOutTest fit-at-admission", () => {
   });
 
   it("marks a terminal pass shallower than the admission depth as unfitted", async () => {
-    // enso_v1: terminalHorizon 256 clamps to 16 under an admission depth of 24, so the terminal
-    // pass scores the unfitted program; the held-out pass at the default depth still fits.
+    // A terminal horizon clamped to 16 under an admission depth of 24 scores the unfitted program;
+    // the held-out pass at the default depth still fits.
     const reqs: any[] = [];
     const terminalStub: EvalClient = { async evaluate(req) {
       reqs.push(req);

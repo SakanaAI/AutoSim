@@ -6,8 +6,8 @@ This guide takes you from a fresh machine to your first AutoSim run. It assumes 
 
 | Component | Purpose | Location |
 |---|---|---|
-| AutoSim | `autosim` CLI (TypeScript) and Python data plane (evaluator, metrics, rendering) | npm global prefix (for example `/usr/local/lib/node_modules/autosim`) |
-| Python environment | Numerical libraries (`py/requirements.txt`), created by `autosim setup` | `~/.cache/autosim/python` (or `$XDG_CACHE_HOME/autosim/python`) |
+| AutoSim | `autosim` CLI (TypeScript) and Python data plane (evaluator, metrics, rendering, Marimo UI) | npm global prefix (for example `/usr/local/lib/node_modules/autosim`) |
+| Python environment | Core numerical and visualization libraries (`py/requirements.txt`), created by `autosim setup` | `~/.cache/autosim/python` (or `$XDG_CACHE_HOME/autosim/python`) |
 | Setup record | Records the interpreter path for all subsequent commands | `~/.config/autosim/python.json` (or `$XDG_CONFIG_HOME/autosim/python.json`) |
 | Temporary scratch | Split caches, per-eval scratch arrays, and agent working directories | `$TMPDIR` (override eval scratch with `AUTOSIM_EVAL_SCRATCH_DIR`) |
 | Your application | Your data, loaders, descriptions, and metrics (in your own Git repo) | A directory you choose (for example `~/my-project/autosim`) |
@@ -52,7 +52,7 @@ Once the repository is public, `npm pack github:SakanaAI/AutoSim` replaces the f
 autosim setup
 ```
 
-`autosim setup` creates a virtual environment using `uv` (downloading Python 3.12 if needed), or falls back to `python3 -m venv` with the first Python 3.10 to 3.14 on `PATH`. It installs only `py/requirements.txt` (NumPy, SciPy, h5py, Matplotlib, Pillow; ~160 to 230 MB, ~7 to 15 seconds). AutoSim itself is never installed with `pip`.
+`autosim setup` creates a virtual environment using `uv` (downloading Python 3.12 if needed), or falls back to `python3 -m venv` with the first Python 3.10 to 3.14 on `PATH`. It installs `py/requirements.txt` (NumPy, SciPy, h5py, Matplotlib, Pillow, Marimo, pandas, Plotly), which covers evaluation, metrics, rendering, and the interactive `autosim viz ui` interface. AutoSim itself is never installed with `pip`.
 
 If your system `python3` is 3.15, install `uv` or pass `--python 3.12` (h5py has no Python 3.15 wheel yet). To use your own Python environment instead, export `AUTOSIM_EVAL_PYTHON=/path/to/python`.
 
@@ -103,7 +103,7 @@ pass  node            Node 22.14.0
 pass  node sqlite     node:sqlite loads
 pass  package         autosim 0.1.0 at /usr/local/lib/node_modules/autosim
 pass  python          Python 3.12.13 at ~/.cache/autosim/python/bin/python, chosen by the environment of autosim setup
-pass  python imports  10 modules of the data plane import
+pass  python imports  14 modules of the data plane import
 info  python extras   imageio_ffmpeg (media) no, the_well (well) no, juliacall (julia) no, sympy (solvers) no, ...
 info  julia           not set up (Python candidates only; autosim setup --extras julia adds Julia)
 warn  sandbox         bubblewrap does not exist on darwin: candidate programs run under an in-process guard ...
@@ -160,7 +160,7 @@ autosim run --app my-project/autosim --datasets my_problem --iterations 2 --kb r
 - Start with `--iterations 2`, then continue a finished run with `--previous-kb runs/first/kb.sqlite` and a fresh `--kb`.
 - Keep `runs/` outside your application repository, and always use a fresh run directory.
 - Before iteration 1, AutoSim prints `[agent]` with the resolved agent, model, and effort so you can cancel if needed. Override with `--agent <spec>` or `my-project/autosim/agent.yaml` ([docs/coding-agents.md](coding-agents.md)).
-- When the run ends, read `runs/first/summary.md` or run `autosim simulation best --dataset my_problem --kb runs/first/kb.sqlite`.
+- When the run ends, open the interactive analysis UI with `autosim viz ui runs/first` (read-only `marimo run`, or add `--edit` for `marimo edit`), read `runs/first/summary.md`, or run `autosim simulation best --dataset my_problem --kb runs/first/kb.sqlite`.
 
 ## Updating and removing
 
@@ -191,7 +191,7 @@ npm ci && npm run build
 node dist/cli/index.js setup --extras media,test
 export AUTOSIM_EVAL_PYTHON=~/.cache/autosim/python/bin/python
 npm test
-( cd py && "$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests tests -q )
+( cd py && "$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests autosim_viz/tests tests -q )
 .github/scripts/pack-install-smoke.sh /tmp/autosim-smoke
 ```
 

@@ -1,4 +1,4 @@
-"""Isolation for untrusted model code (TODO P0#1 / P0#2).
+"""Isolation for untrusted model code.
 
 The data plane exec()s agent-authored ``rollout`` code. Agents have
 repeatedly produced "models" that read the raw dataset files and return ground
@@ -16,7 +16,7 @@ If ``bwrap`` is unavailable (e.g. a colleague's laptop) we fall back to an
 in-process audit-hook guard — weaker (C-level opens bypass it) but better than
 nothing, and loudly flagged so the operator knows the run is not hardened.
 
-Resource limits (P0#2): a CPU-time ``setrlimit`` on the child catches runaway
+Resource limits: a CPU-time ``setrlimit`` on the child catches runaway
 model code; the wall-clock timeout + process-group kill lives in ``runner.py`` /
 ``subprocess.ts``. We deliberately do NOT set ``RLIMIT_AS`` — CUDA reserves huge
 virtual address space and an AS cap spuriously kills GPU models.

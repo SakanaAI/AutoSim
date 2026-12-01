@@ -45,6 +45,9 @@ import {
 import { IterationUndo, PROVIDER_USAGE_LIMIT_STATUS, ProviderUsageLimitError, usageLimitOf, type UsageLimitStop } from "../analysis/usageLimit.js";
 import { callUsage } from "../analysis/callUsage.js";
 import type { FailedCall } from "./types.js";
+import { flattenFitParameters } from "../analysisContent/facts.js";
+import type { WriteupMappingTask } from "../analysisContent/prompts.js";
+import type { WriteupDiscoveriesTask, WriteupMappingPort } from "../analysisContent/writeup.js";
 
 /** Iterations in a row that end with a failed agent call before the run stops. */
 const STOP_AFTER_FAILED_CALLS = 2;
@@ -142,6 +145,11 @@ export interface IterationParams {
    *  evaluated once per run and passed in so every iteration surfaces them as reference points in the
    *  prompt and trace. Undefined = controls off (byte-identical to before). */
   referenceControls?: InBandControls;
+  /** Analysis-content port (on by default unless `--no-analysis-content`): supplies mapping and
+   *  discoveries tasks to the write-up call and collects its sections. */
+  writeupMapping?: WriteupMappingPort;
+  /** True on the last iteration of a dataset's budget, so the write-up call updates `discoveries.md`. */
+  lastOfDataset?: boolean;
 }
 
 /** A candidate defines a `fit()` → its train RMSE is meaningful (post-fit, in-sample) and worth
@@ -836,13 +844,12 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // the admitted analysis's diagnostics, and to enrich a rejection's dataset note.
   const diagSummary = (ev.errorTrace.summary ?? "").trim();
 
-  // HORIZON-RESOLVED reading of this attempt (lever 1 of the 20260729 tensor_ds analysis). The
-  // per-step curves already existed in the response and were dropped at this boundary: the agent read
-  // only the horizon-POOLED `valRmse`, which on that dataset ranks a physics-free shrinkage regression
-  // ABOVE a working nematic solver — pooling averages a tail in which the metric pays 1.41σ for
-  // staying alive and 1.00σ for dying. Derived parent-side (zero new eval compute) from data already
-  // on the wire, recorded below, and surfaced to the NEXT iteration through `horizonState`.
-  // EXPOSURE ONLY: no gate, minimal condition, objective, parent choice, or replacement reads it.
+  // Horizon-resolved reading of this attempt. The per-step curves already exist in the response;
+  // surfacing early/late error growth lets the agent distinguish stable dynamics from mean-shrinkage
+  // models that score lower on horizon-pooled RMSE alone. Derived parent-side (zero new eval compute)
+  // from data already on the wire, recorded below, and surfaced to the next iteration through
+  // `horizonState`. Exposure only: no gate, minimal condition, objective, parent choice, or
+  // replacement reads it.
   const horizon = computeHorizonProfile({
     perStepRmse: ev.valPerStepRmse,
     perStepCorrelation: ev.valPerStepStateCorrelation,
@@ -933,11 +940,46 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   let summaryRecord: { text: string; target: "simulation" | "journal" } | undefined;
   let summaryMs = 0;
   const runSummaryCall = async (
-    admitted: boolean, storedSimulationId: string | null,
+    admitted: boolean, storedSimulationId: string | null, admittedMetrics?: Record<string, number>,
   ): Promise<string | null> => {
     if (!deps.summarizer) return null;
     const t0 = Date.now();
     p.onCall?.("write-up");
+    let mappingTask: WriteupMappingTask | undefined;
+    if (admitted && storedSimulationId && p.writeupMapping) {
+      const parentId = parentEdges[0]?.id ?? null;
+      const inp = p.writeupMapping.inputs({ simulationId: storedSimulationId, datasetId: p.datasetId, parentId });
+      mappingTask = {
+        versionLabel: inp.versionLabel,
+        language: result.candidate.language ?? modelLang,
+        dataset: inp.dataset,
+        parent: parentId ? { label: parentId, mapping: inp.parentMapping } : null,
+        change: proposal?.change ?? "",
+        fit: { parameters: flattenFitParameters(ev.fitParameters), text: ev.fitReturn ?? "" },
+      };
+    }
+    let discoveriesTask: WriteupDiscoveriesTask | undefined;
+    if (p.writeupMapping?.discoveriesTask) {
+      const task = p.writeupMapping.discoveriesTask({
+        simulationId: storedSimulationId ?? simulationId,
+        attemptId,
+        datasetId: p.datasetId,
+        iteration: p.iteration,
+        admitted,
+        tier: tierLabel(mc.tier),
+        message: ev.message ?? "",
+        parentId: parentEdges[0]?.id ?? declaredParents[0]?.id ?? null,
+        language: result.candidate.language ?? modelLang,
+        source: result.candidate.runCode,
+        metrics: admittedMetrics ?? {},
+        finite: ev.finite,
+        change: proposal?.change ?? "",
+        hypothesis: proposal?.hypothesis ?? "",
+        fitParameters: ev.fitParameters,
+        fitText: ev.fitReturn ?? "",
+      }, { final: p.lastOfDataset === true });
+      if (task) discoveriesTask = task;
+    }
     const out = await deps.summarizer.summarize({
       agent: p.agent,
       attemptId,
@@ -979,9 +1021,32 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       // it reflects what was actually stored this iteration.
       datasetNotes: admitted ? null : (kb.journalText(p.datasetId) ?? ""),
       ...(goalView ? { goal: goalView } : {}),
+      ...(mappingTask ? { mapping: mappingTask } : {}),
+      ...(discoveriesTask ? { discoveries: discoveriesTask } : {}),
     });
     summaryMs = Date.now() - t0;
     summaryCall = out.call;
+    if (mappingTask && storedSimulationId && p.writeupMapping) {
+      p.writeupMapping.accept({
+        simulationId: storedSimulationId,
+        attemptId,
+        iteration: p.iteration,
+        text: out.mapping ?? null,
+        ...(out.call.failure ? { failure: out.call.failure } : {}),
+        prompt: out.call.prompt,
+        attempts: out.call.attempts,
+      });
+    }
+    if (discoveriesTask && p.writeupMapping?.acceptDiscoveries) {
+      p.writeupMapping.acceptDiscoveries({
+        attemptId,
+        iteration: p.iteration,
+        text: out.discoveries ?? null,
+        ...(out.call.failure ? { failure: out.call.failure } : {}),
+        prompt: out.call.prompt,
+        attempts: out.call.attempts,
+      });
+    }
     if (!out.summary) return null;
     // ⚠️ THE SINGLE-WRITER GUARD. `AgentSummary` already refuses a program and re-asks once; this is
     // the same check at the seam where the text actually becomes DURABLE, so it holds for any
@@ -1671,7 +1736,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // CALL 3 on the admit path. Runs BEFORE `addSimulation` so the write-up lands with the row rather
   // than as a follow-up UPDATE — a summary written by a second statement is a summary that is
   // missing whenever the process dies between the two.
-  const admittedSummary = await runSummaryCall(true, simulationId);
+  const admittedSummary = await runSummaryCall(true, simulationId, metrics);
   if (admittedSummary) summaryRecord = { text: admittedSummary, target: "simulation" };
   kb.addSimulation({
     id: simulationId,
@@ -1808,6 +1873,12 @@ export interface DiscoveryOptions {
   /** Hook for progress logging (stderr). `at` is the dataset's iteration counted from 1, of its
    *  budget: the form the progress lines and `summary.md` print (the trace counts from 0). */
   onIteration?: (log: IterationLog, at: { iteration: number; of: number }) => void;
+  /** Awaited after each iteration, after its trace line and before the run's guards: validates and
+   *  stores `analysis-content/` written by the write-up call. Must not throw. */
+  afterIteration?: (log: IterationLog) => Promise<void>;
+  /** Analysis-content port passed to each iteration's write-up call (on by default unless
+   *  `--no-analysis-content`). */
+  writeupMapping?: WriteupMappingPort;
   /** Hook for progress logging (stderr): an agent call of an iteration starts. `iteration` counts
    *  from 1 within the dataset, as `onIteration`'s `at`. */
   onCall?: (call: { datasetId: string; iteration: number; of: number; kind: AgentCallKind; agent: string }) => void;
@@ -2238,6 +2309,7 @@ export async function runDiscovery(
         solvedRmse: run.solvedRmse, // fp32 staged frames for a solving candidate (see solved.ts)
         confirmSeeds: CONFIRM_SEEDS,
         emitTrace: opts.onTrace,
+        ...(opts.writeupMapping ? { writeupMapping: opts.writeupMapping, lastOfDataset: i === run.iterations - 1 } : {}),
       });
       } catch (error) {
         if (!(error instanceof ProviderUsageLimitError)) throw error;
@@ -2257,6 +2329,20 @@ export async function runDiscovery(
       logs.push(log);
       opts.onIteration?.(log, { iteration: i + 1, of: run.iterations });
       cursor = { datasetIndex, datasetIteration: i + 1, globalIteration: globalIter, done: false };
+      if (opts.afterIteration) {
+        try {
+          await opts.afterIteration(log);
+        } catch (error) {
+          if (!(error instanceof ProviderUsageLimitError)) throw error;
+          runStatus = PROVIDER_USAGE_LIMIT_STATUS;
+          runStatusDetail = error.message;
+          usageLimitStop = { callKind: error.callKind, agent: error.agent, ...error.refusal, datasetId, datasetIteration: i + 1,
+            ...(error.usage ? { usage: error.usage } : {}) };
+          process.stderr.write(`[limit] ${error.message}\n[limit] run stopped after iteration ${i} of ${datasetId} (recorded)\n`);
+          datasetFinished = false;
+          break;
+        }
+      }
 
       // IN-RUN INFRASTRUCTURE GUARD. A candidate failing on its OWN exception resets the streak —
       // that is ordinary search, and the whole point of the classification boundary in

@@ -29,7 +29,7 @@ vi.mock("../../viz/frames.js", () => ({
   }),
 }));
 
-const { vizGraph, vizAnimate, vizFrames } = await import("./viz.js");
+const { vizGraph, vizAnimate, vizFrames, buildVizUiPlan } = await import("./viz.js");
 
 const LAYOUT = ["u", "v", "p", "mask"];
 let dir: string;
@@ -253,5 +253,43 @@ describe("viz re-rolls load the run's application and the dataset's access code"
     expect(process.env.AUTOSIM_APP_DIR).toBeUndefined();
     const err = stderr.mock.calls.map((c) => String(c[0])).join("");
     expect(err).toMatch(/application directory .*gone of run\.json not found/);
+  });
+});
+
+describe("viz ui plan", () => {
+  it("defaults to marimo run on a single run directory or kb.sqlite", () => {
+    const plan = buildVizUiPlan([dir], {}, { AUTOSIM_EVAL_PYTHON: "/opt/py/bin/python" });
+    expect(plan.mode).toBe("run");
+    expect(plan.python).toBe("/opt/py/bin/python");
+    expect(plan.args.slice(0, 6)).toEqual(["-m", "marimo", "run", "--no-sandbox", "--host", "127.0.0.1"]);
+    expect(plan.args.slice(-3)).toEqual(["--", "--run", dir]);
+    expect(plan.env.AUTOSIM_VIZ_RUN_PATHS).toBe(JSON.stringify([dir]));
+    expect(plan.env.PYTHONPATH).toMatch(/py$/);
+  });
+
+  it("supports --edit, --port, --headless, custom --notebook copy, and runs.toml catalogs", () => {
+    const customNb = join(dir, "custom", "my_analysis.py");
+    const editPlan = buildVizUiPlan([join(dir, "kb.sqlite")], { edit: true, host: "0.0.0.0", port: 8918, headless: true, notebook: customNb }, { AUTOSIM_EVAL_PYTHON: "/opt/py/bin/python" });
+    expect(editPlan.mode).toBe("edit");
+    expect(editPlan.args).toContain("--watch");
+    expect(editPlan.args).toContain("--headless");
+    expect(editPlan.args).toContain("--port");
+    expect(editPlan.args).toContain("8918");
+    expect(existsSync(customNb)).toBe(true);
+    expect(editPlan.notebookPath).toBe(customNb);
+    expect(editPlan.copiedNote).toMatch(/copied the bundled analysis notebook/);
+
+    const toml = join(dir, "runs.toml");
+    writeFileSync(toml, '[[run]]\nkey = "a"\npath = "."\n');
+    const tomlPlan = buildVizUiPlan([toml], {}, { AUTOSIM_EVAL_PYTHON: "/opt/py/bin/python" });
+    expect(tomlPlan.args.slice(-3)).toEqual(["--", "--runs", toml]);
+    expect(tomlPlan.env.AUTOSIM_VIZ_RUNS).toBe(toml);
+    expect(tomlPlan.env.AUTOSIM_VIZ_RUN_PATHS).toBeUndefined();
+  });
+
+  it("rejects missing paths and invalid ports", () => {
+    expect(() => buildVizUiPlan([], {})).toThrow(/at least one/);
+    expect(() => buildVizUiPlan([join(dir, "missing")], {})).toThrow(/path not found/);
+    expect(() => buildVizUiPlan([dir], { port: 70000 })).toThrow(/--port must be an integer/);
   });
 });

@@ -1,0 +1,71 @@
+{
+ "schema": "autosim.math-code-mapping/v1",
+ "versionId": "toy-s002",
+ "language": "python",
+ "sourceSha256": "e24d7cef1cb78f7fa70921154c2f582892555f651491b52a34042ed77d21ab70",
+ "overview": "A field that decays by a factor per step that fit(train) sets, started from the last observed frame.",
+ "entries": [
+  {
+   "term": "linear decay",
+   "category": "reaction",
+   "equation": "x_{n+1} = g\\,x_n",
+   "description": "Each step multiplies the state by the fitted factor g.",
+   "lines": [
+    [
+     3,
+     3
+    ],
+    [
+     20,
+     20
+    ]
+   ],
+   "parameters": [
+    "gain"
+   ]
+  },
+  {
+   "term": "initial state",
+   "category": "initial condition",
+   "equation": "x_0 = x_{\\mathrm{obs}}(t_{\\mathrm{last}})",
+   "description": "The rollout starts from the last observed frame.",
+   "lines": [
+    [
+     17,
+     17
+    ]
+   ]
+  },
+  {
+   "term": "time stepping",
+   "category": "numerical scheme",
+   "equation": "n = 1, \\dots, N",
+   "description": "The update is repeated once per output step and every state is kept.",
+   "lines": [
+    [
+     18,
+     22
+    ]
+   ]
+  },
+  {
+   "term": "fitted gain",
+   "category": "fitted parameter",
+   "equation": "g \\leftarrow \\mathrm{fit}(\\mathrm{train})",
+   "description": "The fit step sets the decay factor from the training split before the rollout.",
+   "lines": [
+    [
+     6,
+     9
+    ],
+    [
+     12,
+     13
+    ]
+   ],
+   "parameters": [
+    "gain"
+   ]
+  }
+ ]
+}

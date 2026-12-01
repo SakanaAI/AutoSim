@@ -156,13 +156,33 @@ fi
 log "installed package unchanged ($(wc -l <"$work/manifest-after.txt" | tr -d ' ') files)"
 # Files that setup, doctor and the agent resolution read from the installed package.
 for f in py/requirements.txt py/requirements-media.txt py/requirements-julia.txt py/julia-packages.json \
-         adapters/headless.sh examples/application-template/autosim/__init__.py LICENSE; do
+         py/autosim_viz/notebooks/analysis.py adapters/headless.sh examples/application-template/autosim/__init__.py LICENSE; do
   [ -f "$pkg/$f" ] || { echo "the installed package lacks $f" >&2; exit 1; }
 done
 [ -x "$pkg/adapters/headless.sh" ] || { echo "adapters/headless.sh is not executable" >&2; exit 1; }
 [ -x "$pkg/node_modules/.bin/headless" ] || [ -x "$pkg/../.bin/headless" ] \
   || { echo "the headless CLI dependency is not installed with the package" >&2; exit 1; }
 log "adapters: $(cd "$pkg/adapters" && ls | tr '\n' ' ')"
+# Verify default analysis-content generation and Marimo notebook loading on the smoke run.
+for f in analysis-content/discoveries.md analysis-content/parameters.json analysis-content/provenance.json; do
+  [ -f "$work/run/$f" ] || { echo "smoke run lacks $f" >&2; exit 1; }
+done
+PYTHONPATH="$pkg/py" "$python" - "$work/run" "$pkg/py/autosim_viz/notebooks/analysis.py" <<'PY'
+import subprocess, sys
+from pathlib import Path
+from autosim_viz.run import open_run
+from autosim_viz import analysis as aa
+run_dir = Path(sys.argv[1])
+nb = Path(sys.argv[2])
+run = open_run(run_dir)
+best = run.best()
+assert best is not None, "smoke run has no best admitted version"
+assert aa.find_rollout_npz(run, best) is not None, f"missing rollout npz for {best}"
+assert aa.rollout_npz_figure(run, best, None) is not None, "rollout_npz_figure returned None"
+done = subprocess.run([sys.executable, "-m", "marimo", "check", str(nb)], capture_output=True, text=True)
+assert done.returncode == 0 and "error" not in done.stdout.lower(), (done.stdout, done.stderr)
+print(f"[smoke] viz: loaded {run_dir.name} (best={best}), npz replay ok, marimo check ok")
+PY
 node - "$work/run" "$app" "$pkg" <<'NODE'
 const fs = require("fs"), path = require("path");
 const [run, app, pkg] = process.argv.slice(2);

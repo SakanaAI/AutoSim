@@ -21,7 +21,8 @@ describe("CLI flag forwarding (index.ts run action)", () => {
     // `new Option("--eval ...`.
     const flags = new Set<string>();
     for (const m of src.matchAll(/(?:\.option|\.requiredOption|new Option)\("--([a-z][a-z-]*)/g)) {
-      flags.add(camel(m[1]!));
+      // Commander maps `--no-foo-bar` to `opts.fooBar`.
+      flags.add(camel(m[1]!.replace(/^no-/, "")));
     }
     expect(flags.has("simulationLang")).toBe(true); // sanity: the parser found the flags
     expect(flags.has("windowHorizon")).toBe(true); // a hidden option is found too

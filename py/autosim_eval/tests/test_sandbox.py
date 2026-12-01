@@ -1,4 +1,4 @@
-"""Sandbox / isolation tests for the data plane (TODO P0#1, P0#2).
+"""Sandbox and isolation tests for the data plane.
 
 Hermetic: uses the synthetic rotation access (numpy only, no the_well) and a
 temporary "secret" directory registered as a blocked root, so a model that tries

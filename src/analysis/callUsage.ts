@@ -16,7 +16,7 @@ import type { TokenUsage } from "./tokens.js";
 
 export const CALL_USAGE_FILE = "call_usage.jsonl";
 
-type CallKind = "generation" | "selection" | "summary";
+type CallKind = "generation" | "selection" | "summary" | "content";
 
 export interface CallUsage {
   callKind: CallKind;

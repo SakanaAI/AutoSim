@@ -16,15 +16,56 @@ const prompt = fs.readFileSync(0, "utf8");
 const first = prompt.trim().split("\n")[0] || "";
 const ids = [...new Set(prompt.match(/\b[a-z0-9_]+-s\d{3}\b/g) || [])].sort();
 
+function mappingJson(text) {
+  const m = /\((\d+) lines, numbered from 1\)/.exec(text);
+  const end = Math.max(1, m ? parseInt(m[1], 10) : 4);
+  return JSON.stringify({
+    overview: "Repeats the final frame of the input window across every forecast step.",
+    symbols: [{ symbol: "u_n", meaning: "state at forecast step n", unit: "1" }],
+    entries: [{
+      term: "persistence update",
+      category: "numerical scheme",
+      equation: "u_{n+1} = u_0",
+      description: "Copies the last observed input frame without modifying the state.",
+      lines: [[1, end]],
+    }],
+    parameters: [],
+  }, null, 2);
+}
+
+function discoveriesBody(text) {
+  const bestMatch = /Best versions? by the run's selection:\s*`([^`]+)`/.exec(text);
+  const best = bestMatch ? bestMatch[1] : (ids[ids.length - 1] || "s001");
+  return (
+    `The best admitted version so far is **${best}**, which repeats the final input frame across the forecast horizon. ` +
+    `Every evaluated attempt from this scripted persistence agent applies the same constant-state update rule without fitting free parameters. ` +
+    `No candidate improved over the persistence baseline because the scripted agent does not modify the dynamical model across iterations. ` +
+    `Scores are validation metrics observed during selection; no held-out test result is reported here.`
+  );
+}
+
 if (first.startsWith("# Review the work so far")) {
   // Selection call: keep the description, build on the newest version.
   process.stdout.write("### DESCRIPTION\nThe dataset as described.\n\n### SELECTION\nBuild on the newest version.\n\n" +
     "### CHANGE\nreplace_mechanism: hold the last frame.\n\n### PARENT\n" + (ids[ids.length - 1] || "none") + "\n");
+} else if (first.startsWith("# Math-to-code mapping of program version")) {
+  fs.writeFileSync("reply.md", mappingJson(prompt) + "\n");
+} else if (first.startsWith("# What the run has found so far")) {
+  fs.writeFileSync("reply.md", `### What the run found\n\n${discoveriesBody(prompt)}\n`);
 } else if (first.startsWith("# Write the summary for") || first.startsWith("# Record what was tried")) {
-  // Write-up call.
-  fs.writeFileSync("reply.md", "The program holds the last input frame for every step.\n\n" +
+  // Write-up call (plus optional analysis-content sections when requested).
+  const parts = [
+    "The program holds the last input frame for every step.\n\n" +
     "STRUCTURE: family=persistence; scheme=copy; state=all fields; terms=last frame; mechanistic=no\n" +
-    "MODEL-KIND: replace_mechanism\nDECLARATION: accurate - the block names the copy\n");
+    "MODEL-KIND: replace_mechanism\nDECLARATION: accurate - the block names the copy",
+  ];
+  if (prompt.includes("### MATH-TO-CODE MAPPING")) {
+    parts.push("### MATH-TO-CODE MAPPING\n```json\n" + mappingJson(prompt) + "\n```");
+  }
+  if (prompt.includes("### DISCOVERIES OF THE RUN")) {
+    parts.push("### DISCOVERIES OF THE RUN\n\n" + discoveriesBody(prompt));
+  }
+  fs.writeFileSync("reply.md", parts.join("\n\n") + "\n");
 } else {
   // Modification call: the program, the candidate declaration and the proposal the prompt asks for.
   const parent = ids.length ? ids[ids.length - 1] : null;

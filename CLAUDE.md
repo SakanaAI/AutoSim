@@ -26,7 +26,7 @@ The Python data plane runs with the interpreter named in `AUTOSIM_EVAL_PYTHON`. 
 test` creates one with the test dependencies (`py/requirements-test.txt`):
 
 ```sh
-( cd py && "$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests tests -q )   # the Python suite
+( cd py && "$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests autosim_viz/tests tests -q )   # the Python suite
 ( cd py && "$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests/test_runner.py -k sandbox )   # one test
 ( cd py && "$AUTOSIM_EVAL_PYTHON" -m autosim_eval libraries )   # which optional libraries import
 ```
@@ -99,6 +99,7 @@ src/
   kb/            SQLite persistence (the only KB writer)
   retrieval/     lexical retrieval over KB text
   analysis/      agent calls, prompts, the autosim shim, the observation workbench
+  analysisContent/ math-to-code mapping, parameter tracking, and discoveries generation
   agents/        agent specs, launching-agent detection, and resolution
   config/        agent.yaml and run spec loading
   selection/     admission criteria, the dynamics gate, the reported version
@@ -115,6 +116,7 @@ py/
   seed_kb.py            emits the seed JSON; never writes SQLite
   autosim_eval/         trusted evaluator, observations, scorer, and sandbox child
   autosim_render/       rollout replay and rendering for the viz commands
+  autosim_viz/          Marimo analysis interface, notebook, and data loaders
   tests/                tests of the registry, the seed and the application loader
 adapters/headless.sh    the agent adapter (every agent through the headless CLI)
 examples/               the example applications (toy template, plankton patches, turbulent

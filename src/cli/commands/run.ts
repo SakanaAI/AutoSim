@@ -52,6 +52,7 @@ import { agentObserveReadsData } from "../../analysis/agentSandbox.js";
 import { computeObservationProfile } from "./observe.js";
 import { DYNAMICS_GATE_DEFAULT_TAU } from "../../selection/dynamicsGate.js";
 import { deliversStaticFields } from "../../loop/staticFields.js";
+import { analysisContentHooks } from "../../analysisContent/hook.js";
 
 export type EvalKind = "stub" | "subprocess";
 export type AnalysisKind = "stub" | "agent";
@@ -67,6 +68,7 @@ export interface InlineSpec {
   previousKb?: string;
   solvedRmse?: number;
   windowHorizon?: number;
+  analysisContent?: boolean;
 }
 
 export interface RunCmdOpts extends InlineSpec {
@@ -98,6 +100,7 @@ export function buildRunSpec(o: InlineSpec): RunSpec {
     previousKb: o.previousKb?.trim() || null,
     solvedRmse: o.solvedRmse,
     windowHorizon: o.windowHorizon,
+    ...(o.analysisContent !== undefined ? { analysisContent: o.analysisContent } : {}),
   });
 }
 
@@ -596,6 +599,10 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
         ...(agents ? { agentResolution: agents } : {}),
       });
     }
+    const contentHooks = analysisContentHooks({
+      kb, kbPath: opts.kb, spec, analysis: opts.analysis, secretEnv,
+      write: opts.quiet ? () => {} : writeProgress,
+    });
     const result = await runDiscovery(
       {
         kb,
@@ -609,6 +616,10 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
       spec,
       {
         onTrace: (e) => bundle.appendTrace(e),
+        ...(contentHooks ? {
+          afterIteration: contentHooks.afterIteration,
+          writeupMapping: contentHooks.writeupMapping,
+        } : {}),
         // A terminal early stop records the bar it fired on and the criterion it applied, in the
         // bundle and in the job log. Never only implied by the schema default.
         onSolved: (datasetId, verdict, at) => bundle.recordSolved(datasetId, verdict, at),

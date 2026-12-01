@@ -260,6 +260,7 @@ function readMetaRaw(db: SqliteDb, key: string): string | null {
 
 export class KB {
   readonly db: SqliteDb;
+  private readonly readOnly: boolean;
 
   /** Dynamics-gate selection. Null = gate off ⇒ `bestSimulation` is the plain objectiveScore/valRmse
    *  argmin. A run sets it at its start (`setSelectionGate`), which also stores it in `kb_meta`
@@ -278,6 +279,7 @@ export class KB {
   constructor(path: string, opts: { readOnlyDb?: SqliteDb } = {}) {
     const raw = opts.readOnlyDb ?? new DatabaseSync(path);
     this.db = raw;
+    this.readOnly = Boolean(opts.readOnlyDb);
     if (!opts.readOnlyDb) {
       this.db.exec("PRAGMA journal_mode = WAL;");
       this.db.exec("PRAGMA foreign_keys = ON;");
@@ -660,7 +662,7 @@ export class KB {
    *  is unaffected; `setSelectionPolicy` sets both at once. */
   setSelectionGate(cfg: GateConfig | null): void {
     this.selectionGate = cfg;
-    this.setMeta(SELECTION_GATE_META, JSON.stringify(cfg));
+    if (!this.readOnly) this.setMeta(SELECTION_GATE_META, JSON.stringify(cfg));
   }
 
   /** Configure the run-scoped selection policy — the pluggable ranking `scalar` (lower =

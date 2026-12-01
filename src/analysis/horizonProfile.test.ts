@@ -1,5 +1,5 @@
-// The horizon-resolved reading, as pure arithmetic. Every case below is a shape the 20260729
-// tensor_ds analysis measured and the horizon-pooled `valRmse` cannot express.
+// The horizon-resolved reading, as pure arithmetic, covering error-growth shapes that
+// horizon-pooled `valRmse` alone cannot distinguish.
 
 import { describe, it, expect } from "vitest";
 import {

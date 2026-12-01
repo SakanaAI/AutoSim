@@ -81,7 +81,7 @@ jobs:
       - name: Python suite
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         working-directory: py
-        run: '"$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests tests -q'
+        run: '"$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests autosim_viz/tests tests -q'
 
   install:
     if: github.event_name == 'push'

@@ -28,6 +28,7 @@ import type { SkillBundle } from "../analysis/skill.js";
 import { TRANSPORT_DTYPE } from "../protocol/decode.js";
 import { describeSolved, type SolvedVerdict } from "./solved.js";
 import { applicationProvenance } from "../config/application.js";
+import { analysisContentUsage } from "../analysisContent/usage.js";
 import { CALL_USAGE_FILE, aggregateUsage, appendCallUsage, callUsage, readCallUsage } from "../analysis/callUsage.js";
 import type { RunAgents } from "../agents/resolve.js";
 
@@ -805,6 +806,7 @@ export class RunBundle {
         stateInert: result.iterations.filter((l) => l.fitMutatedState === false).length,
         stateUnknown: result.iterations.filter((l) => l.fitExecuted && l.fitMutatedState == null).length,
       };
+      const analysisContent = analysisContentUsage(this.dir);
       // Tokens, turns and tool calls by call kind and by agent, over every call of the run
       // (`call_usage.jsonl`, written per call; the content calls included).
       const usageLines = existsSync(join(this.dir, CALL_USAGE_FILE))
@@ -842,6 +844,7 @@ export class RunBundle {
             ...(explorationMeasures ? { explorationMeasures } : {}),
             toolUsage,
             ...(usageByCall ? { tokensByCall: usageByCall.tokensByCall, tokensByAgent: usageByCall.tokensByAgent } : {}),
+            ...(analysisContent ? { analysisContentUsage: analysisContent } : {}),
             ...(goals ? { goals } : {}),
             ...(goalNotes ? { goalNotes } : {}),
           },
@@ -862,6 +865,14 @@ export class RunBundle {
         lines.push(`- ${kind} (${t.agents.join(", ")}): ${t.calls} calls, input ${t.inputTokens.toLocaleString()} ` +
           `(cached ${t.cachedInputTokens.toLocaleString()}), output ${t.outputTokens.toLocaleString()}` +
           (t.callsWithTurns > 0 ? `, ${t.turns} turns, ${t.toolCalls} tool calls` : ""));
+      }
+      if (analysisContent) {
+        const wu = analysisContent.fromWriteup;
+        const wuNote = wu
+          ? `, write-up sections: ${wu.mapped} mapped${wu.failed ? `, ${wu.failed} failed` : ""}` +
+            (wu.discoveriesWritten !== undefined ? `, ${wu.discoveriesWritten} discoveries` : "")
+          : "";
+        lines.push(`- analysis-content: ${analysisContent.calls} separate call(s)${wuNote}`);
       }
       lines.push(`- duration: ${(durationMs / 1000).toFixed(1)}s`);
       lines.push("");

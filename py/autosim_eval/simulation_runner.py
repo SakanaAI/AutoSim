@@ -1,4 +1,4 @@
-"""Untrusted simulation runner — the sandboxed child (TODO P0#1).
+"""Untrusted simulation runner: the sandboxed child process.
 
 Invoked as ``python -m autosim_eval simulation-run <scratch>`` by ``runner.py``,
 normally inside a bubblewrap mount namespace (see ``sandbox.py``). It is given, in

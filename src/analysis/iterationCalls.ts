@@ -22,6 +22,10 @@ import {
 import type { TokenUsage } from "./tokens.js";
 import type { CallUsage } from "./callUsage.js";
 import { ProviderUsageLimitError } from "./usageLimit.js";
+import {
+  WRITEUP_DISCOVERIES_HEADING, WRITEUP_MAPPING_HEADING, splitContentSections,
+} from "../analysisContent/writeup.js";
+import { stubDiscoveriesBody, stubMappingText } from "../analysisContent/caller.js";
 
 /** What every auxiliary call reports back about itself, for the trace and the bundle. */
 export interface AuxCallRecord {
@@ -104,6 +108,12 @@ export interface SummaryInput extends SummaryPromptContext {
 export interface SummaryOutput {
   /** The write-up, capped. Null when the call produced nothing usable. */
   summary: string | null;
+  /** Admitted attempt with analysis content on: the body of the reply's `### MATH-TO-CODE MAPPING`
+   *  section (unchecked), null when the reply had none. Absent when not requested or the call failed. */
+  mapping?: string | null;
+  /** When the call was given the discoveries task: the body of the reply's `### DISCOVERIES OF THE
+   *  RUN` section (unchecked), null when the reply had none. Absent when not requested. */
+  discoveries?: string | null;
   call: AuxCallRecord;
 }
 
@@ -200,6 +210,12 @@ export class AgentSummary implements SummaryMethod {
   async summarize(input: SummaryInput): Promise<SummaryOutput> {
     const built = buildSummaryPromptDetailed(input);
     const prompt = built.text;
+    // Strip the analysis-content sections before checking the write-up so a missing or malformed
+    // mapping/discoveries section never discards the write-up summary.
+    const withMapping = input.admitted && input.mapping !== undefined;
+    const withDiscoveries = input.discoveries !== undefined;
+    const withContent = withMapping || withDiscoveries;
+    const writeupOf = (text: string): string => (withContent ? splitContentSections(text).rest : text);
     let result: AuxCallResult;
     try {
       result = await runAuxCall({
@@ -210,7 +226,10 @@ export class AgentSummary implements SummaryMethod {
         cliEntry: this.opts.cliEntry, timeoutMs: this.opts.timeoutMs, sandbox: this.opts.sandbox,
         // A reply that is ONE code block is the candidate's own source coming back, not a write-up
         // of it — `cleanSummary` would strip the fence and store the program as its own write-up.
-        usable: (reply) => !replyIsProgramNotProse(reply) && cleanSummary(reply).length > 0,
+        usable: (reply) => {
+          const rest = writeupOf(reply);
+          return !replyIsProgramNotProse(rest) && cleanSummary(rest).length > 0;
+        },
         repairPrompt: buildSummaryRepairPrompt(prompt, "the reply was a program, not a write-up"),
       });
     } catch (error) {
@@ -218,7 +237,8 @@ export class AgentSummary implements SummaryMethod {
       return { summary: null, call: emptyRecord(prompt, `summary call failed: ${(error as Error).message}`) };
     }
     if (result.failure) return { summary: null, call: record(result) };
-    const body = result.text;
+    const split = withContent ? splitContentSections(result.text) : { rest: result.text, mapping: null, discoveries: null };
+    const body = split.rest;
     // Refuse a reply that is nothing but a fenced program even after the repair round. Storing it
     // would put a copy of the candidate's source in `simulations.notes` and every later prompt that
     // renders it — a populated field that is worse than an empty one, because it reads as a summary.
@@ -232,7 +252,12 @@ export class AgentSummary implements SummaryMethod {
     // every later prompt renders, so it competes for the same budget thirty times over.
     const cap = input.admitted ? undefined : 400;
     const summary = cleanSummary(body, cap);
-    return { summary: summary.length > 0 ? summary : null, call: record(result) };
+    return {
+      summary: summary.length > 0 ? summary : null,
+      ...(withMapping ? { mapping: split.mapping } : {}),
+      ...(withDiscoveries ? { discoveries: split.discoveries } : {}),
+      call: record(result),
+    };
   }
 }
 
@@ -272,6 +297,22 @@ export class StubSummary implements SummaryMethod {
     const summary = input.admitted
       ? `stub summary for ${input.simulationId ?? "candidate"}`
       : `tried: stub rejection entry (tier ${input.tier})`;
-    return { summary, call: stubRecord(buildSummaryPrompt(input), summary) };
+    const mapping = input.admitted && input.mapping
+      ? stubMappingText(input.mapping.versionLabel, input.runCode, input.mapping.fit.parameters)
+      : undefined;
+    const discoveries = input.discoveries
+      ? stubDiscoveriesBody(input.discoveries.facts, input.discoveries.bestIds)
+      : undefined;
+    const reply = [
+      summary,
+      ...(mapping ? ["", WRITEUP_MAPPING_HEADING, "```json", mapping, "```"] : []),
+      ...(discoveries ? ["", WRITEUP_DISCOVERIES_HEADING, "", discoveries] : []),
+    ].join("\n");
+    return {
+      summary,
+      ...(mapping !== undefined ? { mapping } : {}),
+      ...(discoveries !== undefined ? { discoveries } : {}),
+      call: stubRecord(buildSummaryPrompt(input), reply),
+    };
   }
 }

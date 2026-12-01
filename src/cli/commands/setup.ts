@@ -35,10 +35,12 @@ const UV_DEFAULT_PYTHON = "3.12";
 const PATH_CANDIDATES = ["python3.12", "python3.13", "python3.11", "python3.14", "python3.10", "python3"];
 
 /** Modules that must import for the data plane to run: the evaluator, seed generation, the scaffold
- *  of `autosim problem new` and the residual card. Run with `py/` as the working directory. */
+ *  of `autosim problem new`, the residual card, and the Marimo analysis interface. Run with `py/` as
+ *  the working directory. */
 export const DATA_PLANE_IMPORTS = [
-  "numpy", "scipy", "h5py", "matplotlib", "PIL",
+  "numpy", "scipy", "h5py", "matplotlib", "PIL", "marimo", "pandas", "plotly",
   "dataset_registry", "seed_kb", "autosim_eval.runner", "autosim_eval.scaffold", "autosim_render.candidate_panel",
+  "autosim_viz",
 ];
 
 interface SetupOptions {

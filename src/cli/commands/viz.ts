@@ -11,8 +11,11 @@ import { renderAnimation, cachedAnimations } from "../../viz/animate.js";
 import { renderFrames } from "../../viz/frames.js";
 import { exportRunView, writeRunViewAtomic, withIsolatedKb } from "../../viz/export.js";
 import { resolveStagedRollout } from "../../loop/rolloutStaging.js";
-import { join, resolve } from "node:path";
-import { readFileSync, existsSync, mkdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { copyFileSync, readFileSync, existsSync, mkdirSync, mkdtempSync, statSync } from "node:fs";
+import { isInstalledPackage, pyDir, resolveEvalPython } from "../../util/pythonPlane.js";
 
 export function vizGraph(pathArg: string): void {
   const exp = resolveExperiment(pathArg);
@@ -208,8 +211,8 @@ export async function vizAnimate(
 }
 
 /** Render static 2-panel [GT | sim] frame PNGs at selected timesteps for post-hoc visual inspection
- *  (freeze / phase-drift / boundary artifacts the scalar RMSE buries). Standalone run-admin tool —
- *  writes to <experiment>/viz/frames/<sim>/step_###.png so any teammate can Read them. */
+ *  (freeze / phase-drift / boundary artifacts the scalar RMSE buries). Writes to
+ *  <experiment>/viz/frames/<sim>/step_###.png. */
 export async function vizFrames(
   pathArg: string,
   opts: { simulation: string; steps?: string; nSteps?: number; nSamples?: number; field?: number; seed?: number },
@@ -259,4 +262,132 @@ export function vizExport(pathArg: string, opts: { output: string; omitCode?: bo
   const view = exportRunView(pathArg, { includeCode: !opts.omitCode });
   if (opts.output === "-") process.stdout.write(`${JSON.stringify(view, null, 2)}\n`);
   else writeRunViewAtomic(view, opts.output);
+}
+
+export interface VizUiOptions {
+  /** Open in editable notebook mode (`marimo edit --watch`) instead of app mode (`marimo run`, default). */
+  edit?: boolean;
+  /** Host to bind (default 127.0.0.1). */
+  host?: string;
+  /** Port to bind (omitted lets marimo choose). */
+  port?: number;
+  /** Do not open a browser window automatically. */
+  headless?: boolean;
+  /** Custom analysis notebook path (with `--edit`, copies the bundled notebook there if absent). */
+  notebook?: string;
+}
+
+export interface VizUiPlan {
+  python: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  notebookPath: string;
+  mode: "run" | "edit";
+  targets: string[];
+  copiedNote?: string;
+}
+
+/** Build the command and environment for `autosim viz ui` without spawning Marimo. */
+export function buildVizUiPlan(
+  experiments: readonly string[],
+  opts: VizUiOptions = {},
+  env: NodeJS.ProcessEnv = process.env,
+): VizUiPlan {
+  if (!experiments.length) throw new Error("viz ui: pass at least one run directory, kb.sqlite, or runs.toml");
+  const targets = experiments.map((p) => {
+    const abs = resolve(p);
+    if (!existsSync(abs)) throw new Error(`viz ui: path not found: ${p}`);
+    return abs;
+  });
+  const isTomlCatalog = targets.length === 1 && targets[0]!.toLowerCase().endsWith(".toml") && statSync(targets[0]!).isFile();
+  if (!isTomlCatalog) {
+    for (const t of targets) {
+      if (t.toLowerCase().endsWith(".toml")) {
+        throw new Error(`viz ui: pass a single runs.toml catalog or one or more run directories (got ${t})`);
+      }
+    }
+  }
+
+  const plane = pyDir(env);
+  const bundled = join(plane, "autosim_viz", "notebooks", "analysis.py");
+  if (!existsSync(bundled)) throw new Error(`viz ui: bundled analysis notebook missing at ${bundled}`);
+
+  const mode: "run" | "edit" = opts.edit ? "edit" : "run";
+  let notebookPath = bundled;
+  let copiedNote: string | undefined;
+  if (opts.notebook) {
+    notebookPath = resolve(opts.notebook);
+    if (!existsSync(notebookPath)) {
+      if (mode === "edit") {
+        mkdirSync(dirname(notebookPath), { recursive: true });
+        copyFileSync(bundled, notebookPath);
+        copiedNote = `copied the bundled analysis notebook to ${notebookPath}`;
+      } else {
+        throw new Error(`viz ui: notebook not found: ${opts.notebook}`);
+      }
+    }
+  } else if (mode === "edit" && isInstalledPackage()) {
+    const scratch = mkdtempSync(join(tmpdir(), "autosim-ui-"));
+    notebookPath = join(scratch, "analysis.py");
+    copyFileSync(bundled, notebookPath);
+    copiedNote = `editing a writable copy at ${notebookPath} (pass --notebook <file> to keep edits at a chosen path)`;
+  }
+
+  const { python } = resolveEvalPython(env);
+  const host = opts.host?.trim() || "127.0.0.1";
+  const args = ["-m", "marimo", mode, "--no-sandbox"];
+  if (mode === "edit") args.push("--watch");
+  args.push("--host", host);
+  if (opts.port !== undefined) {
+    if (!Number.isInteger(opts.port) || opts.port < 1 || opts.port > 65535) {
+      throw new Error(`viz ui: --port must be an integer between 1 and 65535, got '${opts.port}'`);
+    }
+    args.push("--port", String(opts.port));
+  }
+  if (opts.headless) args.push("--headless");
+  args.push(notebookPath, "--");
+  if (isTomlCatalog) args.push("--runs", targets[0]!);
+  else for (const t of targets) args.push("--run", t);
+
+  const nextEnv: NodeJS.ProcessEnv = { ...env };
+  const existingPyPath = nextEnv.PYTHONPATH ?? "";
+  nextEnv.PYTHONPATH = existingPyPath ? `${plane}${delimiter}${existingPyPath}` : plane;
+  if (isTomlCatalog) {
+    nextEnv.AUTOSIM_VIZ_RUNS = targets[0]!;
+    delete nextEnv.AUTOSIM_VIZ_RUN_PATHS;
+    delete nextEnv.AUTOSIM_VIZ_RUN;
+  } else {
+    nextEnv.AUTOSIM_VIZ_RUN_PATHS = JSON.stringify(targets);
+    delete nextEnv.AUTOSIM_VIZ_RUNS;
+  }
+
+  return { python, args, env: nextEnv, notebookPath, mode, targets, ...(copiedNote ? { copiedNote } : {}) };
+}
+
+/** Launch the interactive Marimo analysis interface (`marimo run` by default; `marimo edit --watch` with `--edit`). */
+export async function vizUi(experiments: readonly string[], opts: VizUiOptions = {}): Promise<void> {
+  const plan = buildVizUiPlan(experiments, opts);
+  if (plan.copiedNote) process.stderr.write(`[viz ui] ${plan.copiedNote}\n`);
+  const code = await new Promise<number>((resolveExit, reject) => {
+    const child = spawn(plan.python, plan.args, { env: plan.env, stdio: "inherit" });
+    const forward = (sig: NodeJS.Signals) => {
+      if (!child.killed) child.kill(sig);
+    };
+    process.on("SIGINT", forward);
+    process.on("SIGTERM", forward);
+    const cleanup = () => {
+      process.off("SIGINT", forward);
+      process.off("SIGTERM", forward);
+    };
+    child.on("error", (err) => {
+      cleanup();
+      reject(new Error(`viz ui: failed to start ${plan.python}: ${err.message}`));
+    });
+    child.on("close", (status, signal) => {
+      cleanup();
+      if (signal) resolveExit(0);
+      else resolveExit(status ?? 1);
+    });
+  });
+  if (code !== 0) process.exitCode = code;
 }

@@ -1904,7 +1904,7 @@ def _object_leak_frac(rolled, samples, field_names):
     whole-frame-translation cheat. Native-cheap (⚡): one masked mean, no FFT. STATIC-mask datasets only
     (cyl/foil); returns None on fsi / no-mask / shape-mismatch (mask is from TRUTH, so a spatial-scaled
     or channel-sliced pred that no longer aligns must NOT invent a value). Computed on the RAW pre-slice
-    arrays because `_slice_scored_fields` drops the mask channel. rpb-expert `metric_impls_rpb.py`."""
+    arrays because `_slice_scored_fields` drops the mask channel."""
     names = [str(n).strip().lower() for n in (field_names or [])]
     if "mask" not in names:
         return None
@@ -1941,8 +1941,8 @@ def _object_leak_frac(rolled, samples, field_names):
 def _divergence_residual(rolled, samples):
     """Incompressibility residual: |∇·u| averaged over fluid + rollout (dimensionless, dx=U=1 on the grid).
     ~0 ⇒ incompressible; growing ⇒ broken/absent pressure projection or compressible drift the early
-    RMSE tolerates. ABSOLUTE constraint (pred-only; truth is ≈ divergence-free). Native-cheap ⚡ (two
-    finite-difference gradients). Uses the scored u,v (channels 0,1). rpb-expert `metric_impls_rpb.py`."""
+    RMSE tolerates. ABSOLUTE constraint (pred-only; truth is ≈ divergence-free). Native-cheap (two
+    finite-difference gradients). Uses the scored u,v (channels 0,1)."""
     vals = []
     for rec, s in zip(rolled, samples):
         if not rec.get("finite", True):

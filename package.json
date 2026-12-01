@@ -16,6 +16,7 @@
     "py/julia-packages.json",
     "py/autosim_eval/",
     "py/autosim_render/",
+    "py/autosim_viz/",
     "adapters/",
     "examples/application-template/",
     "examples/plankton-patches/",

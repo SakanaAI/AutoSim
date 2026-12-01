@@ -1,0 +1,537 @@
+// Generation of the analysis content of a run: the math-to-code mapping and the significant
+// parameters of every admitted version that lacks them, the parameter and term tracking of the run,
+// and the text of its discoveries. One function serves both entries: `autosim analyze --kb` on an
+// existing knowledge base, and the run loop after each iteration (enabled by default; disable with
+// `--no-analysis-content`).
+//
+// The generation never changes the search: it reads the KB and the trace, writes only under
+// `<bundle>/analysis-content/` (hidden from the search's agent calls by the sandbox), and returns
+// normally whatever the agent replies. A reply that fails its checks is repaired once
+// (`runAuxCall`'s bounded repair round); a version whose generation failed twice is recorded and
+// not tried again by the loop (`autosim analyze --retry-failed` tries it again).
+//
+// In-run options control when and how the sections are collected:
+//   `fromWriteup` (`writeup.ts`): an admitted version's mapping comes from its write-up reply,
+//     passes the same checks, and is stored in the same files.
+//   `discoveriesWhen: "best-change"`: the discoveries text is rewritten when the best version
+//     changes, after every `DISCOVERIES_EVERY_ADMITTED` new admitted versions, and at the end of a
+//     dataset (`final`).
+//   `calls: false` (default in-run merged mode): the run makes no separate content call. The
+//     mapping comes from the write-up reply or is recorded as failed; the discoveries text comes
+//     from the write-up reply (`discoveriesFromWriteup`) when that call was given the task.
+
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { KB } from "../kb/store.js";
+import {
+  CALLS_FILE, CALL_RECORDS_DIR, CATEGORIES, CONTENT_DIR, DISCOVERIES_FILE, DISCOVERIES_MAX_WORDS,
+  MAPPINGS_DIR, PROVENANCE_FILE, PROVENANCE_SCHEMA, TRACKING_FILE, TRACKING_SCHEMA, checkMapping,
+  checkStoredMapping, extractJsonObject, sha256Text, wordCount, type DiscoveriesWhen, type Mapping,
+  type TrackedValue, type Tracking, type TrackingParameter, type TrackingVersion,
+} from "./format.js";
+import { collectRunFacts, lineageOrder, type RunFacts, type VersionFacts } from "./facts.js";
+import {
+  buildDiscoveriesPrompt, buildDiscoveriesRepairPrompt, buildMappingPrompt, buildMappingRepairPrompt,
+} from "./prompts.js";
+import type { ContentCaller, ContentKind, ContentReply } from "./caller.js";
+import type { ContentCallRecord } from "./usage.js";
+import type { WriteupDiscoveriesOutcome, WriteupMappingOutcome } from "./writeup.js";
+import { DISCOVERIES_FILE_HEADING } from "./prompts.js";
+
+export { analysisContentUsage, type ContentCallRecord } from "./usage.js";
+
+/** Tracked parameters shown as axes of the parallel coordinates plot. */
+const MAX_TRACKED = 8;
+/** Parameters kept per version in the tracking file. */
+const MAX_PER_VERSION = 12;
+const STATE_FILE = "state.json";
+/** Under `discoveriesWhen: "best-change"`: new admitted versions after which the text is rewritten
+ *  even when the best version stayed. */
+export const DISCOVERIES_EVERY_ADMITTED = 3;
+
+export interface ContentOptions {
+  kb: KB;
+  bundleDir: string;
+  /** The run's name in the tracking and provenance files (the run directory's name). */
+  runKey: string;
+  caller: ContentCaller;
+  /** Map only these version ids (default: every admitted version without a valid mapping). */
+  versions?: readonly string[];
+  /** Try again the versions whose generation failed before. */
+  retryFailed?: boolean;
+  /** Write the discoveries text (default true). */
+  discoveries?: boolean;
+  /** The run's iteration counter, recorded with each call. */
+  iteration?: number;
+  /** Mapping sections extracted from write-up replies since the last pass, by version id. A
+   *  version with a usable section is mapped without a separate call. */
+  fromWriteup?: ReadonlyMap<string, WriteupMappingOutcome>;
+  /** When the discoveries text is rewritten (default `every`: whenever its facts changed). */
+  discoveriesWhen?: DiscoveriesWhen;
+  /** The pass at the end of a dataset: under `best-change` the text is rewritten when its facts
+   *  changed since it was written. */
+  final?: boolean;
+  /** When false (merged write-up mode): no separate mapping or discoveries call; only the
+   *  write-up's sections are checked and stored. Default true. */
+  calls?: boolean;
+  /** Merged write-up mode: the discoveries section of the last write-up reply that was given the
+   *  task, null or absent when none was. */
+  discoveriesFromWriteup?: WriteupDiscoveriesOutcome | null;
+  log?: (line: string) => void;
+  now?: () => Date;
+}
+
+export interface ContentReport {
+  mapped: string[];
+  /** The versions of `mapped` whose mapping came from the write-up reply (no call). Absent when
+   *  none did. */
+  fromWriteup?: string[];
+  kept: string[];
+  failed: Array<{ versionId: string; problems: string[] }>;
+  skipped: string[];
+  /** `deferred`: the facts changed, and `best-change` keeps the text until the best version
+   *  changes, more versions are admitted, or the dataset ends. */
+  discoveries: "written" | "unchanged" | "deferred" | "failed" | "skipped";
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  durationMs: number;
+}
+
+interface ContentState {
+  /** Version id to the number of failed generations (each includes its repair round). */
+  failed: Record<string, number>;
+  discoveriesDigest?: string;
+  callSeq: number;
+  /** Producer, model and date of each mapping written by a run or `autosim analyze`; `origin:
+   *  writeup` for a mapping taken from the write-up reply. */
+  versions: Record<string, { generatedBy: string; model: string; date: string; origin?: "writeup" }>;
+  discoveries?: {
+    generatedBy: string; model: string; date: string; words: number; inputs: string[];
+    /** `best-change`: the schedule and the iteration after which the text was written. */
+    when?: "best-change"; iteration?: number;
+    /** `writeup`: written by the write-up call (merged mode). */
+    origin?: "writeup";
+  };
+  /** `best-change`: the versions and the best ids the written text describes. */
+  discoveriesAt?: { versions: string[]; best: string[] };
+}
+
+/** ISO time with the local offset, minute precision (`2026-11-15T12:10+09:00`). */
+export function isoLocal(date: Date): string {
+  const offset = -date.getTimezoneOffset();
+  const sign = offset >= 0 ? "+" : "-";
+  const abs = Math.abs(offset);
+  const local = new Date(date.getTime() + offset * 60_000).toISOString().slice(0, 16);
+  return `${local}${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+}
+
+function readJson<T>(path: string): T | null {
+  try { return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as T) : null; } catch { return null; }
+}
+
+/** Write through a temporary file and a rename, so a reader never sees half a file. */
+function writeAtomic(path: string, text: string): void {
+  const tmp = `${path}.tmp-${process.pid}`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, path);
+}
+
+/** Numeric tokens of a text whose value equals `value` within a relative 1e-4; the first such token
+ *  as written in the text, or null. Used to take a fitted value from the recorded fit text. */
+export function recordedNumber(value: number, text: string): number | null {
+  for (const match of text.matchAll(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g)) {
+    const token = Number(match[0]);
+    if (Number.isFinite(token) && Math.abs(token - value) <= 1e-4 * Math.max(Math.abs(value), 1e-12)) return token;
+  }
+  return null;
+}
+
+/** The parameters of one version for the tracking file. Fitted values come from the run's fit
+ *  record: `parameters()` output first, then a number of the recorded fit text equal to the
+ *  agent's value. A fitted parameter without a recorded value keeps the program's starting value
+ *  and is marked `valueKind: "initial"`. Recorded parameters the reply did not name are added. */
+export function trackedParameters(reply: unknown, v: VersionFacts): Record<string, TrackedValue> {
+  const out: Record<string, TrackedValue> = {};
+  const list = Array.isArray(reply) ? reply : [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const p = raw as Record<string, unknown>;
+    const name = typeof p.name === "string" ? p.name.trim() : "";
+    const value = typeof p.value === "number" ? p.value : typeof p.value === "string" ? Number(p.value) : NaN;
+    if (!name || out[name]) continue;
+    const unit = typeof p.unit === "string" && p.unit.trim() ? p.unit.trim() : "unknown";
+    const description = typeof p.description === "string" ? p.description.trim() : "";
+    const record = v.fit.parameters[name];
+    const extra = description ? { description } : {};
+    if (record) {
+      out[name] = { value: record.value, unit: record.unit ?? unit, fitted: true, valueKind: "recorded", ...extra };
+      continue;
+    }
+    if (!Number.isFinite(value)) continue;
+    if (p.fitted === true) {
+      const fromText = v.fit.text ? recordedNumber(value, v.fit.text) : null;
+      out[name] = fromText !== null
+        ? { value: fromText, unit, fitted: true, valueKind: "recorded", ...extra }
+        : { value, unit, fitted: true, valueKind: "initial", ...extra };
+    } else {
+      out[name] = { value, unit, fitted: false, ...extra };
+    }
+  }
+  for (const [name, record] of Object.entries(v.fit.parameters)) {
+    if (out[name] || Object.keys(out).length >= MAX_PER_VERSION) continue;
+    out[name] = {
+      value: record.value, unit: record.unit ?? "unknown", fitted: true, valueKind: "recorded",
+      ...(record.description ? { description: record.description } : {}),
+    };
+  }
+  return Object.fromEntries(Object.entries(out).slice(0, MAX_PER_VERSION));
+}
+
+/** Rebuild the run-level parts of the tracking (axes, categories, term categories) from the
+ *  per-version rows and the mappings. */
+export function buildTracking(runKey: string, rows: TrackingVersion[], mappings: Map<string, Mapping>, order: string[]): Tracking {
+  const index = new Map(order.map((id, i) => [id, i]));
+  const versions = [...rows].sort((a, b) => (index.get(a.versionId) ?? 1e9) - (index.get(b.versionId) ?? 1e9));
+  const stats = new Map<string, { count: number; fitted: number; units: Map<string, number>; description: string }>();
+  for (const row of versions) {
+    for (const [name, p] of Object.entries(row.parameters)) {
+      const s = stats.get(name) ?? { count: 0, fitted: 0, units: new Map(), description: "" };
+      s.count += 1;
+      if (p.fitted) s.fitted += 1;
+      s.units.set(p.unit, (s.units.get(p.unit) ?? 0) + 1);
+      if (!s.description && p.description) s.description = p.description;
+      stats.set(name, s);
+    }
+  }
+  const parameters: TrackingParameter[] = [...stats.entries()]
+    .sort((a, b) => b[1].count - a[1].count || b[1].fitted - a[1].fitted || a[0].localeCompare(b[0]))
+    .slice(0, MAX_TRACKED)
+    .map(([name, s]) => ({
+      name,
+      unit: [...s.units.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "unknown",
+      description: s.description,
+    }));
+  const present = new Set(versions.flatMap((r) => r.categories));
+  const termCategories: Record<string, string> = {};
+  for (const id of order) {
+    for (const e of mappings.get(id)?.entries ?? []) if (!(e.term in termCategories)) termCategories[e.term] = e.category;
+  }
+  return {
+    schema: TRACKING_SCHEMA,
+    runKey,
+    parameters,
+    categories: CATEGORIES.filter((c) => present.has(c)),
+    termCategories,
+    versions,
+  };
+}
+
+/** The limits every discoveries text states. */
+export function discoveriesLimits(facts: RunFacts): string[] {
+  return [
+    `All scores are on the validation split, which the search saw during selection.`,
+    "The run has no test-split score in these facts; say that no test score is stated here.",
+    ...(facts.datasets.some((d) => !d.description) ? ["The problem description was not available to the writer; do not name the physical system beyond the equations."] : []),
+  ];
+}
+
+/** Read the content state of a bundle (`analysis-content/state.json`); empty when absent. */
+export function readContentState(bundleDir: string): { discoveriesAt?: { versions: string[]; best: string[] } } {
+  return readJson<ContentState>(join(bundleDir, CONTENT_DIR, STATE_FILE)) ?? {};
+}
+
+/** Problems of a discoveries reply; empty when it can be written. */
+export function checkDiscoveries(text: string, facts: RunFacts, bestIds: readonly string[]): string[] {
+  const problems: string[] = [];
+  const body = text.trim();
+  if (!body) return ["the reply is empty"];
+  if (body.includes("```")) problems.push("the text holds a code block; write Markdown prose and lists only");
+  const words = wordCount(body);
+  if (words > DISCOVERIES_MAX_WORDS) problems.push(`the text has ${words} words; write at most 250`);
+  if (words < 40) problems.push(`the text has ${words} words; write 150 to 250`);
+  const labels = new Set([...facts.versions.map((v) => v.label), ...facts.rejected.map((r) => r.label)]);
+  const byId = new Map(facts.versions.map((v) => [v.id, v]));
+  for (const id of bestIds) {
+    const label = byId.get(id)?.label ?? id;
+    if (!new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(body)) problems.push(`the text does not name the best version ${label}`);
+  }
+  const unknown = [...new Set([...body.matchAll(/\bs\d{3,}\b/g)].map((m) => m[0]))].filter((l) => !labels.has(l) && ![...labels].some((x) => x.endsWith(`-${l}`)));
+  if (unknown.length) problems.push(`the text names versions that the run does not have: ${unknown.join(", ")}`);
+  return problems;
+}
+
+/** Generate the missing analysis content of a run. Never throws for an agent-side problem. */
+export async function generateAnalysisContent(opts: ContentOptions): Promise<ContentReport> {
+  const now = opts.now ?? (() => new Date());
+  const log = opts.log ?? (() => {});
+  const dir = join(opts.bundleDir, CONTENT_DIR);
+  mkdirSync(join(dir, MAPPINGS_DIR), { recursive: true });
+  mkdirSync(join(dir, CALL_RECORDS_DIR), { recursive: true });
+  const statePath = join(dir, STATE_FILE);
+  const state: ContentState = { failed: {}, callSeq: 0, versions: {}, ...readJson<ContentState>(statePath) };
+  const report: ContentReport = {
+    mapped: [], kept: [], failed: [], skipped: [], discoveries: "skipped", calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0,
+  };
+  const facts = collectRunFacts(opts.kb, opts.bundleDir, { runKey: opts.runKey });
+  const order = lineageOrder(facts.versions);
+  const mappings = new Map<string, Mapping>();
+  const replies = new Map<string, unknown>();
+
+  const record = (kind: ContentKind, reply: ContentReply, ok: boolean, problems: string[], versionId?: string): void => {
+    state.callSeq += 1;
+    const seq = state.callSeq;
+    const name = `${String(seq).padStart(4, "0")}-${kind}${versionId ? `-${versionId}` : ""}`;
+    writeFileSync(join(dir, CALL_RECORDS_DIR, `${name}.prompt.md`), reply.prompt);
+    if (reply.repairPrompt) writeFileSync(join(dir, CALL_RECORDS_DIR, `${name}.repair.md`), reply.repairPrompt);
+    writeFileSync(join(dir, CALL_RECORDS_DIR, `${name}.reply.md`), reply.text);
+    const line: ContentCallRecord = {
+      seq, date: isoLocal(now()), kind, ...(versionId ? { versionId } : {}),
+      ...(opts.iteration !== undefined ? { iteration: opts.iteration } : {}),
+      ok, failure: reply.failure, problems, attempts: reply.attempts, replySource: reply.replySource,
+      inputTokens: reply.tokens?.inputTokens ?? null, outputTokens: reply.tokens?.outputTokens ?? null,
+      totalTokens: reply.tokens?.totalTokens ?? null, durationMs: reply.durationMs,
+    };
+    appendFileSync(join(dir, CALLS_FILE), JSON.stringify(line) + "\n");
+    report.calls += 1;
+    report.inputTokens += line.inputTokens ?? 0;
+    report.outputTokens += line.outputTokens ?? 0;
+    report.durationMs += reply.durationMs;
+  };
+  /** The record of a mapping taken from a write-up reply: the same files as a call's, the line
+   *  marked `origin: writeup`, no tokens (the write-up call counts them), no call counted. */
+  const recordWriteup = (handed: WriteupMappingOutcome, ok: boolean, problems: string[], versionId: string): void => {
+    state.callSeq += 1;
+    const seq = state.callSeq;
+    const name = `${String(seq).padStart(4, "0")}-mapping-${versionId}`;
+    writeFileSync(join(dir, CALL_RECORDS_DIR, `${name}.prompt.md`), handed.prompt);
+    writeFileSync(join(dir, CALL_RECORDS_DIR, `${name}.reply.md`), handed.text ?? "");
+    const line: ContentCallRecord = {
+      seq, date: isoLocal(now()), kind: "mapping", versionId, iteration: handed.iteration,
+      ok, failure: handed.text === null ? (handed.failure ?? "the write-up reply had no mapping section") : null, problems,
+      attempts: handed.attempts, replySource: "writeup",
+      inputTokens: null, outputTokens: null, totalTokens: null, durationMs: 0,
+      origin: "writeup", attemptId: handed.attemptId,
+    };
+    appendFileSync(join(dir, CALLS_FILE), JSON.stringify(line) + "\n");
+  };
+
+  // 1. Mappings: keep every valid file, generate the missing ones parent first.
+  const wanted = opts.versions ? new Set(opts.versions) : null;
+  for (const v of order) {
+    const path = join(dir, MAPPINGS_DIR, `${v.id}.json`);
+    const stored = readJson<Mapping>(path);
+    if (stored && checkStoredMapping(stored, v.source).length === 0) {
+      mappings.set(v.id, stored);
+      report.kept.push(v.id);
+      continue;
+    }
+    if (wanted && !wanted.has(v.id)) continue;
+    if ((state.failed[v.id] ?? 0) > 0 && !opts.retryFailed) {
+      report.skipped.push(v.id);
+      continue;
+    }
+    // Merged write-up mode: check the write-up reply's mapping section with the same validator.
+    const handed = opts.fromWriteup?.get(v.id);
+    if (handed) {
+      const data = handed.text !== null ? extractJsonObject(handed.text) : null;
+      const result = handed.text !== null
+        ? checkMapping(data, { versionId: v.id, language: v.language, source: v.source })
+        : { mapping: null, problems: [handed.failure ?? "the write-up reply had no mapping section"] };
+      recordWriteup(handed, result.mapping !== null, result.problems, v.id);
+      if (result.mapping) {
+        writeAtomic(path, JSON.stringify(result.mapping, null, 1) + "\n");
+        mappings.set(v.id, result.mapping);
+        replies.set(v.id, data?.parameters);
+        delete state.failed[v.id];
+        state.versions[v.id] = { generatedBy: opts.caller.generatedBy, model: opts.caller.model, date: isoLocal(now()), origin: "writeup" };
+        report.mapped.push(v.id);
+        (report.fromWriteup ??= []).push(v.id);
+        continue;
+      }
+      if (opts.calls === false) {
+        state.failed[v.id] = (state.failed[v.id] ?? 0) + 1;
+        report.failed.push({ versionId: v.id, problems: result.problems });
+        log(`[content] the write-up's mapping of ${v.label} was not used (${result.problems.slice(0, 3).join("; ")}); \`autosim analyze\` can write it`);
+        continue;
+      }
+      log(`[content] the write-up's mapping of ${v.label} was not used (${result.problems.slice(0, 3).join("; ")}); the mapping call runs`);
+    }
+    if (opts.calls === false) {
+      report.skipped.push(v.id);
+      continue;
+    }
+    const parent = v.parentId ? facts.versions.find((p) => p.id === v.parentId) ?? null : null;
+    const prompt = buildMappingPrompt({ facts, version: v, parent, parentMapping: parent ? mappings.get(parent.id) ?? null : null });
+    const check = (text: string) => checkMapping(extractJsonObject(text), {
+      versionId: v.id, language: v.language, source: v.source,
+    });
+    const reply = await opts.caller.call({
+      kind: "mapping", prompt,
+      usable: (text) => check(text).problems.length === 0,
+      repairPrompt: (text) => buildMappingRepairPrompt(prompt, check(text).problems),
+      context: { facts, version: v }, ...(opts.iteration !== undefined ? { iteration: opts.iteration } : {}),
+    });
+    const result = reply.failure ? { mapping: null, problems: [reply.failure] } : check(reply.text);
+    record("mapping", reply, result.mapping !== null, result.problems, v.id);
+    if (!result.mapping) {
+      state.failed[v.id] = (state.failed[v.id] ?? 0) + 1;
+      report.failed.push({ versionId: v.id, problems: result.problems });
+      log(`[content] mapping of ${v.label} not written: ${result.problems.slice(0, 3).join("; ")}`);
+      continue;
+    }
+    writeAtomic(path, JSON.stringify(result.mapping, null, 1) + "\n");
+    mappings.set(v.id, result.mapping);
+    replies.set(v.id, extractJsonObject(reply.text)?.parameters);
+    delete state.failed[v.id];
+    state.versions[v.id] = { generatedBy: opts.caller.generatedBy, model: opts.caller.model, date: isoLocal(now()) };
+    report.mapped.push(v.id);
+  }
+
+  // 2. Tracking: one row per mapped version; rows of earlier passes are kept.
+  const trackingPath = join(dir, TRACKING_FILE);
+  const previous = readJson<Tracking>(trackingPath);
+  const rows = new Map<string, TrackingVersion>();
+  for (const row of previous?.versions ?? []) if (mappings.has(row.versionId)) rows.set(row.versionId, row);
+  for (const v of order) {
+    const mapping = mappings.get(v.id);
+    if (!mapping || (rows.has(v.id) && !replies.has(v.id))) continue;
+    rows.set(v.id, {
+      versionId: v.id,
+      parameters: trackedParameters(replies.get(v.id), v),
+      categories: CATEGORIES.filter((c) => mapping.entries.some((e) => e.category === c)),
+      terms: mapping.entries.map((e) => e.term),
+    });
+  }
+  if (rows.size > 0) {
+    const tracking = buildTracking(opts.runKey, [...rows.values()], mappings, order.map((v) => v.id));
+    writeAtomic(trackingPath, JSON.stringify(tracking, null, 1) + "\n");
+  }
+
+  // 3. Discoveries: rewritten when the facts it rests on changed.
+  const bestIds = facts.datasets
+    .map((d) => opts.kb.bestSimulation(d.id)?.id)
+    .filter((id): id is string => typeof id === "string" && facts.versions.some((v) => v.id === id));
+  if (opts.discoveries !== false && facts.versions.length > 0) {
+    const digest = sha256Text(JSON.stringify({
+      versions: facts.versions.map((v) => [v.id, v.objective, v.parentId]),
+      rejected: facts.rejected.map((r) => [r.simulationId, r.iteration]),
+      best: bestIds, mapped: bestIds.filter((id) => mappings.has(id)),
+    }));
+    const discoveriesPath = join(dir, DISCOVERIES_FILE);
+    const bestChange = opts.discoveriesWhen === "best-change";
+    // `best-change`: written once there is a version, then when the best version changes, after
+    // `DISCOVERIES_EVERY_ADMITTED` new admitted versions, and in the pass at the end of a dataset.
+    const due = (): boolean => {
+      if (!bestChange || opts.final || !existsSync(discoveriesPath) || !state.discoveriesAt) return true;
+      const at = state.discoveriesAt;
+      if (JSON.stringify(at.best) !== JSON.stringify(bestIds)) return true;
+      const described = new Set(at.versions);
+      return facts.versions.filter((v) => !described.has(v.id)).length >= DISCOVERIES_EVERY_ADMITTED;
+    };
+    const handed = opts.discoveriesFromWriteup ?? null;
+    if (opts.calls === false) {
+      // Merged write-up mode: take the discoveries section of the write-up reply when tasked.
+      if (!handed) {
+        report.discoveries = digest === state.discoveriesDigest && existsSync(discoveriesPath) ? "unchanged" : "skipped";
+      } else {
+        const text = handed.text !== null ? handed.text.trim() : null;
+        const problems = text === null ? [handed.failure ?? "the write-up reply had no discoveries section"] : checkDiscoveries(text, facts, bestIds);
+        state.callSeq += 1;
+        const name = `${String(state.callSeq).padStart(4, "0")}-discoveries`;
+        writeFileSync(join(dir, CALL_RECORDS_DIR, `${name}.prompt.md`), handed.prompt);
+        writeFileSync(join(dir, CALL_RECORDS_DIR, `${name}.reply.md`), handed.text ?? "");
+        const line: ContentCallRecord = {
+          seq: state.callSeq, date: isoLocal(now()), kind: "discoveries", iteration: handed.iteration,
+          ok: problems.length === 0, failure: text === null ? problems[0]! : null, problems,
+          attempts: handed.attempts, replySource: "writeup",
+          inputTokens: null, outputTokens: null, totalTokens: null, durationMs: 0,
+          origin: "writeup", attemptId: handed.attemptId,
+        };
+        appendFileSync(join(dir, CALLS_FILE), JSON.stringify(line) + "\n");
+        if (text !== null && problems.length === 0) {
+          const asOf = bestChange ? `\n_Written after iteration ${handed.iteration} of the run._\n` : "";
+          writeAtomic(discoveriesPath, `${DISCOVERIES_FILE_HEADING}\n\n${text}\n${asOf}`);
+          state.discoveriesDigest = digest;
+          state.discoveries = {
+            generatedBy: opts.caller.generatedBy, model: opts.caller.model, date: isoLocal(now()), words: wordCount(text),
+            inputs: [...facts.versions.map((v) => v.id), "kb.sqlite (simulations, lineage, analyses, datasets)", "trace.jsonl (proposal, decision, eval message)", "analysis-content/mappings"],
+            origin: "writeup", iteration: handed.iteration,
+            ...(bestChange ? { when: "best-change" as const } : {}),
+          };
+          if (bestChange) state.discoveriesAt = { versions: facts.versions.map((v) => v.id), best: bestIds };
+          report.discoveries = "written";
+        } else {
+          report.discoveries = "failed";
+          log(`[content] discoveries of the write-up not written: ${problems.slice(0, 3).join("; ")}`);
+        }
+      }
+    } else if (digest === state.discoveriesDigest && existsSync(discoveriesPath)) {
+      report.discoveries = "unchanged";
+    } else if (!due()) {
+      report.discoveries = "deferred";
+    } else {
+      const limits = discoveriesLimits(facts);
+      const prompt = buildDiscoveriesPrompt({ facts, bestIds, mappings, limits, ...(bestChange ? { schedule: "best-change" as const } : {}) });
+      const check = (text: string) => checkDiscoveries(text, facts, bestIds);
+      const reply = await opts.caller.call({
+        kind: "discoveries", prompt,
+        usable: (text) => check(text).length === 0,
+        repairPrompt: (text) => buildDiscoveriesRepairPrompt(prompt, check(text)),
+        context: { facts, bestIds }, ...(opts.iteration !== undefined ? { iteration: opts.iteration } : {}),
+      });
+      const problems = reply.failure ? [reply.failure] : check(reply.text);
+      record("discoveries", reply, problems.length === 0, problems);
+      if (problems.length === 0) {
+        const text = reply.text.trim() + "\n";
+        // `best-change`: the text can lag the run, so the file says after which iteration it was written.
+        const asOf = bestChange && opts.iteration !== undefined ? `\n_Written after iteration ${opts.iteration} of the run._\n` : "";
+        writeAtomic(discoveriesPath, text + asOf);
+        state.discoveriesDigest = digest;
+        state.discoveries = {
+          generatedBy: opts.caller.generatedBy, model: opts.caller.model, date: isoLocal(now()), words: wordCount(text),
+          inputs: [...facts.versions.map((v) => v.id), "kb.sqlite (simulations, lineage, analyses, datasets)", "trace.jsonl (proposal, decision, eval message)", "analysis-content/mappings"],
+          ...(bestChange ? { when: "best-change" as const, ...(opts.iteration !== undefined ? { iteration: opts.iteration } : {}) } : {}),
+        };
+        if (bestChange) state.discoveriesAt = { versions: facts.versions.map((v) => v.id), best: bestIds };
+        report.discoveries = "written";
+      } else {
+        report.discoveries = "failed";
+        log(`[content] discoveries not written: ${problems.slice(0, 3).join("; ")}`);
+      }
+    }
+  }
+
+  // 4. Provenance and state.
+  const mapped = order.map((v) => v.id).filter((id) => mappings.has(id));
+  const producers = [...new Set(mapped.map((id) => state.versions[id]?.generatedBy ?? "an earlier producer"))];
+  const models = [...new Set(mapped.map((id) => state.versions[id]?.model).filter(Boolean))];
+  const provenance = {
+    schema: PROVENANCE_SCHEMA,
+    generatedBy: producers.length === 1 ? producers[0] : producers.join(", "),
+    harness: "autosim analysis-content",
+    model: models.length ? models.join(", ") : opts.caller.model,
+    date: isoLocal(now()),
+    run: opts.runKey,
+    mappedVersions: mapped,
+    trackedVersions: [...rows.keys()],
+    sourceSha256: Object.fromEntries(mapped.map((id) => [id, mappings.get(id)!.sourceSha256])),
+    versions: Object.fromEntries(mapped.filter((id) => state.versions[id]).map((id) => [id, state.versions[id]])),
+    method: "One agent call per admitted version, made by the run after its iteration (or by `autosim analyze`), with the version's numbered source, its parent's mapping, its recorded change text and its fit record; the reply gives the entries and the significant parameters. Fitted values in parameters.json come from the run's fit record (`parameters()` output, else a number of the recorded fit text); a fitted parameter without a recorded value carries valueKind initial.",
+    ...(Object.values(state.versions).some((x) => x.origin === "writeup") ? {
+      methodWriteup:
+        "During a run, the write-up call of an admitted attempt writes the math-to-code mapping as a section of its reply, with the version's numbered source, the problem statement, its parent's mapping and the fit record; the versions marked origin writeup have that mapping. A missing or failing section is recorded in calls.jsonl, and `autosim analyze` writes the mapping later.",
+    } : {}),
+    checks: "Before writing: the reply parses as JSON; every entry has a term, a category of the documented list, an equation without $ delimiters, a description and line ranges inside the version's source; term names are unique; sourceSha256 is the SHA-256 of the source given to the call. A failed check triggers one repair round; a second failure is recorded in calls.jsonl and nothing is written.",
+    ...(state.discoveries ? {
+      discoveries: {
+        file: DISCOVERIES_FILE, ...state.discoveries,
+        checks: `At most ${DISCOVERIES_MAX_WORDS} words, no code block, names the best version, names no version id the run does not have. Numbers are not checked automatically.`,
+      },
+    } : {}),
+  };
+  writeAtomic(join(dir, PROVENANCE_FILE), JSON.stringify(provenance, null, 1) + "\n");
+  writeAtomic(statePath, JSON.stringify(state, null, 1) + "\n");
+  return report;
+}

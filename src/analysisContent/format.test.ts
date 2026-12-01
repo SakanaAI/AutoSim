@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+
+import { checkMapping, checkStoredMapping, extractJsonObject, lineCount, numberedSource, sha256Text, wordCount } from "./format.js";
+import { checkDiscoveries } from "./generate.js";
+import { agentVisibleMetric, flattenFitParameters, lineageOrder, type RunFacts, type VersionFacts } from "./facts.js";
+
+const SOURCE = "a = 1\nb = 2\n\nfunction rollout(x)\n  x\nend\n";
+const version = { versionId: "d-s001", language: "julia", source: SOURCE };
+const entry = { term: "update", category: "numerical scheme", equation: "x_{n+1} = x_n", description: "Keeps the state.", lines: [[4, 6]] };
+
+describe("mapping checks", () => {
+  it("counts lines as the notebook reader does", () => {
+    expect(lineCount(SOURCE)).toBe(6);
+    expect(lineCount("a\nb")).toBe(2);
+    expect(lineCount("")).toBe(0);
+    expect(numberedSource("x\ny\n")).toBe("1| x\n2| y");
+  });
+
+  it("accepts a valid reply and sets the fields the framework knows", () => {
+    const { mapping, problems } = checkMapping({ overview: "Keeps the state.", entries: [entry] }, version);
+    expect(problems).toEqual([]);
+    expect(mapping).toMatchObject({ schema: "autosim.math-code-mapping/v1", versionId: "d-s001", language: "julia", sourceSha256: sha256Text(SOURCE) });
+    expect(checkStoredMapping(mapping, SOURCE)).toEqual([]);
+    expect(checkStoredMapping(mapping, SOURCE + "x\n")).toContain("the source differs from the one the mapping was written for");
+  });
+
+  it("names every problem of an invalid reply", () => {
+    const { mapping, problems } = checkMapping({
+      versionId: "s002",
+      entries: [
+        { ...entry, lines: [[5, 9]] },
+        { ...entry, category: "decay", equation: "$x$", lines: [] },
+        { term: "", equation: "", lines: [[0, 1]] },
+      ],
+    }, version);
+    expect(mapping).toBeNull();
+    expect(problems).toEqual(expect.arrayContaining([
+      'versionId is "s002", expected "d-s001"',
+      "entry 1 (update): lines 5 to 9 end after the last line (6)",
+      "entry 2 (update): the term name is used twice",
+      expect.stringContaining('entry 2 (update): category "decay" is not one of'),
+      "entry 2 (update): the equation must be LaTeX without $ delimiters",
+      "entry 2 (update) maps to no lines",
+      "entry 3 has no term",
+      "entry 3: line range [0, 1] is empty or starts before line 1",
+      "the mapping has no overview",
+    ]));
+    expect(checkMapping(null, version).problems).toEqual(["the reply holds no JSON object"]);
+  });
+
+  it("reads the JSON object from a bare reply, a fenced block or surrounding prose", () => {
+    expect(extractJsonObject('{"a": 1}')).toEqual({ a: 1 });
+    expect(extractJsonObject('Here:\n```json\n{"a": 2}\n```\n')).toEqual({ a: 2 });
+    expect(extractJsonObject('The mapping is {"a": 3}. Done.')).toEqual({ a: 3 });
+    expect(extractJsonObject("no object")).toBeNull();
+  });
+
+  it("reads a backslash that is no JSON escape as a literal one, and keeps valid escapes", () => {
+    // `\ ` and `\alpha` with one backslash are invalid JSON; `\\mathrm` and `\"` are valid.
+    const reply = String.raw`{"equation": "u_{\\mathrm{last\ input}} = \alpha u", "quote": "a \"b\""}`;
+    expect(() => JSON.parse(reply)).toThrow();
+    expect(extractJsonObject(reply)).toEqual({ equation: String.raw`u_{\mathrm{last\ input}} = \alpha u`, quote: 'a "b"' });
+    expect(extractJsonObject(String.raw`{"a": "unterminated}`)).toBeNull();
+  });
+});
+
+describe("run facts", () => {
+  it("keeps train and validation metrics only", () => {
+    expect(["valRmse", "trainRmse", "objectiveScore"].every(agentVisibleMetric)).toBe(true);
+    expect(["testRmse", "oodRmse", "testRmse@t+4", "valOodGap"].some(agentVisibleMetric)).toBe(false);
+  });
+
+  it("reads the fit record in each shape the evaluator returns", () => {
+    expect(flattenFitParameters({ a: 1, b: { value: 2, units: "m", meaning: "length" }, c: "text" }))
+      .toEqual({ a: { value: 1 }, b: { value: 2, unit: "m", description: "length" } });
+    expect(flattenFitParameters({ model: "v0", parameters: [{ name: "r", value: 0.2, units: "1", fitted: true, bounds: [0, 1] }] }))
+      .toEqual({ r: { value: 0.2, unit: "1", fitted: true, bounds: [0, 1] } });
+    expect(flattenFitParameters(null)).toEqual({});
+  });
+
+  it("orders versions parent first", () => {
+    const v = (id: string, parentId: string | null) => ({ id, parentId }) as VersionFacts;
+    expect(lineageOrder([v("c", "b"), v("a", null), v("b", "a")]).map((x) => x.id)).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("discoveries checks", () => {
+  const facts = {
+    versions: [{ id: "d-s001", label: "s001" }, { id: "d-s002", label: "s002" }],
+    rejected: [{ simulationId: "d-s003", label: "s003" }],
+  } as unknown as RunFacts;
+  const words = (n: number) => Array.from({ length: n }, () => "word").join(" ");
+
+  it("accepts a text that names the best version and only known versions", () => {
+    expect(checkDiscoveries(`### What the run found\n\nThe best version is **s002**; **s003** was rejected. ${words(60)}`, facts, ["d-s002"])).toEqual([]);
+  });
+
+  it("refuses an unknown version, a missing best version, code and a long text", () => {
+    const problems = checkDiscoveries(`**s009** is best.\n\`\`\`\ncode\n\`\`\`\n${words(320)}`, facts, ["d-s002"]);
+    expect(problems).toEqual(expect.arrayContaining([
+      "the text holds a code block; write Markdown prose and lists only",
+      "the text does not name the best version s002",
+      "the text names versions that the run does not have: s009",
+    ]));
+    expect(problems.some((p) => p.includes("write at most 250"))).toBe(true);
+    expect(wordCount("### Heading\n\n- **s001** moved 0.1 to 0.2")).toBe(6);
+  });
+});

@@ -1,0 +1,64 @@
+{
+ "schema": "autosim.math-code-mapping/v1",
+ "versionId": "toy-s001",
+ "language": "python",
+ "sourceSha256": "90a443c865cd33723c4bb9498f4caddbc07fe0ded90de4d500af8cfe0d5dc65e",
+ "overview": "A field that decays by a constant factor per step, started from the last observed frame.",
+ "symbols": [
+  {
+   "symbol": "x_n",
+   "meaning": "state at step n",
+   "unit": "1"
+  },
+  {
+   "symbol": "d",
+   "meaning": "decay factor per step",
+   "unit": "1"
+  }
+ ],
+ "entries": [
+  {
+   "term": "linear decay",
+   "category": "reaction",
+   "equation": "x_{n+1} = d\\,x_n,\\quad d = 1",
+   "description": "Each step multiplies the state by the factor d.",
+   "lines": [
+    [
+     6,
+     6
+    ],
+    [
+     9,
+     9
+    ]
+   ],
+   "parameters": [
+    "d"
+   ]
+  },
+  {
+   "term": "initial state",
+   "category": "initial condition",
+   "equation": "x_0 = x_{\\mathrm{obs}}(t_{\\mathrm{last}})",
+   "description": "The rollout starts from the last observed frame.",
+   "lines": [
+    [
+     5,
+     5
+    ]
+   ]
+  },
+  {
+   "term": "time stepping",
+   "category": "numerical scheme",
+   "equation": "n = 1, \\dots, N",
+   "description": "The update is repeated once per output step and every state is kept.",
+   "lines": [
+    [
+     7,
+     11
+    ]
+   ]
+  }
+ ]
+}

@@ -15,6 +15,7 @@ Complete reference for `autosim run` flags, fixed release behaviors, automatic s
 | `--solved-rmse <value>` | `1e-4` | Early stop per dataset once every scored channel of its reported version has validation RMSE <= `<value>` (absolute, in data units; `0` disables early stop) |
 | `--previous-kb <path>` | none | Continue a finished run by copying its `kb.sqlite` (or run directory) as the starting KB for a new `--kb` |
 | `--seed <path>` | generated from `--app` | Pre-built seed JSON defining datasets (`src/protocol/seed.ts`), for integrations without `--app` |
+| `--no-analysis-content` | off (content on by default) | Skip generating `analysis-content/` (math-to-code mappings, parameter tracking, and discoveries narrative) during the run to save tokens ([analysis-content.md](analysis-content.md)) |
 | `--quiet` | off | Suppress per-call and per-iteration progress lines on stderr |
 | `--verbose` | off | Print diagnostic lines on stderr, including provider command lines (`[provider-argv]`) and held-out horizon notes (`[terminal]`) |
 
@@ -24,6 +25,8 @@ Other run-related commands:
 - `autosim init`: takes the same options as `autosim run`.
 - `autosim iter`: takes `--kb`, `--quiet`, and `--verbose`.
 - `autosim evaluate`: takes `--program <file>` plus either `--kb <path>` or `--app`/`--datasets`/`--dataset`/`--seed` ([steps.md](steps.md)).
+- `autosim analyze`: generates or backfills `analysis-content/` for an existing run (`--kb <dir|kb.sqlite>`, `--agent`, `--versions`, `--retry-failed`, `--no-discoveries`).
+- `autosim viz ui`: opens one or more run directories, `kb.sqlite` files, or a `runs.toml` catalog in the Marimo analysis interface (`marimo run` by default; pass `--edit` for `marimo edit --watch`, `--host`, `--port`, `--headless`, `--notebook`).
 
 ## Fixed behaviors
 

@@ -16,9 +16,9 @@ afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true 
 const requirement = (line: string): string => line.split("#", 1)[0]!.trim().split(/[<>=!~ ]/, 1)[0]!.toLowerCase();
 
 describe("autosim setup", () => {
-  it("ships a core profile with the numerical requirements only, and the extras apart", () => {
+  it("ships a core profile with the numerical and visualization requirements, and the extras apart", () => {
     const core = readFileSync(join(pyDir(), "requirements.txt"), "utf8").split("\n").map(requirement).filter(Boolean);
-    expect(core.sort()).toEqual(["h5py", "matplotlib", "numpy", "pillow", "scipy"]);
+    expect(core.sort()).toEqual(["h5py", "marimo", "matplotlib", "numpy", "pandas", "pillow", "plotly", "scipy"]);
     expect(availableExtras()).toEqual(expect.arrayContaining(["julia", "media", "solvers", "test", "well"]));
     expect(requirementFiles(["media"])).toEqual([join(pyDir(), "requirements.txt"), join(pyDir(), "requirements-media.txt")]);
     expect(() => requirementFiles(["gpu"])).toThrow(/unknown extra 'gpu'; available: /);

@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CONTENT_DIR } from "../analysisContent/format.js";
 import { PROBLEM_DIR } from "../goal/goal.js";
 import { applicationHiddenRoots } from "../config/application.js";
 
@@ -360,11 +361,10 @@ const AGENT_KB_FILES = ["kb.sqlite", "kb.sqlite-wal", "kb.sqlite-shm"] as const;
 export function agentBundleMounts(bundleDir: string): { args: string[]; hidden: string[] } {
   const args: string[] = [];
   const hidden: string[] = [];
-  // `problem/` holds the goal metric code and its check on training cases; the search agents see the
-  // metrics' names, units and directions in their prompts only. It is listed apart from
-  // AGENT_HIDDEN_BUNDLE_DIRS so a run without a goal records the same masked-artifact list in
-  // run.json; the directory does not exist on such a run, so its mount arguments are unchanged too.
-  for (const name of [...AGENT_HIDDEN_BUNDLE_DIRS, PROBLEM_DIR]) {
+  // `analysis-content/` holds generated mappings and discoveries and is hidden so search calls never
+  // read generated summaries. `problem/` holds the goal metric code and its check on training cases;
+  // the search agents see the metrics' names, units and directions in their prompts only.
+  for (const name of [...AGENT_HIDDEN_BUNDLE_DIRS, CONTENT_DIR, PROBLEM_DIR]) {
     const p = join(bundleDir, name);
     if (!existsSync(p)) continue;
     args.push("--tmpfs", p);

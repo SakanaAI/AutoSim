@@ -91,6 +91,11 @@ const RunSpecObject = z.object({
    *  The CLI exports them as `AUTOSIM_APP_DIR` for the run and its subprocesses. Absent when the flag is
    *  not given, so a run without an application has an unchanged spec. */
   applications: z.array(z.string()).optional(),
+
+  /** Generate `analysis-content/` (math-to-code mappings, parameter tracking, and discoveries
+   *  narrative) during the run via the write-up call. On by default; `--no-analysis-content`
+   *  disables it to save tokens (can still be generated later with `autosim analyze`). */
+  analysisContent: z.boolean().default(true),
 });
 export const RunSpec = RunSpecObject;
 export type RunSpec = z.infer<typeof RunSpec>;

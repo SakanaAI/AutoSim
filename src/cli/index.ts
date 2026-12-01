@@ -11,6 +11,7 @@ import { BundleReuseError } from "../loop/bundle.js";
 import { isVerbose, setVerbose } from "../util/verbose.js";
 
 import { initCommand, iterCommand, MissingDataAccessError, runCommand, type RunCmdOpts } from "./commands/run.js";
+import { analyzeCommand } from "./commands/analyze.js";
 import { evaluateCommand } from "./commands/evaluate.js";
 import { observeOperator, observeProfile } from "./commands/observe.js";
 import { problemNewCommand } from "./commands/problem.js";
@@ -18,7 +19,7 @@ import { setupCommand } from "./commands/setup.js";
 import { doctorCommand } from "./commands/doctor.js";
 import { exampleCopyCommand } from "./commands/example.js";
 import { exportBytecodeCache, exportRecordedPython, packageInfo } from "../util/pythonPlane.js";
-import { vizGraph, vizRmse, vizAnimate, vizFrames, vizExport } from "./commands/viz.js";
+import { vizGraph, vizRmse, vizAnimate, vizFrames, vizExport, vizUi } from "./commands/viz.js";
 import {
   analysisLs,
   calibrationLs,
@@ -145,6 +146,7 @@ function withRunOptions(cmd: Command): Command {
   .option("--solved-rmse <n>", "stop a dataset early once every scored channel of its reported version has a val RMSE at or below N (default 1e-4, absolute, in the units of the data; 0 never stops)", parseFloat)
   .option("--previous-kb <path>", "continue a completed run: the kb.sqlite of that run, or its run directory, copied as this run's starting KB")
   .option("--seed <path>", "seed JSON written by py/seed_kb.py, used in place of the seed generated from --app")
+  .option("--no-analysis-content", "skip generating analysis-content/ (math-to-code mappings, parameter tracking, and discoveries) to save tokens")
   .option("--quiet", "suppress the progress lines on stderr (one per agent call and one per iteration)")
   .option("--verbose", "also print diagnostic lines on stderr: the provider command line of each agent call, horizon clamps of the held-out pass")
   // Kept for reruns and tests, hidden from the help: a pinned selection horizon, and the stub
@@ -177,6 +179,7 @@ function runOptsFrom(opts: Record<string, unknown>): RunCmdOpts {
     windowHorizon: opts.windowHorizon as number | undefined,
     seed: opts.seed as string | undefined,
     app: opts.app as string[] | undefined,
+    analysisContent: opts.analysisContent !== false,
     eval: evalKind as "stub" | "subprocess",
     analysis: analysis as "stub" | "agent",
     quiet: opts.quiet === true,
@@ -243,6 +246,31 @@ program
     await iterCommand({ kb: opts.kb, quiet: opts.quiet === true });
   });
 
+program
+  .command("analyze")
+  .description("generate or backfill analysis-content/ (math-to-code mappings, parameter tracking, and discoveries) for a run bundle; exit 4 when any item fails")
+  .requiredOption("--kb <path>", "path to the run directory or its kb.sqlite file")
+  .option("--agent <agent>", "agent to use (default: the run's recorded agent, else the launching coding agent)")
+  .option("--versions <csv>", "comma-separated version ids to map (default: every admitted version lacking a valid mapping)")
+  .option("--retry-failed", "retry versions whose previous mapping generation failed", false)
+  .option("--no-discoveries", "skip writing discoveries.md")
+  .option("--quiet", "suppress progress lines on stderr", false)
+  .addOption(new Option("--analysis <kind>", "agent | stub").default("agent").hideHelp())
+  .action(async (opts: { kb: string; agent?: string; versions?: string; retryFailed?: boolean; discoveries?: boolean; quiet?: boolean; analysis?: string }) => {
+    if (opts.analysis && opts.analysis !== "agent" && opts.analysis !== "stub") {
+      throw new Error(`--analysis must be stub|agent, got '${opts.analysis}'`);
+    }
+    await analyzeCommand({
+      kb: opts.kb,
+      agent: opts.agent,
+      versions: opts.versions,
+      retryFailed: opts.retryFailed === true,
+      discoveries: opts.discoveries !== false,
+      quiet: opts.quiet === true,
+      analysis: (opts.analysis ?? "agent") as "agent" | "stub",
+    });
+  });
+
 const kb = program.command("kb").description("inspect the knowledge base of a run");
 kb.command("status")
   .description("count the datasets, simulations, calibrations, analyses and observations, with the best simulation of each dataset, as JSON")
@@ -299,6 +327,16 @@ simulation.command("note", { hidden: true })
   .action((id: string, o: { kb?: string; text: string }) => simulationNote(resolveKb(o.kb), id, o));
 
 const viz = program.command("viz").description("visualize a completed experiment");
+viz.command("ui")
+  .description("launch the interactive Marimo analysis interface (defaults to `marimo run`; pass `--edit` for `marimo edit`)")
+  .argument("<experiments...>", "one or more run directories, kb.sqlite paths, or a runs.toml catalog")
+  .option("--edit", "open in editable notebook mode (`marimo edit --watch`) instead of app mode (`marimo run`)", false)
+  .option("--host <host>", "host to bind (default 127.0.0.1)", "127.0.0.1")
+  .option("--port <n>", "port to bind (omit to let Marimo choose)", toInt)
+  .option("--headless", "do not open a browser window automatically", false)
+  .option("--notebook <path>", "use a custom analysis notebook file (with --edit, copies the bundled notebook there if absent)")
+  .action((experiments: string[], o: { edit?: boolean; host?: string; port?: number; headless?: boolean; notebook?: string }) =>
+    vizUi(experiments, o));
 viz.command("graph")
   .description("print the experiment's datasets/simulations/analyses as an ASCII graph")
   .argument("<experiment>", "run dir (with kb.sqlite) or a kb.sqlite path")

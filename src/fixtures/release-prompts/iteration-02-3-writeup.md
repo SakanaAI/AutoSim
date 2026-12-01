@@ -10,11 +10,13 @@ What its author said they were doing:
 
 > release-agent proposed a simulation
 
-```python
-import numpy as np
+The candidate source (4 lines, numbered from 1):
 
-def rollout(w, s, dt, n):
-    return np.repeat(np.asarray(w)[-1:], n, axis=0)
+```python
+1| import numpy as np
+2| 
+3| def rollout(w, s, dt, n):
+4|     return np.repeat(np.asarray(w)[-1:], n, axis=0)
 ```
 
 ## How it scored
@@ -29,7 +31,7 @@ def rollout(w, s, dt, n):
 
 **Write your answer into a file called `reply.md` in your working directory.** That file is the ONLY thing the framework reads from this turn — not your final message, not your tool output. Do NOT write, edit or emit a simulation program: this turn produces `reply.md` and nothing else, and a program in the reply would be stored as if it were the write-up.
 
-Its contents: a markdown summary of this simulation, **at most 600 characters**. The summary and nothing else — no preamble, no heading, no code fence around the whole thing.
+Its contents: a markdown summary of this simulation, **at most 600 characters**. No preamble, no heading and no code fence around the summary; follow it with `### MATH-TO-CODE MAPPING` and `### DISCOVERIES OF THE RUN` below (the character limit covers the summary alone).
 
 Cover, in this order and as compactly as you can:
 
@@ -39,3 +41,125 @@ Cover, in this order and as compactly as you can:
 4. **The DIFF against the parent.** The table above gives both sets of numbers. Say which way each moved and, more importantly, WHY the change you made moved it — an improvement you cannot explain is as much a warning as a regression. If a measurement got worse while the error improved, say so plainly: that pattern is usually the interesting one.
 
 Write it for someone deciding whether to read the source. Be concrete: "second-order central differences with an explicit RK2 step" tells them something; "a numerical scheme" does not. The character limit is hard — if it does not fit, cut the description of the code before you cut the physics or the reason for the score.
+
+## Math-to-code mapping of this version
+
+Also write the math-to-code mapping of this program. A scientist who does not program reads it beside the code: each mathematical term of the model, its equation, one sentence on what it does, and the code lines that implement it. The framework checks it and stores it apart from the write-up.
+
+## The problem
+
+A field rotated by a fixed angle per step.
+
+Predicted channels: re, im.
+The programs are written in python. Each defines `rollout`, which advances the state from an input window, and may define `fit(train)`, which sets coefficients from the training split before the rollout.
+
+## What its author said the change was
+
+Repeat the last observed frame.
+
+## Parent
+
+The parent is `rotation-s002`. No mapping of the parent exists yet; choose short term names that a later version can reuse.
+
+## The run's fit record of this version
+
+The run recorded no fit for this version.
+
+### MATH-TO-CODE MAPPING
+
+Write this section after the write-up: the heading `### MATH-TO-CODE MAPPING`, then one JSON object in a code fence marked `json`, and nothing else in the section:
+
+```json
+{
+ "overview": "One or two sentences: what the program models and how it advances the state.",
+ "symbols": [
+  {
+   "symbol": "u",
+   "meaning": "first predicted channel",
+   "unit": "1"
+  }
+ ],
+ "entries": [
+  {
+   "term": "short stable name of the term",
+   "category": "one of the categories listed below",
+   "equation": "LaTeX without dollar signs, for example \\partial_t u = D \\nabla^2 u",
+   "description": "One sentence for a scientist who does not program.",
+   "lines": [
+    [
+     12,
+     20
+    ],
+    [
+     31,
+     31
+    ]
+   ],
+   "parameters": [
+    "D"
+   ]
+  }
+ ],
+ "parameters": [
+  {
+   "name": "D",
+   "value": 0.001,
+   "unit": "m^2/s",
+   "fitted": false,
+   "description": "diffusivity"
+  }
+ ]
+}
+```
+
+Rules for `entries`:
+
+- 4 to 10 entries: the governing equations (each physical term such as reaction, diffusion, advection, forcing or a closure), the boundary and initial conditions, the numerical scheme (time integrator, spatial operator), and the fitted parameters with how they are fitted. A simple program may need fewer.
+- `category` is exactly one of: advection, diffusion, reaction, forcing, closure, boundary condition, initial condition, numerical scheme, fitted parameter, constraint, other.
+- `lines` are 1-based inclusive ranges [start, end] of the numbered listing in `## The candidate`, between 1 and 4. Map the lines that compute the term, not its comments.
+- Write only equations that the mapped lines compute. A formula in a comment or docstring that the code does not compute is left out. Use the program's own constants in the equation when it fixes them.
+- Each `term` name is used once in this mapping.
+
+Rules for `parameters` (at most 8, the ones a domain scientist would recognize and that change the result):
+
+- `name` is the identifier the source uses for the value (for example `D_A` or `cfl`), plain text without LaTeX, and the same name in every version that has the parameter. Use it also in the entries' `parameters`.
+- `fitted` is true when `fit(train)` sets the value, false for a constant the program fixes.
+- For a fitted parameter, copy `value` from the fit record above when it holds it, under the same `name`. When the record does not hold it, give the program's starting value.
+- For a fixed parameter, `value` is the constant in the source.
+- `unit`: the physical unit when the problem description or the code states it, `1` for a dimensionless value, `unknown` otherwise.
+
+Plain technical English in the mapping. Do not mention providers, file paths or the search process in it.
+
+## Discoveries of the run so far
+
+Also write the short description of the discoveries of this search, for a scientist who reads it first. It covers the whole run, this attempt included, and the facts below already hold this attempt. Use only these facts for it.
+
+### Versions, in the order they were found (lower validation RMSE (valRmse) is better)
+
+| version | parent | valRmse | trainRmse | recorded change |
+|---|---|---|---|---|
+| `s001` | none | 0.555 | 0.499 | Repeat the last observed frame. |
+| `s002` | `s001` | 0.753 | 0.678 | Repeat the last observed frame. |
+| `s003` | `s002` | 0.0743 | 0.0668 | Repeat the last observed frame. |
+
+Best version by the run's selection: `s003`.
+
+### Rejected attempts
+
+The run recorded no rejected attempt.
+
+### Limits to state
+
+- All scores are on the validation split, which the search saw during selection.
+- The run has no test-split score in these facts; say that no test score is stated here.
+
+### DISCOVERIES OF THE RUN
+
+Write this section after the write-up and the mapping: the heading `### DISCOVERIES OF THE RUN`, then 150 to 250 words of Markdown prose and lists (never more than 300), with no heading inside the section, in this order:
+
+1. The best version, its score, and what distinguishes it from its parent.
+2. The changes that moved the score, with the values before and after (a short list).
+3. What was tried without improvement: rejected attempts, and versions that scored worse than their parent.
+4. Limits.
+
+Rules: every statement names the version ids it rests on, written as in the table (for example `s004`), in bold. Copy numbers from the table with three significant digits. State only what the table, the recorded changes and the equations support; do not explain why a change worked unless a recorded text says so. No code blocks, no file paths, no provider names. Plain technical English.

@@ -1,7 +1,7 @@
 """Generic data-plane runner.
 
 Executes KB-supplied code behind the JSON eval contract. It is the isolation
-boundary (TODO P0#1): the dataset *access code* and the seed *comparison harness*
+boundary: the dataset *access code* and the seed *comparison harness*
 are framework-seeded (trusted) and run here, in the parent; the agent-authored
 model *run code* runs in a separate, sandboxed CHILD process that receives only
 the input windows — never the targets, never a dataset path (see

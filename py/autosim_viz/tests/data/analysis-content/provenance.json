@@ -1,0 +1,31 @@
+{
+ "schema": "autosim.analysis-content-provenance/v1",
+ "generatedBy": "test fixture",
+ "model": "none",
+ "date": "2026-11-14",
+ "run": "toy-run",
+ "mappedVersions": [
+  "toy-s001",
+  "toy-s002"
+ ],
+ "trackedVersions": [
+  "toy-s001",
+  "toy-s002",
+  "toy-s003"
+ ],
+ "method": "written by hand for the tests",
+ "checks": "line numbers against fixtures.source_of",
+ "discoveries": {
+  "file": "discoveries.md",
+  "generatedBy": "test fixture",
+  "model": "none",
+  "date": "2026-11-14",
+  "inputs": [
+   "toy-s001",
+   "toy-s002",
+   "toy-s003"
+  ],
+  "checks": "numbers from fixtures.ATTEMPTS",
+  "words": 57
+ }
+}

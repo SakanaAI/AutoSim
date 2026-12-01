@@ -135,7 +135,7 @@ export type MetricCost = z.infer<typeof MetricCost>;
 
 /** A METRIC DESCRIPTOR — one entry in a dataset's battery registry (`dataset.metrics`). Declares what a
  *  metric MEANS so the profile renderer + trust-gating are data-driven, not hard-coded. Content per
- *  dataset type is seeded when the KB is seeded (fluid battery from rpb-expert; the_well battery; etc.). */
+ *  dataset type is seeded when the KB is seeded. */
 export const MetricDescriptor = z.object({
   /** Stable key, matches the EvalResponse field family it derives from (e.g. `tvarRatio`). */
   name: z.string().min(1),
