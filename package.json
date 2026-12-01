@@ -22,6 +22,7 @@
     "examples/plankton-patches/",
     "examples/turbulent-radiative-layer-2d/",
     "examples/agents/",
+    "skills/",
     "docs/",
     "!dist/fixtures/",
     "!dist/**/*Fixtures.js",

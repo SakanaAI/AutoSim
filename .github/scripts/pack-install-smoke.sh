@@ -30,7 +30,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 log() { printf '[smoke] %s\n' "$*"; }
 
 prefix="$work/prefix"
-rm -rf "$prefix" "$work/app-template" "$work/project" "$work/run" "$work/config"
+rm -rf "$prefix" "$work/app-template" "$work/project" "$work/run" "$work/config" "$work/skills-out"
 mkdir -p "$prefix"
 # Configuration, caches and the Python environment stay inside the work directory.
 export XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" npm_config_cache="$work/npm-cache"
@@ -154,10 +154,16 @@ if ! diff -u "$work/manifest-before.txt" "$work/manifest-after.txt" >"$work/mani
   echo "the installed package changed:" >&2; head -n 40 "$work/manifest.diff" >&2; exit 1
 fi
 log "installed package unchanged ($(wc -l <"$work/manifest-after.txt" | tr -d ' ') files)"
-# Files that setup, doctor and the agent resolution read from the installed package.
+# Files that setup, doctor, skills and the agent resolution read from the installed package.
 for f in py/requirements.txt py/requirements-media.txt py/requirements-julia.txt py/julia-packages.json \
-         py/autosim_viz/notebooks/analysis.py adapters/headless.sh examples/application-template/autosim/__init__.py LICENSE; do
+         py/autosim_viz/notebooks/analysis.py adapters/headless.sh examples/application-template/autosim/__init__.py \
+         skills/autosim-quickstart/SKILL.md skills/autosim-prepare-data/SKILL.md skills/autosim-search/SKILL.md LICENSE; do
   [ -f "$pkg/$f" ] || { echo "the installed package lacks $f" >&2; exit 1; }
+done
+"$autosim" skills list --json >/dev/null
+"$autosim" skills install --dir "$work/skills-out" >/dev/null
+for s in autosim-quickstart autosim-prepare-data autosim-search; do
+  [ -f "$work/skills-out/$s/SKILL.md" ] || { echo "autosim skills install missed $s" >&2; exit 1; }
 done
 [ -x "$pkg/adapters/headless.sh" ] || { echo "adapters/headless.sh is not executable" >&2; exit 1; }
 [ -x "$pkg/node_modules/.bin/headless" ] || [ -x "$pkg/../.bin/headless" ] \
