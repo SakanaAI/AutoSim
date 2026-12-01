@@ -85,7 +85,7 @@ Preserve these when changing code.
   executable given to `--agent` is the user's own adapter. The candidate is `simulation.py` (default)
   or `simulation.jl` under `--simulation-lang julia` (`src/analysis/languages/`).
 - **The candidate owns the time loop.** It defines `rollout(initial_window, scalars, dt, n_steps[,
-  static_fields])` returning `[n_steps, *spatial, fields]` (`README.md`, "How a search runs").
+  static_fields])` returning `[n_steps, *spatial, fields]` (`docs/design.md`).
   Static fields are inputs, never scored channels.
 - **The KB starts without simulations.** It holds datasets with their descriptions, rubrics and
   reference sources (shown to the agent when the dataset has them); reference sources are context, never
@@ -124,6 +124,7 @@ adapters/headless.sh    the agent adapter (every agent through the headless CLI)
 examples/               the example applications (toy template, plankton patches, turbulent
                         radiative layer) and a scripted example agent
 fixtures/               run-view and fit-detection fixtures shared by both planes
+skills/                 bundled Agent Skills installed via `autosim skills install`
 docs/                   guides, design, run bundle, run-view protocol
 ```
 

@@ -6,7 +6,8 @@ This guide takes you from a fresh machine to your first AutoSim run. It assumes 
 
 | Component | Purpose | Location |
 |---|---|---|
-| AutoSim | `autosim` CLI (TypeScript) and Python data plane (evaluator, metrics, rendering, Marimo UI) | npm global prefix (for example `/usr/local/lib/node_modules/autosim`) |
+| AutoSim | `autosim` CLI (TypeScript), Python data plane (evaluator, metrics, rendering, Marimo UI), and bundled Agent Skills (`skills/`) | npm global prefix (for example `/usr/local/lib/node_modules/autosim`) |
+| Agent skills | Guides installed by `autosim skills install` (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`) | `~/.agents/skills/` and detected `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/skills/`, `~/.cursor/skills/` |
 | Python environment | Core numerical and visualization libraries (`py/requirements.txt`), created by `autosim setup` | `~/.cache/autosim/python` (or `$XDG_CACHE_HOME/autosim/python`) |
 | Setup record | Records the interpreter path for all subsequent commands | `~/.config/autosim/python.json` (or `$XDG_CONFIG_HOME/autosim/python.json`) |
 | Temporary scratch | Split caches, per-eval scratch arrays, and agent working directories | `$TMPDIR` (override eval scratch with `AUTOSIM_EVAL_SCRATCH_DIR`) |
@@ -24,7 +25,7 @@ The installed AutoSim package is never modified after installation.
 | Node.js 22.13+ (with npm) | `node --version` | Install LTS from <https://nodejs.org> or via `nvm` |
 | Python 3.10 to 3.14, or `uv` | `python3 --version`, `uv --version` | [uv](https://docs.astral.sh/uv/) is recommended; it downloads Python 3.12 automatically |
 | Git | `git --version` | System package manager |
-| A coding agent | `autosim doctor` (step 4) | See [docs/coding-agents.md](coding-agents.md) for install and login steps |
+| A coding agent | `autosim doctor` (step 5) | See [docs/coding-agents.md](coding-agents.md) for install and login steps |
 | Linux: `bubblewrap` | `bwrap --version` | Recommended: `sudo apt install bubblewrap` or `sudo dnf install bubblewrap` |
 
 **Sandbox note:** On Linux with `bubblewrap`, candidate programs run read-only with no network or data access, and the agent cannot read files inside hidden application roots, `AUTOSIM_SANDBOX_HIDE`, scratch caches, or run state (while keeping network access and host read/write outside those hidden paths). Without `bubblewrap` (always on macOS), Python candidates use a weaker in-process audit guard, Julia candidates are refused, and the coding agent runs with your full account permissions and approval prompts disabled.
@@ -90,7 +91,15 @@ Julia runs only on Linux with `bubblewrap` because `juliacall` executes outside 
 ~/.cache/autosim/python/bin/python -c "import juliapkg; juliapkg.add('Trixi'); juliapkg.resolve()"
 ```
 
-## 4. Check the installation
+## 4. Install the bundled Agent Skills (optional)
+
+```sh
+autosim skills install
+```
+
+This copies `autosim-quickstart`, `autosim-prepare-data`, and `autosim-search` into `~/.agents/skills` and any detected agent config directory (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`) so your coding agent knows how to check an installation, format trajectory data, scaffold problems, run searches, and launch `autosim viz ui`. Pass `--dir <path>` to install into a single project directory, `--target <claude|codex|gemini|cursor|agents|all>` to pick specific targets, or run `autosim skills list` to see the bundled paths.
+
+## 5. Check the installation
 
 ```sh
 autosim doctor
@@ -114,7 +123,7 @@ ready (1 warning(s))
 
 Any `fail` line exits with status 1 and states what to fix; `warn` lines do not block runs. The model printed on the `agent` line reflects your configured value (which may be an alias such as `opus`; `call_usage.jsonl` records the full resolved model name). Pass `--app <dir>` to verify an application directory or `--agent <spec>` to verify a specific coding agent.
 
-## 5. Create your first application
+## 6. Create your first application
 
 1. **Pack your trajectories into `data.npz`** with the trajectory axis first: one `[n_traj, time, *space]` array per field and one `[n_traj]` array per constant scalar. For a single long record, use `n_traj = 1` with the `block` split rule.
 2. **Write `draft.json`:**
@@ -151,7 +160,7 @@ autosim doctor --app my-project/autosim
 
 `autosim problem new` writes `autosim/.gitignore` so copied data (`data/<id>/trajectories.npz`) stay out of Git while the split manifest is committed. Pass `--data-root` to reference your `.npz` file in place without copying it.
 
-## 6. Run your first search
+## 7. Run your first search
 
 ```sh
 autosim run --app my-project/autosim --datasets my_problem --iterations 2 --kb runs/first/kb.sqlite
@@ -167,6 +176,7 @@ autosim run --app my-project/autosim --datasets my_problem --iterations 2 --kb r
 ```sh
 git pull && npm ci && npm pack && npm install -g ./autosim-*.tgz   # update from your clone
 autosim setup                                                      # install any new Python requirements
+autosim skills install                                             # update bundled coding-agent skills
 npm uninstall -g autosim                                           # uninstall CLI
 rm -rf ~/.cache/autosim ~/.config/autosim                          # remove Python env and config
 ```
