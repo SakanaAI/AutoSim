@@ -32,6 +32,18 @@ export const EXAMPLES: Record<string, Example> = {
       "autosim run --app autosim --datasets app_template_toy --agent ./agents/persistence-agent.cjs --iterations 2 --kb ../runs/check/kb.sqlite",
     ],
   },
+  // A synthetic two-field dataset generated at staging time (no data in the package), whose
+  // generating model stays in `tools/`: the demonstration of a search that improves over iterations.
+  "plankton-patches": {
+    gitignore: "# Staged data (tools/stage_plankton.py): hidden from agents and candidates, not part of the repository.\nautosim/data/\n",
+    next: [
+      'eval "$(autosim setup --show)"',
+      '"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_plankton.py autosim/data',
+      "autosim doctor --app autosim",
+      "autosim run --app autosim --datasets plankton_patches --agent ./agents/persistence-agent.cjs --iterations 2 --kb ../runs/check/kb.sqlite",
+      "autosim run --app autosim --datasets plankton_patches --iterations 5 --kb ../runs/plankton-1/kb.sqlite",
+    ],
+  },
   // A dataset of the AutoSim paper, read with The Well's loader from a downloaded copy outside the
   // repository (the `valid` split, 0.7 GB, is the only split AutoSim reads).
   "turbulent-radiative-layer-2d": {

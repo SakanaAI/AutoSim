@@ -18,6 +18,7 @@
     "py/autosim_render/",
     "adapters/",
     "examples/application-template/",
+    "examples/plankton-patches/",
     "examples/turbulent-radiative-layer-2d/",
     "examples/agents/",
     "docs/",

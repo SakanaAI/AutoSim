@@ -19,6 +19,8 @@ One run on a synthetic 1D tracer problem (64 periodic sensors, 32 trajectories o
 
 A single run does not represent average performance across problems; harder multi-field systems take more iterations.
 
+On the plankton example ([examples/plankton-patches/](examples/plankton-patches/), two fields whose generating model is hidden from the agent), two 5-iteration runs with Claude Opus 5.5 at effort `high` lowered the validation RMSE from 0.134 to 0.0048 and from 0.0127 to 2.6e-7 (solved at iteration 5; persistence 0.156).
+
 ## Install
 
 **Requirements:** macOS or Linux, Node.js 22.13+, Python 3.10 to 3.14 (or [uv](https://docs.astral.sh/uv/)), Git, and a coding agent you are logged in to ([supported agents](#coding-agents)). On Linux, also install `bubblewrap` (`bwrap`).
@@ -54,9 +56,23 @@ autosim evaluate --app autosim --datasets app_template_toy --program autosim/too
 autosim run --app autosim --datasets app_template_toy --iterations 2 --kb ../runs/demo/kb.sqlite
 ```
 
-For a harder benchmark from the AutoSim paper (2D compressible turbulence from The Well, 0.72 GB download), see [examples/turbulent-radiative-layer-2d/](examples/turbulent-radiative-layer-2d/).
+### Option B: Watch a search improve over iterations
 
-### Option B: Run on your own trajectory data
+The toy example above checks your installation. The plankton example is a synthetic two-field system (prey and grazers on a 48 x 48 periodic grid) whose generating model is hidden from the agent, so the validation error falls over several iterations as the search finds more of the model ([examples/plankton-patches/](examples/plankton-patches/)). A staging script generates the data in 20 to 30 s; the repository holds no data.
+
+```sh
+autosim example copy plankton --example plankton-patches && cd plankton
+eval "$(autosim setup --show)"
+"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_plankton.py autosim/data
+autosim doctor --app autosim
+
+# Run a 5-iteration search with your coding agent
+autosim run --app autosim --datasets plankton_patches --iterations 5 --kb ../runs/plankton-1/kb.sqlite
+```
+
+For a larger benchmark from the AutoSim paper (2D compressible turbulence from The Well, 0.72 GB download), see [examples/turbulent-radiative-layer-2d/](examples/turbulent-radiative-layer-2d/).
+
+### Option C: Run on your own trajectory data
 
 1. **Save trajectories as `.npz`** with the trajectory axis first: one `[n_traj, time, *space]` array per field, optional `[n_traj]` constant scalars, and optional `[n_traj, *space]` static fields.
 2. **Write a short `draft.json`** describing your arrays, time step, window sizes, and split rule:
