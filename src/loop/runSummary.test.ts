@@ -108,6 +108,21 @@ describe("the run head", () => {
       .toBe("stopped (stalledSearch): 5 consecutive iterations");
     expect(stopLine({})).toBe("completed");
   });
+
+  it("formats all four held-out test statuses explicitly in Markdown and plain text", () => {
+    const cases: Array<[Partial<DatasetHead>, string]> = [
+      [{ testRmse: 0.12, testStatus: "scored_fitted", testFitFallback: false, testReason: null }, "test RMSE 0.12 (fitted)"],
+      [{ testRmse: 0.34, testStatus: "scored_unfitted", testFitFallback: false, testReason: "candidate defines no fit()" }, "test RMSE 0.34 (unfitted; candidate defines no fit())"],
+      [{ testRmse: 0.56, testStatus: "scored_unfitted", testFitFallback: true, testReason: "admissionHorizon missing; fit() skipped" }, "test RMSE 0.56 (unfitted fallback: admissionHorizon missing; fit() skipped)"],
+      [{ testRmse: null, testStatus: "failed", testFitFallback: false, testReason: "test rollout diverged" }, "test RMSE failed (test rollout diverged)"],
+      [{ testRmse: null, testStatus: "not_run", testFitFallback: false, testReason: "dataset has no test split" }, "test RMSE not run (dataset has no test split)"],
+    ];
+    for (const [over, expected] of cases) {
+      const h = head(over);
+      expect(headMarkdown("r", result(), [h]).join("\n")).toContain(expected);
+      expect(headText("/runs/a", result(), [h])).toContain(expected);
+    }
+  });
 });
 
 describe("the solved stop on the run's log", () => {

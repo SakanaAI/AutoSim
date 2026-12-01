@@ -262,3 +262,111 @@ def test_rollout_metric_draft_is_checked(tmp_path):
     assert report["check"]["metricsCheck"]["valFinalError"]["ok"] is True
     display = json.loads((out / "metrics" / "toy_decay.json").read_text())
     assert display["penalties"] == {"dynamics": False, "variance": True}
+
+
+def test_cross_split_duplicate_windows_blocked_by_default_and_allowed_when_opted_in(tmp_path):
+    """Identical windows across ANY split pair (including train-val) fail unless allowDuplicates is true."""
+    rng = np.random.default_rng(7)
+    base_u = rng.normal(size=(40, 8))
+    base_v = rng.normal(size=(40, 8))
+    # All 12 trajectories share the same identical values -> duplicates across train-val and train-test
+    u = np.repeat(base_u[None, :, :], 12, axis=0)
+    v = np.repeat(base_v[None, :, :], 12, axis=0)
+    k = np.full(12, 0.5)
+    data_path = tmp_path / "dups.npz"
+    np.savez(data_path, u=u, v=v, k=k)
+
+    # Validation-only split (no test split): train-val duplicates must still be blocked by default!
+    val_only = _draft(tmp_path, split={"rule": "trajectory", "seed": 0, "fractions": {"val": 0.25, "test": 0.0}})
+    with pytest.raises(ScaffoldError, match=r"identical windows across splits.*train-val"):
+        scaffold.plan(str(data_path), json.loads(val_only.read_text()), str(tmp_path / "app-refused"))
+
+    # Explicit opt-in succeeds
+    allowed = _draft(tmp_path, allowDuplicates=True,
+                     split={"rule": "trajectory", "seed": 0, "fractions": {"val": 0.25, "test": 0.0}})
+    plan = scaffold.plan(str(data_path), json.loads(allowed.read_text()), str(tmp_path / "app-allowed"))
+    assert plan["leakage"]["duplicates"]["train-val"] > 0
+
+
+@pytest.mark.parametrize("split", [
+    {"rule": "trajectory", "seed": 0, "fractions": {"val": 0.25, "test": 0.0}},
+    {"rule": "group", "seed": 0, "key": "site", "fractions": {"val": 0.25, "test": 0.0}},
+    {"rule": "block", "fractions": {"val": 0.25, "test": 0.0}, "gap": 2},
+])
+def test_validation_only_import_works_end_to_end(tmp_path, split):
+    """fractions.test = 0 omits the test split cleanly without KeyError, and runner reports no test split."""
+    import seed_kb
+    from autosim_eval import runner
+
+    data = _trajectories(tmp_path, n=12, t=80)
+    out = tmp_path / f"app-{split['rule']}"
+    report = scaffold.run(str(data), str(_draft(tmp_path, split=split)), str(out))
+    assert report["status"] == "written", report
+    assert "test" not in report["splits"]
+    assert "train-val" in report["leakage"]["sharedFrames"]
+    assert "train-test" not in report["leakage"]["sharedFrames"]
+    spec, loaded = _load(out)
+    assert spec.n_test == 0 and "test" not in loaded
+
+    # Runner requesting test (with or without train) returns an explicit no-test-split message
+    req = {"accessCode": seed_kb.rollout_access(spec), "runCode": DECAY, "language": "python",
+           "comparisonCode": (Path(seed_kb.SEED) / "rollout_rmse.py").read_text(),
+           "fieldNames": ["u", "v"], "splits": ["test", "train"], "fit": True, "seed": 0}
+    resp = runner.run_eval(req)
+    assert resp["testRmse"] is None
+    assert "no test split" in (resp.get("message") or "").lower()
+
+
+def test_column_split_without_test_labels_omits_test_and_empty_labeled_test_fails(tmp_path):
+    data = _trajectories(tmp_path, n=10, t=40)
+    z = dict(np.load(data))
+    z["part"] = np.array(["train"] * 7 + ["val"] * 3)
+    np.savez(data, **z)
+    out = tmp_path / "app-col-valonly"
+    report = scaffold.run(str(data), str(_draft(tmp_path, split={"rule": "column", "key": "part"})), str(out))
+    assert report["status"] == "written" and "test" not in report["splits"]
+
+    # Expected-but-empty ood split: trajectory labeled 'ood' is too short for oodHorizon -> clear error
+    z["part"] = np.array(["train"] * 6 + ["val"] * 3 + ["ood"])
+    np.savez(data, **z)
+    with pytest.raises(ScaffoldError, match="split 'ood' has 0"):
+        scaffold.plan(str(data), json.loads(_draft(
+            tmp_path, split={"rule": "column", "key": "part"},
+            windows={"input": 2, "horizon": 6, "oodHorizon": 50, "perTrajectory": "first"},
+        ).read_text()), str(tmp_path / "app-col-empty-ood"))
+
+    # fractions.test > 0 producing < 2 windows raises a clear error (trajectory and block rules)
+    few = _trajectories(tmp_path, n=5, t=12, name="few.npz")
+    with pytest.raises(ScaffoldError, match="split 'test' has"):
+        scaffold.plan(str(few), json.loads(_draft(
+            tmp_path,
+            windows={"input": 2, "horizon": 6, "perTrajectory": "first"},
+            split={"rule": "trajectory", "seed": 0, "fractions": {"val": 0.4, "test": 0.2}},
+        ).read_text()), str(tmp_path / "app-few"))
+
+    short_block = _trajectories(tmp_path, n=1, t=40, name="short_block.npz")
+    with pytest.raises(ScaffoldError, match="split 'test' has"):
+        scaffold.plan(str(short_block), json.loads(_draft(
+            tmp_path,
+            windows={"input": 2, "horizon": 6, "stride": 4},
+            split={"rule": "block", "fractions": {"val": 0.35, "test": 0.1}, "gap": 4},
+        ).read_text()), str(tmp_path / "app-short-block"))
+
+
+def test_0d_time_series_description_avoids_empty_grid(tmp_path):
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(12, 40))
+    path = tmp_path / "ts0d.npz"
+    np.savez(path, x=x)
+    draft = {"schema": "autosim-problem/1", "id": "toy_0d",
+             "fields": {"x": {"unit": "1"}}, "dt": 1.0, "description": "Scalar series.",
+             "windows": {"input": 2, "horizon": 6, "stride": 8},
+             "split": {"rule": "trajectory", "seed": 0, "fractions": {"val": 0.25, "test": 0.25}}}
+    draft_path = tmp_path / "draft0d.json"
+    draft_path.write_text(json.dumps(draft))
+    out = tmp_path / "app0d"
+    report = scaffold.run(str(path), str(draft_path), str(out))
+    assert report["status"] == "written", report
+    desc = (out / "descriptions" / "toy_0d.md").read_text()
+    assert "on a grid []" not in desc
+    assert "time series (no spatial grid)" in desc

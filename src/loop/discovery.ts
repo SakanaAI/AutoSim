@@ -32,6 +32,7 @@ import type { RunSpec } from "../protocol/runspec.js";
 import { assessExpectedChanges, type EvidenceProposal } from "../protocol/proposalProtocol.js";
 import type { IterationLog, DiscoveryResult, TraceEvent, RunStatus, RunCursor, LoopCarry } from "./types.js";
 import { isSolved, type SolvedVerdict } from "./solved.js";
+import { formatHeldOutTest, recordHeldOutTest, type HeldOutTestReport } from "./heldOutTest.js";
 import {
   forecastSkillBests, forecastSkillMetrics, forecastSkillRows, pickForecastSkill,
 } from "../analysis/forecastSkill.js";
@@ -2013,7 +2014,9 @@ export async function scoreHeldOutTest(
     };
     // Persisted so a downstream rollup can tell "unfitted because we REFUSED" from "unfitted because
     // the candidate has no fit()".
+    const requestedFit = canFit(undefined);
     if (wantFit && !pinnable) kb.updateSimulationMetrics(sim.id, { terminalFitSkipped: 1 });
+    let testScored = false;
     try {
       const ev = await evalClient.evaluate({
         simulationId: sim.id, datasetId, runCode: sim.runCode, language: sim.language,
@@ -2023,14 +2026,30 @@ export async function scoreHeldOutTest(
         staticFieldNames: dataset.staticFieldNames, exposeStaticFields: staticFields,
         ...reqFor(undefined), fit: true, feedback: false, objective: "rmse", nScoredFields,
       });
-      if (ev.testRmse === null || ev.testRmse === undefined) continue;
+      if (ev.testRmse === null || ev.testRmse === undefined || !Number.isFinite(ev.testRmse)) {
+        const msg = (ev.message || "").trim();
+        let report: HeldOutTestReport;
+        if (/no test split/i.test(msg)) {
+          report = { status: "not_run", testRmse: null, fitFallback: false, reason: msg };
+          verboseLog(`[test] ${datasetId}/${sim.id}: held-out test not run (${msg})\n`);
+        } else if (/^stub verdict\b/i.test(msg)) {
+          report = { status: "not_run", testRmse: null, fitFallback: false, reason: "stub evaluator (no test split)" };
+        } else {
+          const reason = msg
+            || (!ev.ran ? "candidate failed to run on test split"
+              : !ev.finite ? "candidate produced non-finite output on test split"
+              : !ev.shapeOk ? "candidate output shape mismatch on test split"
+              : "evaluator returned no testRmse");
+          report = { status: "failed", testRmse: null, fitFallback: false, reason };
+          process.stderr.write(`[test] ${datasetId}/${sim.id}: held-out test failed — ${reason}\n`);
+        }
+        recordHeldOutTest(kb, sim.id, report);
+        continue;
+      }
+      testScored = true;
       const patch: Record<string, number> = { testRmse: ev.testRmse };
       const curve = ev.testPerStepRmse;
       if (curve) for (const k of HORIZON_SLICES) if (curve.length >= k) patch[`testRmseT${k}`] = curve[k - 1]!;
-      // Banded fRMSE (the_well convention, log-only): persist the horizon-averaged triple + the
-      // per-horizon slices (mirror testRmseT{k}) so autosim's own bundles carry the fRMSE
-      // column. The full per-step arrays ride the EvalResponse (benchmark reads them there); the KB
-      // holds scalars only. Never gates or selects.
       if (ev.testFrmseLow != null) patch.testFrmseLow = ev.testFrmseLow;
       if (ev.testFrmseMid != null) patch.testFrmseMid = ev.testFrmseMid;
       if (ev.testFrmseHigh != null) patch.testFrmseHigh = ev.testFrmseHigh;
@@ -2038,17 +2057,65 @@ export async function scoreHeldOutTest(
         ["High", ev.testFrmseHighPerStep]] as const) {
         if (arr) for (const k of HORIZON_SLICES) if (arr.length >= k) patch[`testFrmse${band}T${k}`] = arr[k - 1]!;
       }
-      // Realism facets on the TEST trajectory — facet-primary reporting on the honest split. The pass
-      // rolls out on test (sel=test), so score_splits already computed these (~zero extra compute) and
-      // returns them in the val*Penalty fields; persist as test* (the spectral PENALTY; the error-frac
-      // needs feedback=on, skipped here).
       if (ev.valDynamicsPenalty != null) patch.testDyn = ev.valDynamicsPenalty;
       if (ev.valSpectralPenalty != null) patch.testSpectral = ev.valSpectralPenalty;
       if (ev.valVariancePenalty != null) patch.testVar = ev.valVariancePenalty;
       kb.updateSimulationMetrics(sim.id, patch);
-    } catch {
-      /* held-out test scoring is best-effort */
+
+      let report: HeldOutTestReport;
+      if (wantFit && !requestedFit) {
+        report = {
+          status: "scored_unfitted",
+          testRmse: ev.testRmse,
+          fitFallback: true,
+          reason: "admissionHorizon missing; fit() skipped",
+        };
+      } else if (!wantFit && !ev.fitDefined) {
+        report = {
+          status: "scored_unfitted",
+          testRmse: ev.testRmse,
+          fitFallback: false,
+          reason: "candidate defines no fit()",
+        };
+      } else if (ev.fitContractViolation) {
+        report = {
+          status: "scored_unfitted",
+          testRmse: ev.testRmse,
+          fitFallback: true,
+          reason: ev.fitContractViolation,
+        };
+      } else if (ev.fitExecuted) {
+        report = {
+          status: "scored_fitted",
+          testRmse: ev.testRmse,
+          fitFallback: false,
+          reason: null,
+        };
+      } else {
+        const reason = ev.fitDefined
+          ? (ev.fitStaged ? "fit() staged but did not execute" : "fit() defined but train split was not staged")
+          : "fit() requested but evaluator did not report fit execution";
+        report = {
+          status: "scored_unfitted",
+          testRmse: ev.testRmse,
+          fitFallback: true,
+          reason,
+        };
+      }
+      recordHeldOutTest(kb, sim.id, report);
+      if (report.fitFallback) {
+        process.stderr.write(
+          `[test] ${datasetId}/${sim.id}: held-out test ${formatHeldOutTest(report, (v) => String(v))}\n`,
+        );
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`[test] ${datasetId}/${sim.id}: held-out test threw — ${reason}\n`);
+      try {
+        recordHeldOutTest(kb, sim.id, { status: "failed", testRmse: null, fitFallback: false, reason });
+      } catch { /* KB write itself is best-effort */ }
     }
+    if (!testScored) continue;
     // rmse@T terminal pass: a SECOND TEST eval at the long horizon T. Kept
     // separate so the horizon-averaged testRmse + {t+1..16} slices above stay at the
     // baked horizon (additive). Persists the terminal metrics (T-agnostic key + the T).

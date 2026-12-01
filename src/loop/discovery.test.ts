@@ -8,6 +8,7 @@ import { StubEvalClient } from "../eval/stub.js";
 import { StubAnalysis } from "../analysis/stub.js";
 import { StubSelection } from "../analysis/iterationCalls.js";
 import { runIteration, runDiscovery, definesFit, reEvalSplits, scoreHeldOutTest, type LoopDeps } from "./discovery.js";
+import { readHeldOutTest, readRecordedHeldOutTest } from "./heldOutTest.js";
 import type { EvalClient } from "../eval/client.js";
 import type { AnalysisMethod } from "../analysis/method.js";
 import { EvalResponse } from "../protocol/evalProtocol.js";
@@ -746,6 +747,93 @@ describe("scoreHeldOutTest fit-at-admission", () => {
     await scoreHeldOutTest(kbWith(FIT_CODE, 16), recording(reqs), "d1");
     expect(reqs[0].splits).toContain("train");
     expect(reqs[0].fitHorizon).toBe(16);
+  });
+
+  it("records explicit held-out test statuses: scored_fitted, scored_unfitted (normal vs fallback), not_run, and failed", async () => {
+    // 1. scored_fitted when fit() actually executed
+    const kbFitted = kbWith(FIT_CODE, 16);
+    const fittedEval: EvalClient = {
+      async evaluate() {
+        return EvalResponse.parse({
+          ran: true, shapeOk: true, finite: true, testRmse: 0.25, rolloutHorizon: 16,
+          fitDefined: true, fitStaged: true, fitExecuted: true,
+        });
+      },
+    };
+    await scoreHeldOutTest(kbFitted, fittedEval, "d1");
+    expect(readRecordedHeldOutTest(kbFitted.getSimulation("s1"))).toEqual({
+      status: "scored_fitted", testRmse: 0.25, fitFallback: false, reason: null,
+    });
+
+    // 2. scored_unfitted (normal) when candidate defines no fit()
+    const kbNoFit = kbWith(NO_FIT_CODE, 16);
+    const noFitEval: EvalClient = {
+      async evaluate() {
+        return EvalResponse.parse({ ran: true, shapeOk: true, finite: true, testRmse: 0.35, rolloutHorizon: 16 });
+      },
+    };
+    await scoreHeldOutTest(kbNoFit, noFitEval, "d1");
+    expect(readRecordedHeldOutTest(kbNoFit.getSimulation("s1"))).toEqual({
+      status: "scored_unfitted", testRmse: 0.35, fitFallback: false, reason: "candidate defines no fit()",
+    });
+
+    // 3. scored_unfitted (fallback) when admissionHorizon is missing
+    const kbFallback = kbWith(FIT_CODE);
+    await scoreHeldOutTest(kbFallback, noFitEval, "d1");
+    expect(readRecordedHeldOutTest(kbFallback.getSimulation("s1"))).toMatchObject({
+      status: "scored_unfitted", testRmse: 0.35, fitFallback: true,
+    });
+
+    // 4. scored_unfitted (fallback) when fit() was defined but did not execute
+    const kbContract = kbWith(FIT_CODE, 16);
+    const contractEval: EvalClient = {
+      async evaluate() {
+        return EvalResponse.parse({
+          ran: true, shapeOk: true, finite: true, testRmse: 0.45, rolloutHorizon: 16,
+          fitDefined: true, fitStaged: false, fitExecuted: false,
+          fitContractViolation: "fit() defined but train_fit.npz not staged",
+        });
+      },
+    };
+    await scoreHeldOutTest(kbContract, contractEval, "d1");
+    expect(readRecordedHeldOutTest(kbContract.getSimulation("s1"))).toEqual({
+      status: "scored_unfitted", testRmse: 0.45, fitFallback: true,
+      reason: "fit() defined but train_fit.npz not staged",
+    });
+
+    // 5. not_run when dataset has no test split
+    const kbNoTest = kbWith(NO_FIT_CODE, 16);
+    const noTestEval: EvalClient = {
+      async evaluate() {
+        return EvalResponse.parse({ ran: false, shapeOk: false, finite: false, message: "dataset has no test split" });
+      },
+    };
+    await scoreHeldOutTest(kbNoTest, noTestEval, "d1");
+    expect(readRecordedHeldOutTest(kbNoTest.getSimulation("s1"))).toEqual({
+      status: "not_run", testRmse: null, fitFallback: false, reason: "dataset has no test split",
+    });
+
+    // 6. failed when evaluator returns no testRmse with error
+    const kbFailMsg = kbWith(NO_FIT_CODE, 16);
+    const failEval: EvalClient = {
+      async evaluate() {
+        return EvalResponse.parse({ ran: false, shapeOk: false, finite: false, message: "test rollout timed out" });
+      },
+    };
+    await scoreHeldOutTest(kbFailMsg, failEval, "d1");
+    expect(readRecordedHeldOutTest(kbFailMsg.getSimulation("s1"))).toEqual({
+      status: "failed", testRmse: null, fitFallback: false, reason: "test rollout timed out",
+    });
+
+    // 7. failed when evaluator throws (never silently swallowed)
+    const kbThrow = kbWith(NO_FIT_CODE, 16);
+    const throwEval: EvalClient = {
+      async evaluate() { throw new Error("evaluator subprocess exited 137"); },
+    };
+    await scoreHeldOutTest(kbThrow, throwEval, "d1");
+    expect(readHeldOutTest(kbThrow.getSimulation("s1"))).toEqual({
+      status: "failed", testRmse: null, fitFallback: false, reason: "evaluator subprocess exited 137",
+    });
   });
 });
 

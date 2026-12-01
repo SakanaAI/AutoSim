@@ -349,6 +349,16 @@ class Run:
                     self._add_metric(vid, key, value, "kb")
                 for key, value in _loads(row.get("metricValues"), {}).items():
                     if isinstance(value, dict):
+                        if key == "heldOutTest::test::held-out":
+                            note = _loads(value.get("note"), {})
+                            if isinstance(note, dict) and note.get("status"):
+                                version.details["heldOutTest"] = {
+                                    "status": str(note["status"]),
+                                    "fitFallback": bool(note.get("fitFallback", False)),
+                                    "reason": note.get("reason"),
+                                    "value": value.get("value"),
+                                }
+                            continue
                         self._add_metric(vid, key.split("::")[0], value.get("value"), "kb")
         if kb.has("lineage", "childId", "parentId"):
             for row in kb.rows("SELECT * FROM lineage"):

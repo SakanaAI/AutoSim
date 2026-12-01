@@ -20,6 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readToolUsage, topN } from "./toolUsage.js";
 import { datasetHeads, headMarkdown, type DatasetHead } from "./runSummary.js";
+import { readHeldOutTest, type HeldOutTestStatus } from "./heldOutTest.js";
 
 import type { KB, SkippedVersion } from "../kb/store.js";
 import type { RunSpec } from "../protocol/runspec.js";
@@ -685,11 +686,16 @@ export class RunBundle {
       const perDataset: Record<string, {
         simulations: number; bestValRmse: number | null; bestSimulationId: string | null;
         scoredHorizon: number | null; admissionHorizon: number | null; bestTestRmse: number | null;
+        testStatus: HeldOutTestStatus; testReason: string | null; testFitFallback: boolean;
         skippedVersions: SkippedVersion[];
       }> = {};
+      const notRunReason = result.status && result.status !== "ok"
+        ? `run stopped (${result.status}) before held-out test`
+        : "held-out test not run";
       for (const d of kb.listDatasets()) {
         const reported = kb.bestSimulationGate(d.id);
         const best = reported?.simulation ?? null;
+        const heldOut = readHeldOutTest(best, { notRunReason });
         perDataset[d.id] = {
           simulations: kb.listSimulations({ datasetId: d.id }).length,
           bestValRmse: best?.metrics.valRmse ?? null,
@@ -698,9 +704,10 @@ export class RunBundle {
           bestSimulationId: best?.id ?? null,
           scoredHorizon: (best?.metrics.scoredHorizon as number | undefined) ?? null,
           admissionHorizon: (best?.metrics.admissionHorizon as number | undefined) ?? null,
-          // The reported simulation's held-out test RMSE as the KB records it (null before the
-          // end-of-run held-out pass, or without one), so the run summary names it beside bestValRmse.
-          bestTestRmse: (best?.metrics.testRmse as number | undefined) ?? null,
+          bestTestRmse: heldOut.testRmse,
+          testStatus: heldOut.status,
+          testReason: heldOut.reason,
+          testFitFallback: heldOut.fitFallback,
           // The active versions with a lower selection score than the reported one, each with the
           // reason the selector skipped it (`KB.bestSimulationGate`).
           skippedVersions: reported?.skipped ?? [],
@@ -715,6 +722,7 @@ export class RunBundle {
       // measured at different horizons.
       // Emitted here, once, so no consumer re-derives it. Call the selector; never re-implement it.
       const headlineBest = this.focusId ? kb.bestSimulation(this.focusId) : null;
+      const headlineHeldOut = this.focusId ? readHeldOutTest(headlineBest, { notRunReason }) : null;
       const headline = this.focusId
         ? {
             datasetId: this.focusId,
@@ -722,7 +730,10 @@ export class RunBundle {
             valRmse: headlineBest?.metrics.valRmse ?? null,
             scoredHorizon: (headlineBest?.metrics.scoredHorizon as number | undefined) ?? null,
             admissionHorizon: (headlineBest?.metrics.admissionHorizon as number | undefined) ?? null,
-            testRmse: (headlineBest?.metrics.testRmse as number | undefined) ?? null,
+            testRmse: headlineHeldOut!.testRmse,
+            testStatus: headlineHeldOut!.status,
+            testReason: headlineHeldOut!.reason,
+            testFitFallback: headlineHeldOut!.fitFallback,
           }
         : null;
       const endMs = Date.now();

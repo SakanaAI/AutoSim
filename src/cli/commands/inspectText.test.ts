@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { KB } from "../../kb/store.js";
+import { recordHeldOutTest } from "../../loop/heldOutTest.js";
 import { analysisLs, simulationBest, simulationShow } from "./inspect.js";
 import { bundleFacts, formatNumber } from "./inspectText.js";
 
@@ -125,6 +126,28 @@ describe("simulation best and show: text for a person", () => {
   it("best names a dataset without a simulation in one line", () => {
     const dir = runDir();
     expect(stdoutOf(() => simulationBest(join(dir, "kb.sqlite"), { dataset: "none" }))).toBe("no simulation for dataset none\n");
+  });
+
+  it("prints explicit held-out test status for fitted, unfitted fallback, failed, and not_run records", () => {
+    const dir = mkdtempSync(join(tmpdir(), "autosim-inspect-heldout-"));
+    dirs.push(dir);
+    const kbPath = join(dir, "kb.sqlite");
+    const kb = new KB(kbPath);
+    kb.addDataset({ id: "d" });
+    kb.addSimulation({ id: "d-s001", datasetId: "d", runCode: "x", metrics: { valRmse: 0.1, testRmse: 0.2 } });
+    recordHeldOutTest(kb, "d-s001", { status: "scored_fitted", testRmse: 0.2, fitFallback: false, reason: null });
+    kb.addSimulation({ id: "d-s002", datasetId: "d", runCode: "x", metrics: { valRmse: 0.1, testRmse: 0.3 } });
+    recordHeldOutTest(kb, "d-s002", { status: "scored_unfitted", testRmse: 0.3, fitFallback: true, reason: "admissionHorizon missing" });
+    kb.addSimulation({ id: "d-s003", datasetId: "d", runCode: "x", metrics: { valRmse: 0.1 } });
+    recordHeldOutTest(kb, "d-s003", { status: "failed", testRmse: null, fitFallback: false, reason: "OOM" });
+    kb.addSimulation({ id: "d-s004", datasetId: "d", runCode: "x", metrics: { valRmse: 0.1 } });
+    recordHeldOutTest(kb, "d-s004", { status: "not_run", testRmse: null, fitFallback: false, reason: "dataset has no test split" });
+    kb.close();
+
+    expect(stdoutOf(() => simulationShow(kbPath, "d-s001"))).toContain("test RMSE   0.2 (fitted)\n");
+    expect(stdoutOf(() => simulationShow(kbPath, "d-s002"))).toContain("test RMSE   0.3 (unfitted fallback: admissionHorizon missing)\n");
+    expect(stdoutOf(() => simulationShow(kbPath, "d-s003"))).toContain("test RMSE   failed (OOM)\n");
+    expect(stdoutOf(() => simulationShow(kbPath, "d-s004"))).toContain("test RMSE   not run (dataset has no test split)\n");
   });
 });
 

@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { KB } from "../kb/store.js";
+import { formatHeldOutTest, readHeldOutTest, type HeldOutTestStatus } from "./heldOutTest.js";
 import type { DiscoveryResult, IterationLog } from "./types.js";
 
 /** What the head says about one dataset. Paths are relative to the run directory. */
@@ -19,6 +20,9 @@ export interface DatasetHead {
   writeupText: string | null;
   valRmse: number | null;
   testRmse: number | null;
+  testStatus?: HeldOutTestStatus;
+  testReason?: string | null;
+  testFitFallback?: boolean;
   persistenceValRmse: number | null;
   /** Validation RMSE per scored channel of the reported version, and of the persistence control.
    *  Empty when the dataset has one scored channel (the pooled value is then the channel's). */
@@ -174,8 +178,12 @@ export function datasetHeads(
   dir: string, kb: KB, result: DiscoveryResult, solvedIds: ReadonlySet<string>, iterationsBudget: number,
 ): DatasetHead[] {
   const facts = traceFacts(dir);
+  const notRunReason = result.status && result.status !== "ok"
+    ? `run stopped (${result.status}) before held-out test`
+    : "held-out test not run";
   return kb.listDatasets().map((d) => {
     const best = kb.bestSimulation(d.id);
+    const heldOut = readHeldOutTest(best, { notRunReason });
     const f = facts.get(d.id);
     const attempt = best ? f?.attemptOf.get(best.id) : undefined;
     const ext = best?.language === "julia" ? "jl" : "py";
@@ -193,7 +201,10 @@ export function datasetHeads(
       writeup,
       writeupText: notes && notes.length > WRITEUP_CHARS ? `${notes.slice(0, WRITEUP_CHARS).trimEnd()} ...` : notes,
       valRmse: typeof best?.metrics.valRmse === "number" ? best.metrics.valRmse : null,
-      testRmse: typeof best?.metrics.testRmse === "number" ? best.metrics.testRmse : null,
+      testRmse: heldOut.testRmse,
+      testStatus: heldOut.status,
+      testReason: heldOut.reason,
+      testFitFallback: heldOut.fitFallback,
       persistenceValRmse: f?.persistence ?? null,
       valRmsePerChannel: perChannel(metricsPerChannel(best?.metrics), f?.persistencePerChannel),
       event,
@@ -227,6 +238,16 @@ function datasetEnd(h: DatasetHead): string {
   return `${h.iterationsUsed} of ${h.iterationsBudget} iterations`;
 }
 
+function headTestText(h: DatasetHead): string {
+  if (h.testStatus) {
+    return formatHeldOutTest(
+      { status: h.testStatus, testRmse: h.testRmse, fitFallback: Boolean(h.testFitFallback), reason: h.testReason ?? null },
+      num,
+    );
+  }
+  return num(h.testRmse);
+}
+
 /** The head as Markdown, the first section of `summary.md`. */
 export function headMarkdown(runId: string, result: DiscoveryResult, heads: readonly DatasetHead[]): string[] {
   const lines = [`# Run ${runId}`, "", `Result: ${stopLine(result)}.`, "",
@@ -240,7 +261,7 @@ export function headMarkdown(runId: string, result: DiscoveryResult, heads: read
       continue;
     }
     lines.push(`- reported version: ${h.simulationId}`);
-    lines.push(`- val RMSE ${num(h.valRmse)} (persistence ${num(h.persistenceValRmse)}), test RMSE ${num(h.testRmse)}`);
+    lines.push(`- val RMSE ${num(h.valRmse)} (persistence ${num(h.persistenceValRmse)}), test RMSE ${headTestText(h)}`);
     if (h.valRmsePerChannel.length) lines.push(`- val RMSE per channel: ${perChannelText(h.valRmsePerChannel)}`);
     if (h.fitted) {
       lines.push(`- fitted values (${h.fitted.source}): ${h.fitted.text}` + (h.fitted.cut && h.event
@@ -269,7 +290,7 @@ export function headText(dir: string, result: DiscoveryResult, heads: readonly D
       continue;
     }
     lines.push(`  reported version: ${h.simulationId}, val RMSE ${num(h.valRmse)} (persistence ` +
-      `${num(h.persistenceValRmse)}), test RMSE ${num(h.testRmse)}`);
+      `${num(h.persistenceValRmse)}), test RMSE ${headTestText(h)}`);
     if (h.valRmsePerChannel.length) lines.push(`  val RMSE per channel: ${perChannelText(h.valRmsePerChannel)}`);
     if (h.fitted) lines.push(`  fitted values (${h.fitted.source}): ${h.fitted.text}`);
     if (h.program) lines.push(`  program:  ${join(dir, h.program)}`);

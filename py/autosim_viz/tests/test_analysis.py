@@ -326,3 +326,41 @@ def test_dataset_field_names_and_direction_none(tmp_path):
     assert run.dataset_field_names("toy") == ["u", "v"]
     run.datasets = [{"id": "toy", "fieldNames": ["temp", "salinity"]}]
     assert run.dataset_field_names("toy") == ["temp", "salinity"]
+
+
+def test_hero_header_renders_explicit_held_out_statuses(tmp_path):
+    """Hero KPI 4 and trust badge distinguish scored_fitted, scored_unfitted fallback, failed, and not_run."""
+    import json
+    import sqlite3
+
+    for status, fallback, reason, val, expected_badge, expected_body in (
+        ("scored_fitted", False, None, 0.12, "Held-out: scored (fitted)", "0.12 (fitted)"),
+        ("scored_unfitted", True, "admissionHorizon missing", 0.34, "Held-out: unfitted fallback", "0.34 (unfitted fallback)"),
+        ("scored_unfitted", False, "candidate defines no fit()", 0.25, "Held-out: scored (unfitted)", "0.25 (unfitted)"),
+        ("failed", False, "test rollout diverged", None, "Held-out: failed", "test rollout diverged"),
+        ("not_run", False, "dataset has no test split", None, "Held-out: not run", "dataset has no test split"),
+    ):
+        root = make_paper_run(tmp_path / f"run-{status}-{fallback}")
+        conn = sqlite3.connect(root / "kb.sqlite")
+        mv = {
+            "heldOutTest::test::held-out": {
+                "value": val,
+                "valid": status == "scored_fitted" or (status == "scored_unfitted" and not fallback),
+                "ratioVsTruth": None,
+                "note": json.dumps({"status": status, "fitFallback": fallback, "reason": reason}),
+            }
+        }
+        metrics = {"valRmse": 0.1, "trainRmse": 0.05}
+        if val is not None:
+            metrics["testRmse"] = val
+        conn.execute(
+            "UPDATE simulations SET metrics = ?, metricValues = ? WHERE id = 'toy-s003'",
+            (json.dumps(metrics), json.dumps(mv)),
+        )
+        conn.commit()
+        conn.close()
+        run = open_run(root, key="toy", label="Toy")
+        assert "heldOutTest" not in run.metric_keys(min_versions=1)
+        html = aa.hero_header(run).text
+        assert expected_badge in html, (status, html)
+        assert expected_body in html, (status, html)

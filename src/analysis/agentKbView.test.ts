@@ -17,6 +17,7 @@ import { agentBundleMounts, bwrapAvailable, planAgentSpawn } from "./agentSandbo
 import { runAuxCall } from "./auxCall.js";
 import type { AnalysisContext } from "./method.js";
 import { KB } from "../kb/store.js";
+import { HELD_OUT_TEST_MV_KEY, recordHeldOutTest } from "../loop/heldOutTest.js";
 
 // Distinctive values, so a byte search of a file is a real test of absence.
 const TEST_VALUE = 0.918273645546372;
@@ -35,7 +36,10 @@ function bundleWithKb(heldOut: boolean): { dir: string; kbPath: string } {
   const kb = new KB(kbPath);
   kb.addDataset({ id: "ds", description: "d", fieldNames: ["u"] });
   kb.addSimulation({ id: "ds-s001", datasetId: "ds", mcTier: "error", metrics: { valRmse: VAL_VALUE } });
-  if (heldOut) kb.updateSimulationMetrics("ds-s001", { testRmse: TEST_VALUE, testTerminalRmse: TEST_VALUE, oodRmse: TEST_VALUE });
+  if (heldOut) {
+    kb.updateSimulationMetrics("ds-s001", { testRmse: TEST_VALUE, testTerminalRmse: TEST_VALUE, oodRmse: TEST_VALUE });
+    recordHeldOutTest(kb, "ds-s001", { status: "scored_fitted", testRmse: TEST_VALUE, fitFallback: false, reason: null });
+  }
   kb.close();
   return { dir, kbPath };
 }
@@ -57,12 +61,17 @@ describe("createAgentKbView", () => {
       expect(bytes.includes(String(WAL_TEST_VALUE))).toBe(false);
       expect(bytes.includes("testRmse")).toBe(false);
       expect(bytes.includes("oodRmse")).toBe(false);
+      expect(bytes.includes("heldOutTest")).toBe(false);
+      expect(bytes.includes("testFitted")).toBe(false);
+      expect(bytes.includes("scored_fitted")).toBe(false);
       expect(existsSync(`${view.path}-wal`)).toBe(false);
       expect(view.filtered).toBe(1);
       const copy = new KB(view.path);
       try {
-        const m = copy.getSimulation("ds-s001")!.metrics;
+        const sim = copy.getSimulation("ds-s001")!;
+        const m = sim.metrics;
         expect(m.valRmse).toBe(VAL_VALUE);
+        expect(sim.metricValues[HELD_OUT_TEST_MV_KEY]).toBeUndefined();
         expect(m.valRmseT1).toBe(VAL_VALUE); // the WAL write reached the copy
         expect(Object.keys(m).filter((k) => /^(test|ood)/i.test(k))).toEqual([]);
       } finally {

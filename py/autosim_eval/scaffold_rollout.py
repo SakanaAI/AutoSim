@@ -220,15 +220,19 @@ def make_windows(data: dict[str, np.ndarray], d: dict[str, Any], arrays: dict[st
     n, t = arrays["fields"].shape[:2]
     horizons = {"train": w["horizon"], "val": w["horizon"], "test": w["horizon"], "ood": w["oodHorizon"]}
     windows: dict[str, list[list[int]]] = {"train": [], "val": [], "test": [], "ood": []}
+    lab: np.ndarray | None = None
     if d["split"]["rule"] == "block":
         fv, ft, gap = d["split"]["fractions"]["val"], d["split"]["fractions"]["test"], d["split"]["gap"]
         ntr = int(round((1 - fv - ft) * t))
         nv = int(round(fv * t))
-        blocks = {"train": (0, ntr), "val": (ntr + gap, ntr + gap + nv), "test": (ntr + gap + nv + gap, t)}
+        if ft == 0:
+            blocks = {"train": (0, ntr), "val": (ntr + gap, t)}
+        else:
+            blocks = {"train": (0, ntr), "val": (ntr + gap, min(t, ntr + gap + nv)), "test": (ntr + gap + nv + gap, t)}
         for i in range(n):
             for split, (lo, hi) in blocks.items():
                 windows[split] += [[i, s] for s in _starts(lo, hi, w["input"] + horizons[split], d)]
-        labels = [{"train": list(blocks["train"]), "val": list(blocks["val"]), "test": list(blocks["test"])}]
+        labels = [{k: list(v) for k, v in blocks.items()}]
     else:
         lab = _labels(data, d, n)
         for i in range(n):
@@ -238,15 +242,36 @@ def make_windows(data: dict[str, np.ndarray], d: dict[str, Any], arrays: dict[st
         labels = [str(x) for x in lab]
     rng = np.random.default_rng(d["split"].get("seed", 0) + 1)
     for split, cap in w["limit"].items():
-        if len(windows[split]) > cap:
+        if split in windows and len(windows[split]) > cap:
             keep = np.sort(rng.choice(len(windows[split]), size=cap, replace=False))
             windows[split] = [windows[split][k] for k in keep]
     for split in ("train", "val"):
         if len(windows[split]) < 2:
             raise ScaffoldError(f"split {split!r} has {len(windows[split])} window(s); at least 2 are needed "
                                 f"(trajectories of {t} frames, windows of {w['input']} + {horizons[split]} frames)")
-    if d["split"]["rule"] != "column" and d["split"]["fractions"]["test"] > 0 and len(windows["test"]) < 2:
-        raise ScaffoldError(f"split 'test' has {len(windows['test'])} window(s); at least 2 are needed")
+    if d["split"]["rule"] != "column":
+        if d["split"]["fractions"]["test"] == 0:
+            windows.pop("test", None)
+        elif len(windows["test"]) < 2:
+            raise ScaffoldError(
+                f"split 'test' has {len(windows['test'])} window(s); at least 2 are needed "
+                "(or set split.fractions.test to 0 for a validation-only split)"
+            )
+    else:
+        assert lab is not None
+        if np.any(lab == "test"):
+            if len(windows["test"]) == 0:
+                raise ScaffoldError(
+                    f"split 'test' has 0 window(s) although trajectories were labeled 'test' "
+                    f"(trajectories of {t} frames, windows of {w['input']} + {horizons['test']} frames)"
+                )
+        else:
+            windows.pop("test", None)
+        if np.any(lab == "ood") and len(windows["ood"]) == 0:
+            raise ScaffoldError(
+                f"split 'ood' has 0 window(s) although trajectories were labeled 'ood' "
+                f"(trajectories of {t} frames, windows of {w['input']} + {horizons['ood']} frames)"
+            )
     if not windows["ood"]:
         windows.pop("ood")
     return windows, horizons, labels
@@ -271,7 +296,10 @@ def leakage(arrays: dict[str, np.ndarray], data: dict[str, np.ndarray], d: dict[
             used.setdefault(k, {}).setdefault(i, set()).update(range(s, s + n_in + horizons[k]))
     shared = {}
     for a, b in pairs:
-        shared[f"{a}-{b}"] = int(sum(len(used[a].get(i, set()) & used[b].get(i, set())) for i in used.get(a, {})))
+        shared[f"{a}-{b}"] = int(sum(
+            len(used.get(a, {}).get(i, set()) & used.get(b, {}).get(i, set()))
+            for i in used.get(a, {})
+        ))
     warnings = []
     rule = d["split"]["rule"]
     if rule == "block" and d["split"]["gap"] == 0:
@@ -292,9 +320,13 @@ def plan_rollout(data: dict[str, np.ndarray], d: dict[str, Any]) -> dict[str, An
     arrays = _arrays(data, d)
     windows, horizons, labels = make_windows(data, d, arrays)
     leak = leakage(arrays, data, d, windows, horizons)
-    if leak["duplicates"].get("train-test") and not d["allowDuplicates"]:
-        raise ScaffoldError(f"{leak['duplicates']['train-test']} window(s) are identical in train and test; "
-                            "remove them or set allowDuplicates in the draft")
+    dup_pairs = {k: v for k, v in leak["duplicates"].items() if v > 0}
+    if dup_pairs and not d["allowDuplicates"]:
+        detail = ", ".join(f"{k}: {v}" for k, v in dup_pairs.items())
+        raise ScaffoldError(
+            f"identical windows across splits ({detail}); "
+            "remove duplicate trajectories or windows, or set allowDuplicates: true in the draft"
+        )
     if any(leak["sharedFrames"].values()):
         raise ScaffoldError(f"windows of different splits share frames of one trajectory: {leak['sharedFrames']}")
     f = arrays["fields"]
@@ -439,8 +471,10 @@ def write_rollout(p: dict[str, Any], d: dict[str, Any], out: Path, data_root_exp
         n_test=splits.get("test", 0), n_ood=splits.get("ood", 0),
         ood=d["windows"]["oodHorizon"] if "ood" in splits else 0, display=d["displayName"]))
     f = p["_arrays"]["fields"]
+    spatial = list(f.shape[2:-1])
+    domain = f"on a grid {spatial}" if spatial else "as time series (no spatial grid)"
     lines = [d["description"].strip() or f"The problem `{pid}`.", "",
-             f"{p['trajectories']} trajectories of {f.shape[1]} frames on a grid {list(f.shape[2:-1])}; "
+             f"{p['trajectories']} trajectories of {f.shape[1]} frames {domain}; "
              f"each window has {d['windows']['input']} input frame(s) and {d['windows']['horizon']} target frames.", ""]
     for name, v in d["fields"].items():
         lines.append(f"- field `{name}`" + (f", unit {v['unit']}" if v["unit"] else "")

@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { fittedOf, perChannel, perChannelText, type Fitted } from "../../loop/runSummary.js";
+import { formatHeldOutTest, readRecordedHeldOutTest } from "../../loop/heldOutTest.js";
 import type { Analysis, Simulation } from "../../protocol/records.js";
 
 /** True when the command prints JSON: `--json`, or an agent call. */
@@ -100,6 +101,10 @@ export function simulationText(
     .filter((e): e is [string, number] => e[0].startsWith("valRmsePerChannel::") && typeof e[1] === "number")
     .map(([k, v]) => [k.slice("valRmsePerChannel::".length), v])), facts.persistenceValRmsePerChannel);
   const fitted = facts.fittedOf.get(sim.id);
+  const heldOut = readRecordedHeldOutTest(sim);
+  const testLine = heldOut
+    ? formatHeldOutTest(heldOut, formatNumber)
+    : (m.testRmse !== undefined ? formatNumber(m.testRmse) : undefined);
   const lines = rows([
     ["simulation", sim.id],
     ["dataset", sim.datasetId],
@@ -107,7 +112,7 @@ export function simulationText(
     ["val RMSE", m.valRmse !== undefined ? `${formatNumber(m.valRmse)}${persistence}` : undefined],
     ["per channel", channels.length ? perChannelText(channels) : undefined],
     ["train RMSE", m.trainRmse !== undefined ? formatNumber(m.trainRmse) : undefined],
-    ["test RMSE", m.testRmse !== undefined ? formatNumber(m.testRmse) : undefined],
+    ["test RMSE", testLine],
     ["tags", sim.tags.length ? sim.tags.join(", ") : undefined],
     ["parents", o.parents?.length ? o.parents.join(", ") : o.parents ? "none" : undefined],
     ["children", o.children?.length ? o.children.join(", ") : o.children ? "none" : undefined],

@@ -676,6 +676,8 @@ def _run_eval(req: dict[str, Any]) -> dict[str, Any]:
         if "val" not in data and "train" in data:
             data = {"val": data["train"], **data}  # degenerate single-split datasets
         by_split = {s: data[s] for s in want if data.get(s)}
+        if "test" in want and "val" not in want and "test" not in by_split:
+            return _default_response(message="dataset has no test split")
         if not by_split:
             return _default_response(message="access code returned no requested splits")
         _validate_static_context(

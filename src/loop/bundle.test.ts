@@ -73,7 +73,8 @@ describe("RunBundle — auditable run artifacts", () => {
     expect(summary.indexOf("## ds1")).toBeLessThan(summary.indexOf("## Run"));
     expect(summary).toMatch(/^- iterations: 2 of 2 iterations$/m);
     expect(summary).toContain(`- reported version: ${metrics.perDataset.ds1.bestSimulationId}`);
-    expect(summary).toMatch(/^- val RMSE \S+ \(persistence \S+\), test RMSE \S+$/m);
+    expect(summary).toMatch(/^- val RMSE \S+ \(persistence \S+\), test RMSE .+$/m);
+    expect(metrics.perDataset.ds1).toMatchObject({ testStatus: "not_run", testFitFallback: false });
     expect(summary).toMatch(/^- program: \[attempts\/[0-9a-f-]{36}\/candidate\.py\]\(attempts\/[0-9a-f-]{36}\/candidate\.py\)$/m);
     expect(summary).toContain("## Reported version per dataset");
     expect(summary).toContain("Selection: the lowest selection score");

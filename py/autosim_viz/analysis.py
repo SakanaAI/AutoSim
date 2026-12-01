@@ -144,6 +144,10 @@ _SKIP_SUMMARY_METRICS = (
     "rolloutHorizon",
     "valNScoredIc",
     "valNTotalIc",
+    "testFitted",
+    "testFitFallback",
+    "testFailed",
+    "testNotRun",
     "Reference",
     "Baseline",
     "Climatology",
@@ -2007,9 +2011,58 @@ def hero_header(run: Run, dataset_description: str = ""):
     scope_sub = f"{n_rej} rejected" + (f" &middot; {n_map}/{n_adm} equation-mapped" if n_map else "")
 
     # KPI 4: Validation & trust scope
-    test_score = (run.run_metrics.get("headline") or {}).get("testRmse") or (run.metric(best_id, "testRmse") if best_id else None)
+    headline = run.run_metrics.get("headline") or {}
+    held_out = (best_v.details.get("heldOutTest") if best_v else None) or (
+        {
+            "status": headline.get("testStatus"),
+            "fitFallback": bool(headline.get("testFitFallback", False)),
+            "reason": headline.get("testReason"),
+            "value": headline.get("testRmse"),
+        }
+        if headline.get("testStatus")
+        else None
+    )
+    test_score = headline.get("testRmse")
+    if test_score is None and best_id:
+        test_score = run.metric(best_id, "testRmse")
+    if test_score is None and held_out is not None:
+        test_score = held_out.get("value")
     val_rmse = run.metric(best_id, "valRmse") if best_id else None
-    if isinstance(test_score, (int, float)) and math.isfinite(test_score):
+    fitted_n = 0
+    if tracking and best_id and best_id in tracking.versions:
+        fitted_n = sum(1 for rec in tracking.versions[best_id]["parameters"].values() if (rec or {}).get("fitted"))
+    fit_txt = f"{fitted_n} fitted parameter{'s' if fitted_n != 1 else ''}" if fitted_n else "No fitted parameters (or fixed constants)"
+
+    ho_status = (held_out or {}).get("status")
+    ho_reason = (held_out or {}).get("reason") or ""
+    ho_fallback = bool((held_out or {}).get("fitFallback", False))
+    if ho_status == "scored_fitted" and isinstance(test_score, (int, float)) and math.isfinite(test_score):
+        trust_val = f"Held-out test RMSE: {_format_val(test_score)} (fitted)"
+        if obj_key != "valRmse" and val_rmse is not None:
+            trust_val += f" (val RMSE {_format_val(val_rmse)})"
+        trust_badge = '<span class="v2-pill v2-pill-ok">Held-out: scored (fitted)</span>'
+    elif ho_status == "scored_unfitted" and isinstance(test_score, (int, float)) and math.isfinite(test_score):
+        if ho_fallback:
+            trust_val = f"Held-out test RMSE: {_format_val(test_score)} (unfitted fallback)"
+            trust_badge = '<span class="v2-pill v2-pill-warn">Held-out: unfitted fallback</span>'
+            if ho_reason:
+                fit_txt = f"{ho_reason} · {fit_txt}"
+        else:
+            trust_val = f"Held-out test RMSE: {_format_val(test_score)} (unfitted)"
+            trust_badge = '<span class="v2-pill v2-pill-ok">Held-out: scored (unfitted)</span>'
+            if ho_reason:
+                fit_txt = f"{ho_reason} · {fit_txt}"
+    elif ho_status == "failed":
+        trust_val = "Held-out test failed"
+        trust_badge = '<span class="v2-pill v2-pill-warn">Held-out: failed</span>'
+        if ho_reason:
+            fit_txt = f"{ho_reason} · {fit_txt}"
+    elif ho_status == "not_run":
+        trust_val = "Held-out test not run"
+        trust_badge = '<span class="v2-pill v2-pill-warn">Held-out: not run</span>'
+        if ho_reason:
+            fit_txt = f"{ho_reason} · {fit_txt}"
+    elif isinstance(test_score, (int, float)) and math.isfinite(test_score):
         trust_val = f"Held-out test RMSE: {_format_val(test_score)}"
         if obj_key != "valRmse" and val_rmse is not None:
             trust_val += f" (val RMSE {_format_val(val_rmse)})"
@@ -2017,10 +2070,6 @@ def hero_header(run: Run, dataset_description: str = ""):
     else:
         trust_val = "Validation split only"
         trust_badge = '<span class="v2-pill v2-pill-warn">No held-out test recorded</span>'
-    fitted_n = 0
-    if tracking and best_id and best_id in tracking.versions:
-        fitted_n = sum(1 for rec in tracking.versions[best_id]["parameters"].values() if (rec or {}).get("fitted"))
-    fit_txt = f"{fitted_n} fitted parameter{'s' if fitted_n != 1 else ''}" if fitted_n else "No fitted parameters (or fixed constants)"
 
     # Render prob_text through mo.md() so inline LaTeX ($[-1,1]^2$, $2\times 10^{-5}$) renders cleanly!
     prob_html = mo.md(prob_text).text
