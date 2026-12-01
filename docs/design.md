@@ -59,7 +59,7 @@ Every admitted candidate is re-evaluated once on a fresh confirmation seed and m
 
 ## Architecture and trust boundaries
 
-AutoSim owns dataset access, scoring, admission, durable state, and provenance. The coding agent proposes programs; it never receives validation/test targets and cannot write scores.
+AutoSim owns dataset access, scoring, admission, durable state, and provenance. The trusted evaluator withholds validation and test targets from candidate programs and agent prompts. Preventing the coding agent process itself from reading held-out data files requires the Linux `bubblewrap` sandbox with data stored inside hidden application roots (or listed in `AUTOSIM_SANDBOX_HIDE`).
 
 ```mermaid
 flowchart LR
@@ -87,7 +87,7 @@ flowchart LR
 ```
 
 - **Control plane (`src/`):** CLI, Zod schemas, `node:sqlite` KB (single writer), retrieval, selection, agent dispatch, bundles, and `viz` export.
-- **Data plane (`py/`):** Dataset registry, seed generation, trusted evaluator and observation tools, sandboxed candidate runner, scorer, and rollout renderer. Never opens the KB.
+- **Data plane (`py/`):** Dataset registry, seed generation, trusted evaluator and observation tools, sandboxed candidate runner, scorer, and rollout renderer (never open the KB), plus `py/autosim_viz/` (opens a read-only WAL-safe copy of the KB for the Marimo UI).
 - **Agent (`adapters/headless.sh` or custom executable):** Receives prompts and writes candidate files.
 - **Viewer export:** `autosim viz export` writes an immutable `autosim.run-view/v1` JSON snapshot ([run-view-v1.md](protocols/run-view-v1.md)).
 
@@ -103,7 +103,7 @@ flowchart LR
 
 ### Agent sandbox and filtered KB copy
 
-- **Linux (`bubblewrap`):** Every agent call runs in a mount namespace that blanks dataset roots, scratch/split caches, other run bundles, the current bundle's `attempts/`, `rollouts/`, `trace.jsonl`, `run.json`, `metrics.json`, `summary.md`, `application-seed.json`, and `kb.sqlite*` (`tool_calls.log` stays writable for the shim). The agent keeps network access to reach its model provider.
+- **Linux (`bubblewrap`):** Every agent call runs in a mount namespace that blanks application directories, their Git repositories, seed data roots, `AUTOSIM_SANDBOX_HIDE` paths, scratch/split caches, other run bundles, and the current bundle's `attempts/`, `rollouts/`, `analysis-content/`, `problem/`, `trace.jsonl`, `run.json`, `metrics.json`, `summary.md`, `application-seed.json`, and `kb.sqlite*` (`tool_calls.log` stays writable for the shim). The agent keeps network access to reach its model provider and normal host read/write outside the hidden paths.
 - **Per-call KB copy:** The `autosim` shim reads a filtered copy (`AUTOSIM_INTERNAL_KB`) with all `test*` and `ood*` values stripped. In modification calls, `simulation note` writes are merged back to the real KB after the call; all other edits are discarded. Selection and write-up calls get a read-only shim. If the copy fails, the call runs without KB reads (`kbCopyFailure`).
 - **macOS:** Without `bubblewrap`, the filtered copy is the only guard; the agent runs with your account permissions and can access local paths directly.
 - **Read-only inspection:** CLI inspection commands open SQLite read-only without creating `-wal` or `-shm` files, so they are safe on live runs.

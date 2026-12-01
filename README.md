@@ -1,12 +1,17 @@
-# AutoSim
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+    <img src="docs/assets/banner-light.png" alt="AutoSim" width="460">
+  </picture>
+</p>
 
-AutoSim discovers executable Python or Julia simulation code from trajectory data. You supply trajectories and a short problem description. AutoSim runs a search loop using your own coding agent (such as Claude Code, Codex CLI, or Gemini CLI): the agent proposes candidate `rollout()` programs, and AutoSim evaluates them against held-out targets the agent never sees, recording every version, metric, and write-up in a local SQLite knowledge base.
+AutoSim discovers executable Python or Julia simulation code from trajectory data. You supply trajectories and a short problem description. AutoSim runs a search loop using your own coding agent (such as Claude Code, Codex CLI, or Gemini CLI): the agent proposes candidate `rollout()` programs, and AutoSim evaluates them against held-out validation and test targets kept inside the trusted evaluator, recording every version, metric, and write-up in a local SQLite knowledge base.
 
 ```text
 trajectory data -> select parent -> agent writes rollout() -> trusted evaluation -> record version -> repeat
 ```
 
-AutoSim keeps dataset access, scoring, and run state inside the framework. Candidate programs learn only from inputs and validation feedback; validation and test targets stay hidden in the evaluator.
+AutoSim keeps dataset access, scoring, and run state inside the framework. Candidate programs receive input windows, scalars, and optional training trajectories for `fit(train)`, while validation and test targets remain in the evaluator. Preventing the coding agent itself from reading held-out data files requires the Linux `bubblewrap` sandbox with the data stored inside hidden application roots (or listed in `AUTOSIM_SANDBOX_HIDE`).
 
 ## Example output
 
@@ -27,15 +32,15 @@ On the plankton example ([examples/plankton-patches/](examples/plankton-patches/
 
 ```sh
 git clone https://github.com/SakanaAI/AutoSim && cd AutoSim
-npm ci && npm pack                         # builds autosim-<version>.tgz
-npm install -g ./autosim-*.tgz             # once public: npm pack github:SakanaAI/AutoSim
+npm ci && npm pack                         # compiles and builds autosim-<version>.tgz
+npm install -g ./autosim-*.tgz
 autosim setup                              # creates the Python environment (data plane + Marimo UI)
 autosim doctor                             # checks Node, Python, sandbox, and agent
 ```
 
 `autosim setup` installs the core numerical and visualization dependencies (NumPy, SciPy, h5py, Matplotlib, Pillow, Marimo, pandas, Plotly) into `~/.cache/autosim/python`. Optional profiles (`media`, `well`, `solvers`, `julia`, `test`) can be added anytime with `autosim setup --extras <profiles>`. See [docs/install.md](docs/install.md) for custom environments, Julia setup, and troubleshooting.
 
-> **Security note (macOS vs Linux):** AutoSim runs your coding agent with approval prompts disabled. On Linux with `bubblewrap`, candidate programs have no network or data access and the agent cannot read your data or run state. On macOS there is no sandbox: the agent runs with your full user account permissions. See [Safety](#safety) before running on a personal laptop.
+> **Security note (macOS vs Linux):** AutoSim runs your coding agent with approval prompts disabled. On Linux with `bubblewrap`, candidate programs have no network or data access, and the agent cannot read files inside hidden application roots, `AUTOSIM_SANDBOX_HIDE`, or the run bundle's state (while retaining normal host read/write outside those hidden paths). On macOS there is no sandbox: the agent runs with your full user account permissions. See [Safety](#safety) before running on a personal laptop.
 
 ## Quick start
 
@@ -105,15 +110,56 @@ autosim run --app my-project/autosim --datasets my_problem --iterations 2 --kb r
 
 Keep run directories (`runs/first/`) outside your application repository and use a fresh directory for each run. Two iterations are enough for a first check; continue a finished run later with `--previous-kb runs/first/kb.sqlite` and a new `--kb`.
 
+### Working with a coding agent on your own dataset
+
+After installing AutoSim, you can paste the prompt below into your coding agent (Claude Code, Codex CLI, Gemini CLI, OpenCode, or similar) to prepare your dataset, run a 1-iteration check, refine the problem specification together, and launch a full search.
+
+<details>
+<summary>Starter prompt for your coding agent (click to expand and copy)</summary>
+
+```markdown
+I have installed AutoSim (`autosim --version`) and want to apply it to my own trajectory dataset. Work with me interactively through these five steps and stop for my confirmation between steps 2, 3, and 4:
+
+1. **Check the environment and agent choice.**
+   Run `autosim doctor`. If Python is not set up, run `autosim setup`. Ask me which coding agent, model, and effort to use for AutoSim search calls (explicit `--agent <harness>:<model>[@<effort>]`, or saved in `autosim/agent.yaml`). Never modify the installed AutoSim package.
+
+2. **Prepare the dataset and application directory.**
+   Ask me where my raw data files live and what physical or scientific system they represent (field names and units, time step `dt`, spatial grid or 0D time series, domain/boundary conditions, constant per-trajectory scalars, static fields, split rule, research question/goal, and any domain-specific metrics).
+   - Pack the trajectories into `.npz` with the trajectory axis first: `[n_traj, time, *space]` per field (or `[n_traj, time]` for 0D time series; for a single long recording, set `n_traj = 1` and use `"rule": "block"` with a non-zero `gap`).
+   - Write `draft.json` (`schema: "autosim-problem/1"`). Avoid duplicate windows across splits (`autosim problem new` blocks cross-split duplicates by default). Set `split.fractions.test` to `0` if we only have train and validation splits.
+   - Validate with `autosim problem new --data <data.npz> --draft <draft.json> --out <project>/autosim --check`, fix any issues, then generate `<project>/autosim` and verify with `autosim doctor --app <project>/autosim`.
+   - Keep raw data inside the application repository (or a directory referenced via `--data-root`) so the Linux `bubblewrap` sandbox hides it from the search agent. Never include validation/test targets or verification-only exact solvers in `descriptions/` or `references/`.
+
+3. **Run a 1-iteration sanity check.**
+   Run 1 iteration into a fresh run directory outside `<project>`:
+   `autosim run --app <project>/autosim --datasets <dataset_id> --agent <harness>:<model> --iterations 1 --kb runs/smoke/kb.sqlite`
+   Confirm that the persistence baseline, custom metrics, candidate interface, and held-out test reporting (`scored_fitted`, `scored_unfitted`, `failed`, or `not_run`) all behave as expected.
+
+4. **Inspect the smoke run and refine the application with me.**
+   Summarize `runs/smoke/summary.md`, `autosim simulation best --dataset <dataset_id> --kb runs/smoke/kb.sqlite`, and remind me I can open `autosim viz ui runs/smoke` to inspect rollouts, equations, and metrics interactively.
+   Ask me what to tighten before a longer search:
+   - Edit the live application files directly: `descriptions/<id>.md`, `rubrics/<id>.json`, `goals/<id>.json`, `metrics/<id>.py` + `metrics/<id>.json`, or `references/`. (Do not edit `problem.json`; it is a write-only provenance record.)
+   - If we change the data or split manifest, regenerate the application into a fresh directory with `autosim problem new` and re-check with `autosim doctor --app`.
+   - If we change custom metrics, validate them with `eval "$(autosim setup --show)"` and `"$AUTOSIM_EVAL_PYTHON" -m autosim_eval metrics-check --app-dir <project>/autosim --kind <id> ...`.
+
+5. **Run the full search and inspect results.**
+   Ask how many iterations (`N`) to run.
+   - If we edited the application files, start a fresh run with `--kb runs/run-1/kb.sqlite` (no `--previous-kb`).
+   - If the application is unchanged and we want to continue from the smoke archive, pass `--previous-kb runs/smoke/kb.sqlite` with a new `--kb runs/run-1/kb.sqlite`.
+   When the run finishes, summarize `runs/run-1/summary.md` (including the held-out test status and any skipped lower-scoring versions) and give me the command to inspect it in the Marimo interface (`autosim viz ui runs/run-1`, or `--edit` to open the reactive Python workbench).
+```
+
+</details>
+
 ## Inspecting results
 
 When a run finishes, `autosim run` prints a concise summary and writes the run bundle beside `kb.sqlite`:
 
 | Where to look | What it shows |
 |---|---|
-| `runs/first/summary.md` | Best reported version, validation and test RMSE beside persistence, per-channel RMSE, fitted values, write-up, and dataset description |
+| `runs/first/summary.md` | Best reported version, validation and held-out test status (`scored_fitted`, `scored_unfitted` with fallback flag, `failed`, or `not_run`) beside persistence, per-channel RMSE, fitted values, write-up, and dataset description |
 | `runs/first/analysis-content/` | Math-to-code mappings, parameter tracking, and discovery summary displayed by the Marimo interface (generated by default; disable with `--no-analysis-content`) |
-| `runs/first/metrics.json` | Machine-readable run summary, token counts, and skipped versions |
+| `runs/first/metrics.json` | Machine-readable run summary, explicit held-out test status (`testStatus`, `testReason`, `testFitFallback`), token counts, and skipped versions |
 | `runs/first/attempts/<uuid>/` | Each attempt's exact prompt, `candidate.py`, `reply_summary.md`, and logs |
 
 Launch the interactive Marimo analysis interface on any finished or running bundle:
@@ -204,7 +250,7 @@ A run also stops cleanly on provider usage limits (exit 75) or two consecutive f
 
 ## Safety
 
-- **Agent permissions:** AutoSim runs the coding agent with approval prompts off. On Linux with `bubblewrap`, data roots, scratch space, and the run's KB are hidden from the agent while keeping network access for the model provider. On macOS there is no agent sandbox: the agent can read, modify, or delete any file your account can access. Run AutoSim under a dedicated user account or inside a Linux VM/container with `bubblewrap`.
+- **Agent permissions and target isolation:** AutoSim runs the coding agent with approval prompts off. Preventing the agent from reading held-out data files requires Linux with `bubblewrap` and storing the data inside hidden application roots (the application directory, its Git repository, and declared `data_root` paths) or listing extra paths in `AUTOSIM_SANDBOX_HIDE`. Under Linux `bubblewrap`, those data roots, scratch space, and the run bundle's KB/state files are blanked while the agent keeps network access for the model provider and normal host read/write outside the hidden paths. On macOS there is no agent sandbox: the agent runs with your full account permissions and can read, modify, or delete any file your account can access. Run AutoSim under a dedicated user account or inside a Linux VM/container with `bubblewrap`.
 - **Candidate isolation:** Candidate programs are untrusted code. On Linux with `bubblewrap`, they run without network or data-file access. On macOS, Python candidates run under an in-process audit guard (useful for local checks, not isolation), and Julia candidates are refused.
 - **Run boundaries and secrets:** AutoSim refuses to overwrite an existing run directory. Agents receive a reduced environment containing only required provider credentials (plus any names you list under `secret_env` in `agent.yaml`), secret values are redacted from logs, and candidates containing credentials are rejected.
 

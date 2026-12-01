@@ -51,12 +51,12 @@ Schema `autosim-problem/1` (unknown keys are refused):
 | `name`, `displayName` | no | Short name and viewer display name (default: `id`) |
 | `fieldsArray` | no | Name of a single `[n_traj, time, *space, n_fields]` array holding all `fields` |
 | `scalars`, `staticFields` | no | Maps of names to optional `{unit, description}`; `staticFields` are passed to `rollout(..., static_fields)` |
-| `split` | no | Default `{"rule": "trajectory", "seed": 0, "fractions": {"val": 0.2, "test": 0.2}}`. Rules: `trajectory` (whole trajectories), `group` (whole groups by `key` array), `block` (contiguous time blocks per trajectory, optional `gap` frames dropped from test at each boundary), `column` (`key` array of `train`/`val`/`test`/`ood` labels, optional `labels` map). `random` is refused to prevent leakage |
+| `split` | no | Default `{"rule": "trajectory", "seed": 0, "fractions": {"val": 0.2, "test": 0.2}}`. Rules: `trajectory` (whole trajectories), `group` (whole groups by `key` array), `block` (contiguous time blocks per trajectory, optional `gap` frames dropped at each boundary), `column` (`key` array of `train`/`val`/`test`/`ood` labels, optional `labels` map). Set `fractions.test` to `0` (or omit `test` labels in `column`) for a validation-only dataset. `random` is refused to prevent leakage |
 | `penalties` | no | `{"dynamics": true, "variance": true}` (both default true) |
 | `metrics` | no | `{"file": "my_metrics.py", "functions": [...], "helpers": [...]}` (files beside `draft.json`); each function entry has `name` (`val...`), `function`, and optional `direction` (`lower`/`higher`), `unit`, `description`, `title`, `aggregate` (`mean`/`median`/`min`/`max`) |
 | `aux` | no | Map of `[n_traj]` array names to `{"description": "..."}`; passed to custom metrics only, never to candidates |
 | `goal` | no | `{"question", "hypothesis", "criteria"}`; written to `goals/<id>.json` |
-| `allowDuplicates` | no | Set `true` to allow identical windows in train and test |
+| `allowDuplicates` | no | Set `true` to allow identical windows across splits (blocked by default across every split pair, including `train-val` and `train-test`) |
 
 ### 3. Validate the plan (`--check`)
 
@@ -74,6 +74,8 @@ autosim problem new --data data.npz --draft draft.json --out my-app
 
 This writes `__init__.py`, `access/<id>.py`, `descriptions/<id>.md`, `metrics/<id>.json`, `metrics/<id>.py`, `lib/` (helpers), `problem.json`, `goals/<id>.json` (if set), `.gitignore`, and `data/<id>/` (`trajectories.npz` + `split_manifest.json` with SHA-256 hashes). Pass `--data-root` to reference your `.npz` file in place instead of copying it. The command then verifies the persistence baseline and any custom metrics on training windows.
 
+`problem.json` is a write-only provenance record of the resolved draft. To refine a scaffolded application after a first run, edit the live files directly (`descriptions/<id>.md`, `rubrics/<id>.json`, `goals/<id>.json`, `metrics/<id>.py`, `metrics/<id>.json`, `references/`), or regenerate into a fresh directory with `autosim problem new` when changing splits or trajectories.
+
 To add a second dataset later, scaffold it into a separate directory and pass `--app` twice, or combine the entries in `__init__.py`.
 
 ### 5. Run AutoSim
@@ -82,7 +84,7 @@ To add a second dataset later, scaffold it into a separate directory and pass `-
 autosim run --app my-app --datasets my_column --iterations 2 --kb runs/first/kb.sqlite
 ```
 
-`autosim problem new` refuses unknown keys, missing/ragged/non-finite arrays, mismatched trajectory counts, splits with fewer than 2 windows, train/test duplicates (unless `allowDuplicates`), overlapping frames across splits, invalid metric names, or an existing `--out` directory.
+`autosim problem new` refuses unknown keys, missing/ragged/non-finite arrays, mismatched trajectory counts, splits with fewer than 2 windows (unless `test` is omitted by setting `fractions.test: 0` or leaving `test` out of a `column` split), identical windows across any split pair (unless `allowDuplicates: true`), overlapping frames across splits, invalid metric names, or an existing `--out` directory.
 
 ---
 

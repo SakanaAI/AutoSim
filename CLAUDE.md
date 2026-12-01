@@ -64,8 +64,10 @@ are excluded from `npm run typecheck`. Node 22.13 or newer is required (the KB u
 Preserve these when changing code.
 
 - **Two planes across a JSON boundary.** The TypeScript control plane (`src/`) owns all state and
-  orchestration. Stateless Python subprocesses (`py/`) do the numerical work and never open the KB.
-  They communicate only through JSON validated by the Zod schemas in `src/protocol/` (`evalProtocol`,
+  orchestration. Stateless Python evaluator, observation, and render subprocesses
+  (`py/autosim_eval/`, `py/autosim_render/`) do the numerical work and never open the KB;
+  `py/autosim_viz/` opens a read-only WAL-safe copy for the Marimo UI. They communicate across the
+  eval boundary through JSON validated by the Zod schemas in `src/protocol/` (`evalProtocol`,
   `records`, `seed`, `runspec`). The evaluator (`src/eval/`) and the analysis method (`src/analysis/`)
   are injected into the loop, so tests replace both with stubs.
 - **TypeScript is the only KB writer** (`src/kb/store.ts`). An agent call reads a per-call copy of the

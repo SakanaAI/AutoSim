@@ -22,10 +22,10 @@ Run `autosim doctor` (or `autosim doctor --agent <spec>`) to verify that AutoSim
 Use `--agent <harness>[:<model>][@<effort>]` on the command line:
 
 ```sh
-autosim run ... --agent claude
 autosim run ... --agent claude:claude-opus-5-5@high
-autosim run ... --agent codex@medium
+autosim run ... --agent codex:gpt-5.5@medium
 autosim run ... --agent opencode:ollama/qwen3-coder:30b
+autosim run ... --agent claude                            # uses the model configured in ~/.claude/settings.json
 ```
 
 Or save the choice for an application in `<app>/agent.yaml` (beside `__init__.py`):
@@ -143,6 +143,6 @@ Any executable works as an agent. Pass its path to `--agent <path>` or set `comm
 - **`proposal.json`** (`src/protocol/proposalProtocol.ts`): exact keys `parentSimulationIds` (0 or 1 parent ID; `[]` on iteration 1), `observationIds` (1 to 12 IDs from the prompt), `hypothesis` (12 to 1,200 chars), `change` (8 to 1,200 chars), and `expectedChanges` (1 to 12 validation metric names mapped to `increase`, `decrease`, `toward_1`, or `unchanged`; no `test` or `ood` metrics). Invalid or missing proposals receive one repair round; if still invalid, evaluation proceeds with `proposalWaived`.
 - **`candidate.json`** (`src/protocol/candidateArtifactProtocol.ts`, optional): defaults to `{"schema": "autosim.candidate-choice/v1", "kind": "inline"}`. Other kinds (`configure`, `fork`, `author`, plus `uses`) manage reusable capabilities under `capability/` as described in the modification prompt's `Output` section.
 - **Selection reply:** Three sections in order: `### DESCRIPTION` (one paragraph), `### SELECTION` (up to 400 chars for the journal), and `### PARENT` (one simulation ID on its own line, or `none`, followed by one sentence).
-- **Write-up reply:** Plain text with no heading describing what was tried, what evaluation showed, and (for admitted versions) how equations map to code.
+- **Write-up reply:** Plain text with no heading describing what was tried, what evaluation showed, and (for admitted versions) how equations map to code. By default (unless `--no-analysis-content` is set), the write-up prompt also asks admitted iterations for trailing `### MATH-TO-CODE MAPPING` (JSON) and, when due, `### DISCOVERIES OF THE RUN` sections, which AutoSim strips before storing the write-up and saves under `analysis-content/`.
 
 See `examples/agents/persistence-agent.cjs` for a working scripted adapter. The shipped adapter (`adapters/headless.sh`) adds retries, stall detection, and output salvage under a default call budget of `AUTOSIM_AGENT_BUDGET_SECONDS=660` (540 s per attempt, 240 s idle cap; AutoSim enforces budget + 60 s). Override the headless binary with `AUTOSIM_HEADLESS_BIN`.

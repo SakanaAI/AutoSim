@@ -27,7 +27,7 @@ The installed AutoSim package is never modified after installation.
 | A coding agent | `autosim doctor` (step 4) | See [docs/coding-agents.md](coding-agents.md) for install and login steps |
 | Linux: `bubblewrap` | `bwrap --version` | Recommended: `sudo apt install bubblewrap` or `sudo dnf install bubblewrap` |
 
-**Sandbox note:** On Linux with `bubblewrap`, candidate programs run without network or data access, and the agent keeps network access while your data and run files are hidden. Without `bubblewrap` (always on macOS), Python candidates use a weaker in-process audit guard, Julia candidates are refused, and the coding agent runs with your full account permissions and approval prompts disabled.
+**Sandbox note:** On Linux with `bubblewrap`, candidate programs run read-only with no network or data access, and the agent cannot read files inside hidden application roots, `AUTOSIM_SANDBOX_HIDE`, scratch caches, or run state (while keeping network access and host read/write outside those hidden paths). Without `bubblewrap` (always on macOS), Python candidates use a weaker in-process audit guard, Julia candidates are refused, and the coding agent runs with your full account permissions and approval prompts disabled.
 
 ## 2. Install AutoSim
 
@@ -41,7 +41,7 @@ npm install -g ./autosim-*.tgz
 autosim --version
 ```
 
-Once the repository is public, `npm pack github:SakanaAI/AutoSim` replaces the first three lines (do not run `npm install -g github:SakanaAI/AutoSim` directly on npm 11, because npm skips dev dependencies during direct global Git installs).
+Do not run `npm install -g github:SakanaAI/AutoSim` or `npm pack github:SakanaAI/AutoSim` directly: compiled `dist/` files are built during `npm pack` from a clone with dev dependencies installed (or distributed as release tarballs).
 
 - If npm 11 prints a warning about `allowScripts` for `protobufjs` or `cbor-extract`, ignore it; AutoSim does not depend on those install scripts.
 - If `npm install -g` hits a permissions error, set a user prefix (`npm config set prefix ~/.local` and add `~/.local/bin` to `PATH`) or use a Node version manager.
@@ -54,7 +54,7 @@ autosim setup
 
 `autosim setup` creates a virtual environment using `uv` (downloading Python 3.12 if needed), or falls back to `python3 -m venv` with the first Python 3.10 to 3.14 on `PATH`. It installs `py/requirements.txt` (NumPy, SciPy, h5py, Matplotlib, Pillow, Marimo, pandas, Plotly), which covers evaluation, metrics, rendering, and the interactive `autosim viz ui` interface. AutoSim itself is never installed with `pip`.
 
-If your system `python3` is 3.15, install `uv` or pass `--python 3.12` (h5py has no Python 3.15 wheel yet). To use your own Python environment instead, export `AUTOSIM_EVAL_PYTHON=/path/to/python`.
+If your system `python3` is 3.15, install `uv` (or pass `--python 3.12` with `uv`, or `--python /path/to/python3.12` with `pip`) because h5py has no Python 3.15 wheel yet. To use your own Python environment instead, export `AUTOSIM_EVAL_PYTHON=/path/to/python`.
 
 ### Setup options and optional extras
 
@@ -178,7 +178,7 @@ All optional `AUTOSIM_*` environment variables are listed in [docs/run-options.m
 | Symptom | Fix |
 |---|---|
 | `autosim: command not found` | Add `$(npm prefix -g)/bin` to your `PATH` |
-| `setup failed` building `h5py` | Base Python is too new (for example 3.15); run `autosim setup --python 3.12` (with `uv`) or install Python 3.12 |
+| `setup failed` building `h5py` | Base Python is too new (for example 3.15); install `uv` and run `autosim setup --python 3.12`, or pass `--python /path/to/python3.12` with `pip` |
 | `doctor`: `python ... chosen by python3 on PATH` | Run `autosim setup` to create and record the data-plane environment |
 | `doctor`: package or Python env is inside the application repo | Install AutoSim globally and keep the venv outside your application repo so the sandbox can hide the repo |
 | `unknown dataset: ...` | Check exact IDs with `autosim doctor --app <dir>` |

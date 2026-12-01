@@ -6,9 +6,9 @@ Running `autosim run --kb <dir>/kb.sqlite` creates a run bundle in `<dir>`. Alwa
 
 | Path | What it contains |
 |---|---|
-| `summary.md` | Human-readable result (also printed at the end of `autosim run`): completion/stop status, iterations used per dataset, reported version ID, validation and test RMSE beside persistence (and per-channel RMSE for multi-channel data), fitted values (`parameters()` or `fit()` return, up to 800 chars), links to `candidate.py` and `reply_summary.md`, write-up excerpt, latest dataset description excerpt, token counts, and any skipped lower-scoring versions |
+| `summary.md` | Human-readable result (also printed at the end of `autosim run`): completion/stop status, iterations used per dataset, reported version ID, validation RMSE and explicit held-out test status (`scored_fitted`, `scored_unfitted` with fallback flag, `failed`, or `not_run` with reason) beside persistence (and per-channel RMSE for multi-channel data), fitted values (`parameters()` or `fit()` return, up to 800 chars), links to `candidate.py` and `reply_summary.md`, write-up excerpt, latest dataset description excerpt, token counts, and any skipped lower-scoring versions |
 | `analysis-content/` | Math-to-code mappings (`mappings/<id>.json`), parameter tracking (`parameters.json`), discovery narrative (`discoveries.md`), and provenance (`provenance.json`) read by `autosim viz ui` ([analysis-content.md](analysis-content.md)) |
-| `metrics.json` | Machine-readable run summary, including `headline`, `tokensByCall`, `tokensByAgent`, `toolUsage.byCall`, `analysisContentUsage`, `exploration`, `explorationMeasures`, and `perDataset.<id>.skippedVersions` |
+| `metrics.json` | Machine-readable run summary, including `headline` and `perDataset.<id>` (with explicit `testStatus`, `testReason`, `testFitFallback`, and `skippedVersions`), `tokensByCall`, `tokensByAgent`, `toolUsage.byCall`, `analysisContentUsage`, `exploration`, and `explorationMeasures` |
 | `attempts/<uuid>/candidate.py` | Candidate source code (`.py` or `.jl`) for each attempt |
 | `attempts/<uuid>/reply_summary.md` | Full write-up explaining what the attempt tried and what evaluation showed |
 | `kb.sqlite` | Durable SQLite knowledge base (inspect with `autosim simulation best`, `simulation show`, `analysis ls`, `kb status`, or `viz` commands) |
