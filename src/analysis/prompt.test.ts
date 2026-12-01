@@ -643,3 +643,95 @@ describe("the dataset development log in the generation prompt", () => {
   });
 
 });
+
+/** The automatic profile of a dataset with the given spatial shape, optionally with a card layout. */
+const profileOf = (spatialShape: number[], layout?: string) => ({
+  protocol: "autosim.observation/v1" as const, status: "complete" as const, datasetId: "d",
+  toolName: "profile" as const, toolVersion: "observation-profile/4", scope: "train" as const,
+  parameters: {},
+  measurements: {
+    dimensions: { spatialShape, spatialRank: spatialShape.length, fieldCount: 1 },
+    ...(layout ? { visual: { layout } } : {}),
+  },
+  summary: "fixture", applicability: { status: "valid" as const, reason: "fixture" },
+  artifactRefs: [], provenance: {},
+});
+
+describe("buildAgentPromptDetailed — data without two spatial axes", () => {
+  const stepOne = (p: string) => p.split("\n")[p.split("\n").indexOf(
+    "## STEP 1 — inspect the train-only visual dataset observation (REQUIRED)") + 1];
+  const SPATIAL_STEP_ONE =
+    "Open `dataset_observation.png` with your image-viewing tool (for example `view_image` or an image-capable " +
+    "Read tool) NOW, before writing code. It shows informative measured fields at several permitted training " +
+    "frames plus a last-minus-first difference panel. Each row uses its own robust color scale, so compare " +
+    "spatial pattern and motion within a row, not colors across rows. State one concrete visual observation " +
+    "about spatial structure or evolution, then make the simulator account for it. Do not infer amplitude " +
+    "relationships from unmatched row color scales.";
+
+  it("keeps the STEP 1 text of the spatial card byte for byte", () => {
+    for (const opts of [{}, { observationProfile: profileOf([8, 6]) }, { observationProfile: profileOf([64]) }]) {
+      const p = buildAgentPromptDetailed(ctx(), { observationImage: "dataset_observation.png", ...opts }).text;
+      expect(stepOne(p)).toBe(SPATIAL_STEP_ONE);
+    }
+  });
+
+  it("describes the line card of a time series in STEP 1, without the spatial card's wording", () => {
+    for (const shape of [[], [1, 1]]) {
+      const p = buildAgentPromptDetailed(ctx(), {
+        observationImage: "dataset_observation.png", observationProfile: profileOf(shape, "time series"),
+      }).text;
+      const line = stepOne(p)!;
+      expect(line).toContain("over all its stored frames");
+      expect(line).toContain("x[t+1] - x[t]");
+      expect(line).not.toContain("last-minus-first");
+      expect(line).not.toContain("spatial");
+    }
+  });
+
+  const contract = (p: string) => p.slice(p.indexOf("## rollout contract"), p.indexOf("You OWN the time loop"));
+  const trainRecord = (p: string) => p.split("\n").find((l) => l.startsWith("`train` is a list of"));
+
+  it("writes the contract shapes for the dataset's spatial rank", () => {
+    const rank0 = buildAgentPromptDetailed(ctx(), { observationProfile: profileOf([]) }).text;
+    expect(contract(rank0)).toContain("# initial_window: [T, F]  (T observed frames");
+    expect(contract(rank0)).toContain("# returns:        [n_steps, F_dynamic]  the predicted trajectory");
+    expect(contract(rank0)).toContain("This dataset has no spatial axes: every array has the shapes above");
+    expect(contract(rank0).split("\n").filter((l) => l.trimStart().startsWith("#")).join("\n")).not.toContain("LX");
+    expect(trainRecord(rank0)).toBe('`train` is a list of {"data_in":[T,F], "data_out":[R,F], "scalars":[S], "dt":float}');
+
+    const rank1 = buildAgentPromptDetailed(ctx(), { observationProfile: profileOf([1]) }).text;
+    expect(contract(rank1)).toContain("# initial_window: [T, LX, F]  (T observed frames");
+    expect(contract(rank1)).toContain("# returns:        [n_steps, LX, F_dynamic]  the predicted trajectory");
+    expect(contract(rank1)).toContain("This dataset has one spatial axis (LX):");
+    expect(trainRecord(rank1)).toContain('{"data_in":[T,LX,F], "data_out":[R,LX,F]');
+
+    const rank3 = buildAgentPromptDetailed(ctx(), { observationProfile: profileOf([4, 4, 4]) }).text;
+    expect(contract(rank3)).toContain("# initial_window: [T, LX, LY, LZ, F]");
+    expect(contract(rank3)).toContain("three spatial axes (LX, LY, LZ)");
+  });
+
+  it("keeps the two-axis contract byte for byte, with or without a profile", () => {
+    const none = buildAgentPromptDetailed(ctx()).text;
+    const rank2 = buildAgentPromptDetailed(ctx(), { observationProfile: profileOf([8, 6]) }).text;
+    expect(contract(rank2)).toBe(contract(none));
+    expect(trainRecord(rank2)).toBe(trainRecord(none));
+    expect(contract(none)).toContain("# initial_window: [T, LX, LY, F]  (T observed frames; the last is the most recent)\n");
+    expect(contract(none)).toContain("# returns:        [n_steps, LX, LY, F_dynamic]  the predicted trajectory\n\n");
+    expect(contract(none)).not.toContain("This dataset has");
+    expect(trainRecord(none)).toBe(
+      '`train` is a list of {"data_in":[T,LX,LY,F], "data_out":[R,LX,LY,F], "scalars":[S], "dt":float}');
+  });
+
+  it("names the static-field shape and the Julia indices for the rank", () => {
+    const statics = buildAgentPromptDetailed(
+      ctx({ staticFieldsEnabled: true, staticFieldNames: ["depth"] }), { observationProfile: profileOf([]) },
+    ).text;
+    expect(contract(statics)).toContain("# static_fields:  [F_static] ordered channels [depth];");
+    const julia = (shape: number[]) => buildAgentPromptDetailed(
+      ctx({ language: "julia" }), { observationProfile: profileOf(shape) },
+    ).text;
+    expect(julia([])).toContain("`[T, F]` is `w[t, f]`, not transposed");
+    expect(julia([12])).toContain("`[T, LX, F]` is `w[t, x, f]`, not transposed");
+    expect(julia([8, 6])).toContain("`[T, LX, LY, F]` is `w[t, x, y, f]`, not transposed");
+  });
+});

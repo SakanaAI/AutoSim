@@ -7,6 +7,7 @@
 import { juliaAlgorithmFacts, JULIA_SPLIT_PROBLEM } from "../libraries.js";
 import type { JuliaLibraryReport } from "../libraries.js";
 import { fitWorkedExample } from "../fitExample.js";
+import { contractAxes, profileSpatialRank } from "../promptCommon.js";
 import type { LanguageProfile, LanguageRenderParams } from "./profile.js";
 
 /** What each curated Julia package is FOR — one neutral capability line, never a
@@ -126,6 +127,11 @@ export function juliaAlgorithmLines(probe?: JuliaLibraryReport): string[] {
 function juliaHeader(p: LanguageRenderParams): string[] {
   const { opts, rolloutArgs } = p;
   const lines: string[] = [];
+  // The array shape and its index names follow the dataset's spatial rank (`[T, LX, LY, F]` is
+  // `w[t, x, y, f]`; LX, LY, LZ index as x, y, z and numbered axes as i1, i2, ...).
+  const axes = contractAxes(profileSpatialRank(opts.observationProfile));
+  const index = `w[${["t", ...axes.map((a) => (/^L[XYZ]$/.test(a) ? a.slice(1).toLowerCase() : `i${a.slice(1)}`)), "f"].join(", ")}]`;
+  const shape = `[${["T", ...axes, "F"].join(", ")}]`;
   lines.push("## LANGUAGE: JULIA — write Julia, NOT Python");
   lines.push(
     "Write this simulation in the **Julia** language. Define `function rollout(" +
@@ -169,9 +175,9 @@ function juliaHeader(p: LanguageRenderParams): string[] {
   lines.push(
     "**Indexing across the Python↔Julia boundary — 1-based, and the dimensions are NOT reversed.** " +
     "`initial_window` and the other array arguments arrive as `PyArray`, which implements Julia's " +
-    "AbstractArray interface: index them `w[1]` / `w[t, x, y, f]` with 1-based indices, use `end` " +
+    `AbstractArray interface: index them \`w[1]\` / \`${index}\` with 1-based indices, use \`end\` ` +
     "for the last, and read `size(w)` in the SAME dimension order the contract states — " +
-    "`[T, LX, LY, F]` is `w[t, x, y, f]`, not transposed. Indexing at 0 throws a `BoundsError`, so " +
+    `\`${shape}\` is \`${index}\`, not transposed. Indexing at 0 throws a \`BoundsError\`, so ` +
     "an off-by-one fails loudly rather than silently reading the wrong cell." +
     " The same holds for `fit`'s `train`: it is a 1-based vector, so `train[1]` IS the first " +
     "record, and each record is a dictionary you index by name (`s[\"data_in\"]`, `s[\"dt\"]`, " +

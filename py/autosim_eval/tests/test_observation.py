@@ -261,3 +261,139 @@ def test_a_dataset_without_data_access_names_the_app_option():
         assert result["status"] == "failed"
         assert "--app <dir>" in result["summary"] and "--seed" in result["summary"]
         assert "\n" not in result["summary"]
+
+
+def _series_samples(n: int = 3, input_frames: int = 48, output_frames: int = 168):
+    """Time series without spatial axes: arrays [time, field] with a 12-frame oscillation (`eta`)
+    and a slow decay (`decay`)."""
+    out = []
+    for sample_index in range(n):
+        t = np.arange(input_frames + output_frames, dtype=float) + 24 * sample_index
+        eta = np.sin(2 * np.pi * t / 12.0) + 0.3 * np.sin(2 * np.pi * t / 24.0 + 1.0)
+        decay = np.exp(-t / 400.0)
+        seq = np.stack([eta, decay], axis=-1)
+        out.append({
+            "data_in": seq[:input_frames], "data_out": seq[input_frames:],
+            "scalars": np.array([]), "dt": 0.5,
+        })
+    return out
+
+
+def test_a_time_series_without_spatial_axes_gets_a_profile_and_a_line_card(monkeypatch, tmp_path):
+    request = {
+        "datasetId": "series_ds", "toolName": "profile", "fieldNames": ["eta", "decay"],
+        "accessCode": "def load_samples(): return {'train': _SAMPLES}", "maxSamples": 3,
+        "visualOutPath": str(tmp_path / "dataset_observation.png"),
+    }
+    _inject_samples(monkeypatch, {"samples": _series_samples()})
+    result = observe_profile(request)
+
+    assert result["status"] == "complete", result["summary"]
+    assert result["applicability"]["status"] == "valid"
+    dimensions = result["measurements"]["dimensions"]
+    assert dimensions["layout"] == ["time", "field"]
+    assert dimensions["spatialShape"] == [] and dimensions["spatialRank"] == 0
+    assert dimensions["inputFrames"] == [48] and dimensions["outputFrames"] == [168]
+    fields = {field["name"]: field for field in result["measurements"]["fields"]}
+    eta = fields["eta"]
+    assert eta["spatialSpectral"] == {"applicability": "inapplicable", "reason": "no spatial axes"}
+    assert eta["spectralEvolution"] == {"applicability": "inapplicable", "reason": "no spatial axes"}
+    spectrum = eta["temporalSpectral"]
+    assert spectrum["applicability"] == "valid"
+    assert spectrum["frames"] == 216 and spectrum["sampleCount"] == 3
+    periods = spectrum["dominantPeriods"]
+    # The periodogram uses every stored frame: the 12-frame period is not aliased by the 32-frame
+    # stride of the other measurements.
+    assert abs(periods[0]["periodFrames"] - 12.0) < 0.3
+    assert abs(periods[0]["period"] - 6.0) < 0.15  # dt = 0.5
+    assert abs(periods[1]["periodFrames"] - 24.0) < 1.0
+    assert periods[0]["powerFraction"] > periods[1]["powerFraction"] >= 0.01
+    assert 0.0 < spectrum["lag1Autocorrelation"] < 1.0
+    assert spectrum["decorrelationFrames"] is not None
+    assert eta["temporal"]["variationRms"] > 0
+    assert "time series without spatial axes" in result["summary"]
+    assert "strongest period in stored frames: eta 12" in result["summary"]
+
+    visual = result["measurements"]["visual"]
+    artifact_bytes = (tmp_path / "dataset_observation.png").read_bytes()
+    assert result["artifactRefs"] == ["dataset_observation.png"]
+    assert visual["layout"] == "time series"
+    assert visual["width"] == int.from_bytes(artifact_bytes[16:20], "big") <= 1600
+    assert visual["height"] == int.from_bytes(artifact_bytes[20:24], "big") <= 1200
+    assert visual["bytes"] == len(artifact_bytes)
+    assert visual["fields"][0] == "eta" and len(visual["fields"]) == len(visual["normalization"]) == 2
+    assert visual["frameIndices"] == sorted(set(visual["frameIndices"]))
+    assert 1 <= len(visual["frameIndices"]) <= 4 and visual["frameIndices"][-1] < 216
+    for entry in visual["normalization"]:
+        assert entry["kind"] == "per-field robust p02-p98"
+        assert entry["min"] < entry["max"] and entry["differenceMin"] < entry["differenceMax"]
+
+    request["visualOutPath"] = str(tmp_path / "dataset_observation_again.png")
+    repeated = observe_profile(request)
+    assert repeated["measurements"]["visual"]["sha256"] == visual["sha256"]
+    assert repeated["measurements"]["fields"] == result["measurements"]["fields"]
+
+
+def test_a_short_or_constant_time_series_has_no_periods(monkeypatch):
+    samples = _series_samples(n=2, input_frames=3, output_frames=3)
+    for sample in samples:
+        sample["data_in"][:, 1] = 2.0
+        sample["data_out"][:, 1] = 2.0
+    request = {
+        "datasetId": "series_ds", "toolName": "profile", "fieldNames": ["eta", "level"],
+        "accessCode": "def load_samples(): return {'train': _SAMPLES}",
+    }
+    holder = {"samples": samples}
+    _inject_samples(monkeypatch, holder)
+    result = observe_profile(request)
+
+    assert result["status"] == "complete", result["summary"]
+    fields = {field["name"]: field for field in result["measurements"]["fields"]}
+    assert fields["eta"]["temporalSpectral"] == {
+        "applicability": "inapplicable", "reason": "fewer than 8 stored frames",
+    }
+    assert any(c["kind"] == "constant" and c["fields"] == ["level"] for c in result["measurements"]["constraints"])
+    assert "strongest period" not in result["summary"]
+
+    long_samples = _series_samples(n=2)
+    for sample in long_samples:
+        sample["data_in"][:, 1] = 2.0
+        sample["data_out"][:, 1] = 2.0
+    holder["samples"] = long_samples
+    result = observe_profile(request)
+    fields = {field["name"]: field for field in result["measurements"]["fields"]}
+    assert fields["level"]["temporalSpectral"]["applicability"] == "inapplicable"
+    assert fields["eta"]["temporalSpectral"]["applicability"] == "valid"
+
+
+def test_samples_without_a_field_axis_are_refused(monkeypatch):
+    """[time] arrays have no field axis: the profile fails with the layout it expects."""
+    samples = [{"data_in": np.arange(4.0), "data_out": np.arange(4.0, 8.0), "scalars": np.array([]), "dt": 1.0}]
+    request = {"datasetId": "bad_ds", "toolName": "profile", "accessCode": "def load_samples(): return {'train': _SAMPLES}"}
+    _inject_samples(monkeypatch, {"samples": samples})
+    result = observe_profile(request)
+    assert result["status"] == "failed"
+    assert result["summary"] == "samples must use [time, *spatial, field] arrays"
+
+
+def test_a_time_series_on_one_grid_point_is_profiled_as_a_time_series(monkeypatch, tmp_path):
+    """[time, 1, 1, field] arrays (one grid point) carry no spatial structure: same periods and card."""
+    samples = _series_samples()
+    for sample in samples:
+        sample["data_in"] = sample["data_in"][:, None, None, :]
+        sample["data_out"] = sample["data_out"][:, None, None, :]
+    request = {
+        "datasetId": "series_ds", "toolName": "profile", "fieldNames": ["eta", "decay"],
+        "accessCode": "def load_samples(): return {'train': _SAMPLES}", "maxSamples": 3,
+        "visualOutPath": str(tmp_path / "dataset_observation.png"),
+    }
+    _inject_samples(monkeypatch, {"samples": samples})
+    result = observe_profile(request)
+
+    assert result["status"] == "complete", result["summary"]
+    assert result["measurements"]["dimensions"]["spatialShape"] == [1, 1]
+    eta = result["measurements"]["fields"][0]
+    assert eta["spectralEvolution"] == {"applicability": "inapplicable", "reason": "one grid point"}
+    assert abs(eta["temporalSpectral"]["dominantPeriods"][0]["periodFrames"] - 12.0) < 0.3
+    assert "as a time series on one grid point [1, 1]" in result["summary"]
+    assert result["measurements"]["visual"]["layout"] == "time series"

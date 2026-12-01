@@ -17,9 +17,12 @@ import { languageProfile } from "./languages/profile.js";
 import {
   SOLUTION_FILE,
   calibrationBlock,
+  contractAxes,
+  contractRankNote,
   depthLines,
   metricBestsLines,
   perChannelLines,
+  profileSpatialRank,
   referenceControlLines,
 } from "./promptCommon.js";
 import type { BuiltAgentPrompt, PromptOptions } from "./promptCommon.js";
@@ -35,6 +38,8 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   let providerPrefixLineCount = 0;
   const language = languageProfile(ctx.language);
   const hasStaticContext = ctx.staticFieldsEnabled === true && (ctx.staticFieldNames?.length ?? 0) > 0;
+  const spatialRank = profileSpatialRank(opts.observationProfile);
+  const axes = contractAxes(spatialRank);
   // The run-stable contract/environment/tool text lives in the workdir's `autosim/` tree instead of
   // in these bytes, and each moved section leaves a pointer.
   const rolloutArgs = hasStaticContext
@@ -52,14 +57,22 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   // v0→build and no-image→vision transitions.
   providerPrefixLineCount = lines.length;
   if (opts.observationImage) {
+    // A dataset without spatial axes gets the time-series card (line plots, `visual.layout`).
+    const timeSeriesCard =
+      (opts.observationProfile?.measurements.visual as { layout?: unknown } | undefined)?.layout === "time series";
     lines.push("## STEP 1 — inspect the train-only visual dataset observation (REQUIRED)");
     lines.push(
       `Open \`${opts.observationImage}\` with your image-viewing tool (for example \`view_image\` or ` +
-        "an image-capable Read tool) NOW, before writing code." + " It shows informative measured fields at " +
-        "several permitted training frames plus a last-minus-first difference panel. Each row uses its " +
-        "own robust color scale, so compare spatial pattern and motion within a row, not colors across rows. " +
-        "State one concrete visual observation about spatial structure or evolution, then make the simulator " +
-        "account for it. Do not infer amplitude relationships from unmatched row color scales.",
+        "an image-capable Read tool) NOW, before writing code." + (timeSeriesCard
+        ? " It plots informative measured fields of one training sample over all its stored frames (input " +
+          "window, then horizon, split by a dashed line) with the one-frame change x[t+1] - x[t] beside each. " +
+          "Each row has its own y scale. State one concrete visual observation about the time evolution " +
+          "(period, trend, damping, noise), then make the simulator account for it."
+        : " It shows informative measured fields at " +
+          "several permitted training frames plus a last-minus-first difference panel. Each row uses its " +
+          "own robust color scale, so compare spatial pattern and motion within a row, not colors across rows. " +
+          "State one concrete visual observation about spatial structure or evolution, then make the simulator " +
+          "account for it. Do not infer amplitude relationships from unmatched row color scales."),
     );
     lines.push("");
   }
@@ -166,18 +179,23 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   lines.push("## rollout contract");
   // Shrinks to what an emission needs with zero reads: the signature, the shapes, ownership of the
   // time loop, and the one-line dt trap. The full time-semantics text is in contract.md.
+  // The shapes follow the dataset's spatial rank (two axes when no profile says otherwise).
+  const shape = (...parts: string[]) => `[${[parts[0]!, ...axes, ...parts.slice(1)].join(", ")}]`;
+  const staticShape = `[${[...axes, "F_static"].join(", ")}]`;
+  const rankNote = contractRankNote(spatialRank);
   lines.push(
     `Write ${language.contractIntro} with this exact signature:\n\n` +
     `    ${language.rolloutSignature(rolloutArgs)}\n` +
-    "        # initial_window: [T, LX, LY, F]  (T observed frames; the last is the most recent)\n" +
+    `        # initial_window: ${shape("T", "F")}  (T observed frames; the last is the most recent)\n` +
     "        # scalars:        [S]     per-trajectory constants\n" +
     "        # dt:             float   the stored-frame time interval\n" +
     "        # n_steps:        int     how many future frames to produce\n" +
     (hasStaticContext
-      ? `        # static_fields:  [LX, LY, F_static] ordered channels [${ctx.staticFieldNames!.join(", ")}];\n` +
+      ? `        # static_fields:  ${staticShape} ordered channels [${ctx.staticFieldNames!.join(", ")}];\n` +
         "        #                 read-only context — condition on it, never return it\n"
       : "") +
-    "        # returns:        [n_steps, LX, LY, F_dynamic]  the predicted trajectory\n\n" +
+    `        # returns:        ${shape("n_steps", "F_dynamic")}  the predicted trajectory\n\n` +
+    (rankNote ? `${rankNote}\n\n` : "") +
     "You OWN the time loop: wrap a real solver or write the scheme, and emit the state at " +
     "t0 + k·dt for k = 1..n_steps. `dt` is the spacing between OUTPUT frames in the dataset's own " +
     "time units, NOT your solver's internal step — SUBDIVIDE it internally to satisfy CFL and emit " +
@@ -627,11 +645,13 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
 /** The data-driven calibration block for this run: the train-split hook and the calibration rule. */
 function calibrationLines(p: {
   ctx: AnalysisContext;
+  opts: PromptOptions;
 }): string[] {
   const language = languageProfile(p.ctx.language);
   return calibrationBlock({
     fitSignature: language.fitSignature,
     languageName: language.displayName,
     workedExample: language.fitWorkedExample(),
+    spatialAxes: contractAxes(profileSpatialRank(p.opts.observationProfile)),
   });
 }

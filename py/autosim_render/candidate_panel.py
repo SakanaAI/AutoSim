@@ -122,6 +122,9 @@ def candidate_panel(request: dict[str, Any]) -> dict[str, Any]:
         finite_steps = int(artifact["finite_steps"][0]) if "finite_steps" in artifact else truth.shape[0]
         steps = max(0, min(finite_steps, truth.shape[0], pred.shape[0]))
         truth, pred = truth[:steps], pred[:steps]
+        # A time series without spatial axes ([steps, field]) is drawn as one grid point.
+        if truth.ndim == 2 and pred.ndim == 2:
+            truth, pred = truth[:, None, :], pred[:, None, :]
         if steps < 2 or truth.ndim < 3 or truth.shape != pred.shape:
             raise ValueError("artifact has fewer than two aligned finite frames")
         artifact_names = [str(value) for value in artifact.get("field_names", [])]

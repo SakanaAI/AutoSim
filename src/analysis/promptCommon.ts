@@ -38,6 +38,35 @@ export interface PromptOptions {
   automaticObservationIds?: string[];
 }
 
+// ---------------------------------------------------------------------------
+// Contract shapes by spatial rank
+// ---------------------------------------------------------------------------
+
+/** The number of spatial axes the automatic observation profile measured, or undefined without a
+ *  profile. */
+export function profileSpatialRank(profile: ObservationResponse | undefined): number | undefined {
+  const rank = (profile?.measurements.dimensions as { spatialRank?: unknown } | undefined)?.spatialRank;
+  return typeof rank === "number" && Number.isInteger(rank) && rank >= 0 ? rank : undefined;
+}
+
+/** The positional axes the contract writes between time and field: none for a time series, `LX`,
+ *  `LX, LY` (also when the rank is unknown), `LX, LY, LZ`, and `L1 … Ln` above three axes. */
+export function contractAxes(rank: number | undefined): string[] {
+  const r = rank ?? 2;
+  return r <= 3 ? ["LX", "LY", "LZ"].slice(0, r) : Array.from({ length: r }, (_, i) => `L${i + 1}`);
+}
+
+/** One sentence for a dataset whose rank differs from the two axes the skill tree's chapters write
+ *  (`[T, LX, LY, F]`); empty for two axes or an unknown rank. */
+export function contractRankNote(rank: number | undefined): string {
+  if (rank === undefined || rank === 2) return "";
+  const axes = contractAxes(rank);
+  const count = rank === 0 ? "no spatial axes" : `${["one", "two", "three"][rank - 1] ?? rank} spatial ` +
+    `ax${rank === 1 ? "is" : "es"} (${axes.join(", ")})`;
+  return `This dataset has ${count}: every array has the shapes above, the \`fit\` records included. ` +
+    "The chapters in `autosim/references/` write the two-axis shapes `[T, LX, LY, F]`.";
+}
+
 export interface BuiltAgentPrompt {
   text: string;
   /** Provider-cacheable prefix exactly as sent, ending before per-iteration context. */
@@ -58,8 +87,12 @@ export function calibrationBlock(params: {
   fitSignature: string;
   languageName: string;
   workedExample: string;
+  /** The spatial axes of the dataset (`contractAxes`); two axes when absent. */
+  spatialAxes?: readonly string[];
 }): string[] {
   const { fitSignature, languageName, workedExample } = params;
+  const axes = params.spatialAxes ?? contractAxes(undefined);
+  const record = (lead: string) => `[${[lead, ...axes, "F"].join(",")}]`;
   const out: string[] = [];
   out.push(`You MAY also define an optional, data-driven calibration hook, \`${fitSignature}\`.
 
@@ -76,7 +109,7 @@ THE RULE, in one sentence: ${FIT_SCOPE_RULE}
 
 ${FIT_FLAG_SEMANTICS}
 
-\`train\` is a list of {"data_in":[T,LX,LY,F], "data_out":[R,LX,LY,F], "scalars":[S], "dt":float}
+\`train\` is a list of {"data_in":${record("T")}, "data_out":${record("R")}, "scalars":[S], "dt":float}
 records WITH targets. \`fit\` is called ONCE, before \`rollout\`; store what you learn in module-level
 state and read it from \`rollout\`. PROBE the data here: measure spectra, dominant balances, which
 operators explain dt-derivatives, conservation. RETURN a short string of findings (e.g.

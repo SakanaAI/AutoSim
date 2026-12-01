@@ -56,6 +56,23 @@ def test_candidate_panel_pressure_view_is_invariant_to_per_frame_gauge(tmp_path)
     assert result["pressureGaugeAlignedFields"] == ["p"]
 
 
+def test_candidate_panel_draws_a_time_series_without_spatial_axes(tmp_path):
+    """[steps, field] rollouts (no spatial axis) get the card as one grid point, residual curves included."""
+    t = np.arange(24, dtype=np.float64)
+    truth = np.stack([np.sin(2 * np.pi * t / 12), np.cos(2 * np.pi * t / 12)], axis=-1)
+    artifact = tmp_path / "series.npz"
+    np.savez_compressed(
+        artifact, artifact_version=np.int64(2), n_samples=np.int64(1),
+        truth_0=truth, pred_0=0.9 * truth, finite_steps=np.array([24]),
+        field_names=np.array(["eta", "zeta"], dtype=object),
+    )
+    out = tmp_path / "series.png"
+    result = candidate_panel({"artifactPath": str(artifact), "outPath": str(out)})
+    assert result["ok"], result["message"]
+    assert result["fields"] == ["eta", "zeta"]
+    assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
 def test_candidate_panel_rejects_too_short_artifact(tmp_path):
     artifact = tmp_path / "short.npz"
     np.savez_compressed(

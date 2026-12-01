@@ -139,6 +139,22 @@ def _render_visual_card(
         axes[row, 0].set_ylabel(field_names[field_index])
     fig.suptitle("TRAIN-ONLY dataset observation · each row has its own robust color scale")
     fig.tight_layout(rect=(0, 0, 1, 0.96))
+    return {
+        **_save_card(fig, plt, out_path),
+        "fields": [field_names[index] for index in fields],
+        "fieldIndices": fields,
+        "frameIndices": frame_indices,
+        "sampleIndex": 0,
+        "inputFrameCount": int(samples[0]["data_in"].shape[0]),
+        "outputFrameCount": int(samples[0]["data_out"].shape[0]),
+        "selection": "complete vector components first, then pressure, then relative temporal variation; mask excluded",
+        "normalization": normalizations,
+        "differencePanel": "last selected train frame minus first selected train frame",
+    }
+
+
+def _save_card(fig: Any, plt: Any, out_path: str) -> dict[str, Any]:
+    """Write the figure as a PNG within the size caps and return its artifact metadata."""
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     fig.savefig(out_path, dpi=120, metadata={"Software": "autosim observation workbench"})
     plt.close(fig)
@@ -156,24 +172,100 @@ def _render_visual_card(
             f"visual artifact exceeds cap: {width}x{height}, {byte_count} bytes "
             f"(max {MAX_VISUAL_WIDTH}x{MAX_VISUAL_HEIGHT}, {MAX_VISUAL_BYTES} bytes)"
         )
-    sha256 = hashlib.sha256(artifact_bytes).hexdigest()
     return {
         "artifact": os.path.basename(out_path),
         "mediaType": "image/png",
         "toolVersion": VISUAL_TOOL_VERSION,
-        "sha256": sha256,
+        "sha256": hashlib.sha256(artifact_bytes).hexdigest(),
         "bytes": byte_count,
         "width": width,
         "height": height,
+    }
+
+
+#: Points drawn per series in the time-series card; a longer series is drawn with a stride.
+MAX_SERIES_POINTS = 2000
+
+
+def _render_series_card(
+    samples: list[dict[str, Any]], field_names: list[str],
+    field_measurements: list[dict[str, Any]], out_path: str, max_frames: int,
+) -> dict[str, Any]:
+    """The visual card of a time series (no spatial axes, or one grid point): one row per selected field.
+
+    Left: the field over every stored frame of train sample 0, with the end of the input window
+    dashed, the p02-p98 band shaded, and the frames of `frameIndices` marked (chosen as in the
+    spatial card). Right: the one-frame change x[t+1] - x[t] of the same series. The metadata keeps
+    the fields of the spatial card: `normalization` holds the p02-p98 band and the bounds of the
+    change panel.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fields = _select_visual_fields(field_measurements)
+    sequence = np.concatenate((samples[0]["data_in"], samples[0]["data_out"]), axis=0)
+    total = int(sequence.shape[0])
+    input_frames = int(samples[0]["data_in"].shape[0])
+    stride = max(1, int(math.ceil(total / MAX_SERIES_POINTS)))
+    shown = np.arange(0, total, stride)
+    sampled_indices = np.linspace(0, total - 1, min(max_frames, total), dtype=int)
+    frame_positions = sorted(set(np.linspace(0, sampled_indices.size - 1, min(4, sampled_indices.size), dtype=int)))
+    frame_indices = [int(sampled_indices[position]) for position in frame_positions]
+
+    fig, axes = plt.subplots(
+        len(fields), 2, figsize=(9.8, 2.45 * len(fields)), squeeze=False,
+        gridspec_kw={"width_ratios": [3, 2]},
+    )
+    normalizations: list[dict[str, Any]] = []
+    for row, field_index in enumerate(fields):
+        values = sequence[..., field_index].reshape(total)
+        lo, hi = (float(v) for v in np.quantile(values, [0.02, 0.98]))
+        if hi <= lo:
+            hi = lo + max(abs(lo), 1.0) * 1e-12
+        change = np.diff(values)
+        bound = max(float(np.quantile(np.abs(change), 0.98)), 1e-12) if change.size else 1e-12
+        normalizations.append({
+            "field": field_names[field_index], "kind": "per-field robust p02-p98",
+            "min": _number(lo), "max": _number(hi),
+            "differenceMin": _number(-bound), "differenceMax": _number(bound),
+        })
+        ax = axes[row, 0]
+        ax.axhspan(lo, hi, color="0.92", zorder=0)
+        ax.plot(shown, values[shown], color="C0", linewidth=1.0)
+        ax.plot(frame_indices, values[frame_indices], "o", color="C3", markersize=3.5)
+        ax.axvline(input_frames - 0.5, color="0.3", linestyle="--", linewidth=0.8)
+        ax.set_xlim(0, max(total - 1, 1))
+        ax.set_ylabel(field_names[field_index])
+        if row == 0:
+            ax.set_title("train sample 0: input | horizon")
+        ax = axes[row, 1]
+        if change.size:
+            steps = np.arange(1, total)[::stride]
+            ax.plot(steps, change[::stride], color="C2", linewidth=0.8)
+        ax.axvline(input_frames - 0.5, color="0.3", linestyle="--", linewidth=0.8)
+        ax.set_xlim(0, max(total - 1, 1))
+        ax.set_ylim(-1.1 * bound, 1.1 * bound)
+        if row == 0:
+            ax.set_title("x[t+1] - x[t]")
+    for ax in axes[-1]:
+        ax.set_xlabel("stored frame")
+    fig.suptitle("TRAIN-ONLY dataset observation · time series · each row has its own y scale")
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    return {
+        **_save_card(fig, plt, out_path),
+        "layout": "time series",
         "fields": [field_names[index] for index in fields],
         "fieldIndices": fields,
         "frameIndices": frame_indices,
         "sampleIndex": 0,
-        "inputFrameCount": int(samples[0]["data_in"].shape[0]),
+        "inputFrameCount": input_frames,
         "outputFrameCount": int(samples[0]["data_out"].shape[0]),
+        "frameStride": stride,
         "selection": "complete vector components first, then pressure, then relative temporal variation; mask excluded",
         "normalization": normalizations,
-        "differencePanel": "last selected train frame minus first selected train frame",
+        "differencePanel": "one-frame change x[t+1] - x[t] of the same train sample over its stored frames",
     }
 
 
@@ -202,6 +294,14 @@ def _registry_forcing_lead_count(dataset_id: str) -> int | None:
         return len(spec.scalar_names)
     except Exception:  # pragma: no cover - registry is optional for embedded consumers
         return None
+
+
+def _finite_float(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _number(value: Any) -> float:
@@ -419,6 +519,84 @@ def _merge_spectral_evolution(per_sample: list[dict[str, Any]]) -> dict[str, Any
     }
 
 
+#: A time series (no spatial axes, or one grid point) is measured on all its stored frames, without
+#: the `maxFrames` stride, which aliases periods. The first `MAX_SERIES_FRAMES` frames of a sample count.
+MAX_SERIES_FRAMES = 4096
+#: Periods reported per field, the smallest power fraction a reported period carries, and the
+#: shortest series the periodogram is computed for.
+SERIES_PERIODS = 3
+SERIES_MIN_POWER_FRACTION = 0.01
+MIN_SERIES_FRAMES = 8
+
+
+def _temporal_spectrum(series: list[np.ndarray], dt: float | None) -> dict[str, Any]:
+    """Periods and memory of one field of a time series, from all its stored frames.
+
+    `series` holds one 1-D array per sample. The periodogram is the Hann-windowed, zero-padded
+    power of each mean-removed sample, averaged over the samples of the most common length. A peak
+    is a local maximum at least two frequency bins (2/n cycles per frame) from 0 and from a stronger
+    peak; its power fraction is the share of the periodogram within 1/n of it, and a peak under
+    `SERIES_MIN_POWER_FRACTION` is not reported. The autocorrelation is the mean over samples of the
+    normalized autocorrelation of the mean-removed series.
+    """
+    lengths = [int(s.size) for s in series]
+    # Most common length; the longest of equally common ones.
+    n = max(set(lengths), key=lambda length: (lengths.count(length), length)) if lengths else 0
+    if n < MIN_SERIES_FRAMES:
+        return {"applicability": "inapplicable", "reason": f"fewer than {MIN_SERIES_FRAMES} stored frames"}
+    centered = [s - float(s.mean()) for s in series if s.size == n and np.all(np.isfinite(s))]
+    centered = [s for s in centered if np.any(s)]
+    if not centered:
+        return {"applicability": "inapplicable", "reason": "field is constant or non-finite over time"}
+
+    padded = max(8 * n, 4096)
+    window = np.hanning(n)
+    power = np.mean([np.abs(np.fft.rfft(s * window, padded)) ** 2 for s in centered], axis=0)
+    freqs = np.fft.rfftfreq(padded)
+    total = float(power.sum())
+    lowest = 2.0 / n
+    interior = np.arange(1, power.size - 1)
+    is_peak = (power[interior] >= power[interior - 1]) & (power[interior] > power[interior + 1])
+    candidates = sorted((int(i) for i in interior[is_peak] if freqs[i] >= lowest), key=lambda i: -power[i])
+    peaks: list[dict[str, Any]] = []
+    chosen: list[float] = []
+    for index in candidates:
+        f = float(freqs[index])
+        if any(abs(f - other) < lowest for other in chosen):
+            continue
+        chosen.append(f)
+        band = np.abs(freqs - f) <= 1.0 / n
+        fraction = float(power[band].sum()) / total if total > 0 else 0.0
+        if fraction < SERIES_MIN_POWER_FRACTION:
+            continue
+        entry: dict[str, Any] = {"periodFrames": _number(1.0 / f), "powerFraction": _number(fraction)}
+        if dt is not None:
+            entry["period"] = _number(dt / f)
+        peaks.append(entry)
+        if len(peaks) >= SERIES_PERIODS:
+            break
+
+    max_lag = n // 2
+    acf = np.zeros(max_lag + 1)
+    for s in centered:
+        full = np.correlate(s, s, mode="full")[n - 1:n + max_lag]
+        acf += full / full[0]
+    acf /= len(centered)
+    below = np.nonzero(acf < math.exp(-1.0))[0]
+    return {
+        "applicability": "valid",
+        "frames": n,
+        "sampleCount": len(centered),
+        "dominantPeriods": peaks,
+        "lag1Autocorrelation": _number(acf[1]) if max_lag >= 1 else 0.0,
+        # First lag at which the autocorrelation falls below 1/e; None when it stays above it up to n/2.
+        "decorrelationFrames": int(below[0]) if below.size else None,
+        "method": "Hann-windowed periodogram of each mean-removed sample over all its stored frames, "
+                  "mean over the samples of the most common length; periods in stored frames"
+                  + (" and in time units (period = periodFrames * dt)" if dt is not None else ""),
+    }
+
+
 def _failed(dataset_id: str, reason: str) -> dict[str, Any]:
     return {
         "protocol": "autosim.observation/v1",
@@ -443,7 +621,8 @@ def _validate_samples(samples: list[dict[str, Any]], field_names: list[str]) -> 
     for sample in samples:
         data_in = np.asarray(sample.get("data_in"), dtype=np.float64)
         data_out = np.asarray(sample.get("data_out"), dtype=np.float64)
-        if data_in.ndim < 3 or data_out.ndim != data_in.ndim:
+        # Zero spatial axes is valid: a time series is [time, field] (spatial shape `()`).
+        if data_in.ndim < 2 or data_out.ndim != data_in.ndim:
             raise ValueError("samples must use [time, *spatial, field] arrays")
         if data_in.shape[1:] != data_out.shape[1:]:
             raise ValueError("data_in and data_out dimensions differ")
@@ -537,9 +716,16 @@ def observe_profile(request: dict[str, Any]) -> dict[str, Any]:
     output_frame_counts: list[int] = []
     dt_values: list[float] = []
     spatial_frame_cap = max(1, min(8, max_frames // len(samples)))
+    # A time series also gets the temporal spectrum of its stored frames: no spatial axes, or a grid of
+    # one point ([1], [1, 1]), which carries no spatial structure. Its dt is the cadence shared by every
+    # sample, or None when the samples disagree or give none.
+    time_series = int(np.prod(spatial_shape)) == 1
+    series_dts = {_number(sample.get("dt")) for sample in samples if _finite_float(sample.get("dt")) is not None}
+    series_dt = next(iter(series_dts)) if len(series_dts) == 1 else None
 
     for field_index, name in enumerate(field_names):
         values: list[np.ndarray] = []
+        series: list[np.ndarray] = []
         temporal_stds: list[float] = []
         temporal_deltas: list[float] = []
         moving: list[float] = []
@@ -547,6 +733,8 @@ def observe_profile(request: dict[str, Any]) -> dict[str, Any]:
         evolution: list[dict[str, Any]] = []
         for sample in samples:
             seq = np.concatenate((sample["data_in"], sample["data_out"]), axis=0)
+            if time_series:
+                series.append(seq[:MAX_SERIES_FRAMES, ..., field_index].reshape(-1))
             frame_idx = np.linspace(0, seq.shape[0] - 1, min(max_frames, seq.shape[0]), dtype=int)
             selected = seq[frame_idx, ..., field_index]
             measured = _spectral_evolution(selected, frame_idx)
@@ -598,8 +786,10 @@ def observe_profile(request: dict[str, Any]) -> dict[str, Any]:
             # between the ends.
             "spectralEvolution": (_merge_spectral_evolution(evolution) if evolution else {
                 "applicability": "inapplicable",
-                "reason": f"fewer than {SPECTRAL_TIMEPOINTS} usable frames, or a constant field",
+                "reason": ("no spatial axes" if not spatial_shape else "one grid point") if time_series
+                else f"fewer than {SPECTRAL_TIMEPOINTS} usable frames, or a constant field",
             }),
+            **({"temporalSpectral": _temporal_spectrum(series, series_dt)} if time_series else {}),
         })
 
     for sample in samples:
@@ -679,10 +869,21 @@ def observe_profile(request: dict[str, Any]) -> dict[str, Any]:
 
     moving_count = sum(float(f["temporal"]["movingSpatialFraction"]) > 0.01 for f in field_measurements)
     strongest = correlations[0] if correlations else None
-    summary = (
-        f"{n_fields} named fields on a {len(spatial_shape)}D grid {list(spatial_shape)}; "
-        f"{moving_count}/{n_fields} fields vary over time"
-    )
+    if time_series:
+        where = "without spatial axes" if not spatial_shape else f"on one grid point {list(spatial_shape)}"
+        summary = f"{n_fields} named fields as a time series {where}; {moving_count}/{n_fields} fields vary over time"
+        periods = [
+            f"{f['name']} {f['temporalSpectral']['dominantPeriods'][0]['periodFrames']}"
+            for f in field_measurements
+            if f["temporalSpectral"].get("dominantPeriods")
+        ][:3]
+        if periods:
+            summary += f"; strongest period in stored frames: {', '.join(periods)}"
+    else:
+        summary = (
+            f"{n_fields} named fields on a {len(spatial_shape)}D grid {list(spatial_shape)}; "
+            f"{moving_count}/{n_fields} fields vary over time"
+        )
     if strongest:
         summary += f"; strongest sampled correlation is {strongest['fields'][0]}~{strongest['fields'][1]} ({strongest['pearson']})"
     summary += f"; {len(constraints)} directly observed constraints"
@@ -693,9 +894,8 @@ def observe_profile(request: dict[str, Any]) -> dict[str, Any]:
     visual_out_path = request.get("visualOutPath")
     if visual_out_path:
         try:
-            visual = _render_visual_card(
-                samples, field_names, field_measurements, str(visual_out_path), max_frames,
-            )
+            render = _render_series_card if time_series else _render_visual_card
+            visual = render(samples, field_names, field_measurements, str(visual_out_path), max_frames)
         except Exception as exc:  # noqa: BLE001 - requested automatic evidence must fail closed
             return _failed(
                 dataset_id,

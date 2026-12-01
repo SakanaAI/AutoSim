@@ -16,6 +16,10 @@ import { buildAgentPromptDetailed } from "./prompt.js";
 import { renderAgentSkill } from "./skill.js";
 import type { AnalysisContext } from "./method.js";
 import { KB } from "../kb/store.js";
+import { spawnSync } from "node:child_process";
+import { computeObservationProfile } from "../observation/profile.js";
+import { SubprocessObservationClient } from "../observation/subprocess.js";
+import { WRITE_PROPOSAL_SH } from "../fixtures/workbenchRun.js";
 
 const ctx = (agent: string): AnalysisContext => ({
   datasetId: "rotation",
@@ -728,3 +732,76 @@ describe("buildAgentPromptDetailed", () => {
   });
 
 });
+
+// A time series has no spatial axis: its training windows are arrays [time, field]. The profile and
+// its visual card must be computed for it, so the first agent call of such a run is reached.
+const PROFILE_PY = process.env.AUTOSIM_EVAL_PYTHON ?? "python3";
+const profileDepsPresent = (() => {
+  try {
+    return spawnSync(PROFILE_PY, ["-c", "import numpy, matplotlib"], { cwd: resolve(process.cwd(), "py") }).status === 0;
+  } catch {
+    return false;
+  }
+})();
+const SERIES_ACCESS = `
+import numpy as np
+def load_samples():
+    samples = []
+    for k in range(3):
+        t = np.arange(60, dtype=float) + 7 * k
+        seq = np.sin(2 * np.pi * t / 12.0)[:, None]
+        samples.append({"data_in": seq[:12], "data_out": seq[12:], "scalars": np.array([]), "dt": 1.0})
+    return {"train": samples, "test": ["must not cross the boundary"]}
+`;
+
+describe.skipIf(process.platform === "win32" || !profileDepsPresent)(
+  "AgentAnalysis on a time series without spatial axes (real profile)", () => {
+    it("profiles [time, field] training data, draws the card and reaches the agent call", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "autosim-series-"));
+      try {
+        const bin = join(dir, "bin");
+        mkdirSync(bin);
+        const seenPrompt = join(dir, "prompt.txt");
+        writeFileSync(join(bin, "series-agent"), [
+          "#!/bin/sh", "cat > /dev/null", `cp PROMPT.md ${JSON.stringify(seenPrompt)}`,
+          "test -s dataset_observation.png || exit 9",
+          ...WRITE_PROPOSAL_SH,
+          "printf 'import numpy as np\\ndef rollout(initial_window, scalars, dt, n_steps):\\n" +
+            "    return np.repeat(np.asarray(initial_window)[-1:], n_steps, axis=0)\\n' > simulation.py",
+        ].join("\n") + "\n");
+        chmodSync(join(bin, "series-agent"), 0o755);
+        const client = new SubprocessObservationClient({ python: PROFILE_PY, timeoutMs: 60_000 });
+        const analysis = new AgentAnalysis({
+          env: { PATH: `${bin}:${process.env.PATH ?? ""}` }, sandbox: false, observationTools: true,
+          loadObservationProfile: (datasetId, visualOutPath) => computeObservationProfile(
+            client, { id: datasetId, accessCode: SERIES_ACCESS, fieldNames: ["eta"] }, { visualOutPath },
+          ),
+        });
+
+        const r = await analysis.run({ ...ctx("series-agent"), datasetId: "series_ds" });
+
+        expect(r.candidate.runCode).toContain("def rollout");
+        expect(r.candidate.proposal).toBeDefined();
+        expect(r.candidate.observationArtifact?.mediaType).toBe("image/png");
+        const observation = r.candidate.exposedObservations?.[0];
+        const measurements = observation?.measurements as {
+          dimensions: { spatialRank: number; layout: string[] };
+          fields: Array<{ temporalSpectral: { applicability: string; dominantPeriods: Array<{ periodFrames: number }> } }>;
+          visual: { layout: string };
+        };
+        expect(measurements.dimensions).toMatchObject({ spatialRank: 0, layout: ["time", "field"] });
+        expect(measurements.fields[0]!.temporalSpectral.applicability).toBe("valid");
+        expect(measurements.fields[0]!.temporalSpectral.dominantPeriods[0]!.periodFrames).toBeCloseTo(12, 0);
+        expect(measurements.visual.layout).toBe("time series");
+        const prompt = readFileSync(seenPrompt, "utf8");
+        expect(prompt).toContain("time series without spatial axes");
+        expect(prompt).not.toContain("must not cross");
+        // STEP 1 describes the line card, not the spatial card.
+        expect(prompt).toContain("over all its stored frames");
+        expect(prompt).toContain("x[t+1] - x[t]");
+        expect(prompt).not.toContain("last-minus-first difference panel");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });

@@ -940,10 +940,14 @@ export class AgentAnalysis implements AnalysisMethod {
         rmSync(workdir, { recursive: true, force: true });
         throw error;
       }
+      // The profile reads every layout the evaluator scores ([time, *spatial, field] with zero or
+      // more spatial axes). A failed profile means the training data cannot be loaded or have another
+      // layout, so the candidates could not be evaluated either; the run stops here, before the
+      // first agent call spends tokens.
       if (observationProfile.status !== "complete" || observationProfile.applicability.status !== "valid") {
         rmSync(workdir, { recursive: true, force: true });
         throw new Error(
-          `observe=on refused agent call for '${realDatasetId}': automatic profile ` +
+          `refused agent call for '${realDatasetId}': the automatic training-data profile is ` +
           `${observationProfile.status}/${observationProfile.applicability.status}: ` +
           `${observationProfile.summary || observationProfile.applicability.reason}`,
         );
@@ -959,7 +963,7 @@ export class AgentAnalysis implements AnalysisMethod {
       if (!existsSync(outPath) || !observationProfile.artifactRefs.includes(outName)) {
         rmSync(workdir, { recursive: true, force: true });
         throw new Error(
-          `observe=on refused agent call for '${realDatasetId}': automatic train-only visual artifact was not produced`,
+          `refused agent call for '${realDatasetId}': automatic train-only visual artifact was not produced`,
         );
       }
       const bytes = readFileSync(outPath);
@@ -967,7 +971,7 @@ export class AgentAnalysis implements AnalysisMethod {
       if (!parsedVisual.success) {
         rmSync(workdir, { recursive: true, force: true });
         throw new Error(
-          `observe=on refused agent call for '${realDatasetId}': invalid visual observation schema`,
+          `refused agent call for '${realDatasetId}': invalid visual observation schema`,
         );
       }
       const visual = parsedVisual.data;
@@ -980,7 +984,7 @@ export class AgentAnalysis implements AnalysisMethod {
         dimensions.width > 1600 || dimensions.height > 1200
       ) {
         rmSync(workdir, { recursive: true, force: true });
-        throw new Error(`observe=on refused agent call for '${realDatasetId}': invalid visual artifact metadata or bounds`);
+        throw new Error(`refused agent call for '${realDatasetId}': invalid visual artifact metadata or bounds`);
       }
       observationImage = outName;
       observationArtifact = {
@@ -1485,7 +1489,7 @@ export class AgentAnalysis implements AnalysisMethod {
         fieldNames: ctx.visionFieldNames,
       });
       if (!result.ok || !existsSync(outPath)) {
-        throw new Error(`observe=on exact candidate residual failed for '${target.id}': ${result.message}`);
+        throw new Error(`exact candidate residual failed for '${target.id}': ${result.message}`);
       }
       const bytes = readFileSync(outPath);
       const dimensions = pngDimensions(bytes);
@@ -1496,7 +1500,7 @@ export class AgentAnalysis implements AnalysisMethod {
         result.toolVersion !== "candidate-residual-visual/2" ||
         result.source !== "exact scored selection-rollout replay" || result.simulationId !== target.id
       ) {
-        throw new Error(`observe=on exact candidate residual metadata mismatch for '${target.id}'`);
+        throw new Error(`exact candidate residual metadata mismatch for '${target.id}'`);
       }
       console.error(`[observe] rendered exact candidate residual for ${target.id} → ${outName}`);
       return {
