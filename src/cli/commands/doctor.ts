@@ -153,6 +153,32 @@ function nodeChecks(): Check[] {
   return checks;
 }
 
+/** The Node a headless call would start: the headless CLI begins with `#!/usr/bin/env node`, so the
+ *  `node` first on the PATH of the run (which can differ from the Node running AutoSim, for example
+ *  after a version manager switched) must meet the `engines.node` of the headless package. */
+export function headlessNodeCheck(env: NodeJS.ProcessEnv): Check {
+  const name = "headless node";
+  let engines: string | undefined;
+  try {
+    const pkgPath = createRequire(import.meta.url).resolve("@roberttlange/headless/package.json");
+    engines = (JSON.parse(readFileSync(pkgPath, "utf8")) as { engines?: { node?: string } }).engines?.node;
+  } catch (e) {
+    return { name, status: "fail", detail: `cannot read the headless package: ${(e as Error).message}; reinstall AutoSim` };
+  }
+  const need = /(\d+)(?:\.(\d+))?/.exec(engines ?? "");
+  if (!need) return { name, status: "fail", detail: `the headless package names no Node version (engines.node: ${engines ?? "absent"})` };
+  const [needMaj, needMin = 0] = [Number(need[1]), Number(need[2] ?? 0)];
+  const r = spawnSync("node", ["--version"], { encoding: "utf8", env: { PATH: env.PATH ?? "", HOME: env.HOME ?? "" } });
+  const have = r.status === 0 ? /^v(\d+)\.(\d+)/.exec(r.stdout.trim()) : null;
+  if (!have) return { name, status: "fail", detail: "no working `node` on PATH; the headless CLI starts with `#!/usr/bin/env node`" };
+  const [maj, min] = [Number(have[1]), Number(have[2])];
+  const ok = maj > needMaj || (maj === needMaj && min >= needMin);
+  const shown = r.stdout.trim();
+  return ok
+    ? { name, status: "pass", detail: `${shown} on PATH meets the headless CLI (node ${engines})` }
+    : { name, status: "fail", detail: `${shown} on PATH is older than the headless CLI needs (node ${engines}); put a newer Node first on PATH` };
+}
+
 /** Run the checks and return them; `env` is the environment the commands of a run would see. */
 export function doctor(o: DoctorOptions, env: NodeJS.ProcessEnv = process.env): Check[] {
   const checks: Check[] = nodeChecks();
@@ -265,6 +291,7 @@ export function doctor(o: DoctorOptions, env: NodeJS.ProcessEnv = process.env): 
   checks.push(headless
     ? { name: "headless", status: "pass", detail: headless }
     : { name: "headless", status: "fail", detail: `the headless CLI is missing from ${packageRoot()}/node_modules; reinstall AutoSim` });
+  if (headless) checks.push(headlessNodeCheck(appEnv));
   // The agent, resolved as a run resolves it, in the words the run prints before its first
   // iteration. An agent named by --agent or by the application's agent.yaml that cannot run fails
   // the check; without a named agent the failure is a warning, since `autosim run --agent` can

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { packageRoot } from "../../util/pythonPlane.js";
-import { describeChecks, doctor, juliaCheck } from "./doctor.js";
+import { describeChecks, doctor, headlessNodeCheck, juliaCheck } from "./doctor.js";
 
 const dirs: string[] = [];
 const tmp = (): string => { const d = realpathSync(mkdtempSync(join(tmpdir(), "doctor-"))); dirs.push(d); return d; };
@@ -84,5 +84,17 @@ describe("autosim doctor", () => {
     expect(checks.find((c) => c.name === "agent")).toMatchObject({
       status: "fail", detail: expect.stringMatching(/agent\.yaml/),
     });
+  });
+
+  it("checks that the node first on PATH meets the headless CLI", () => {
+    const fakeNode = (version: string): string => {
+      const bin = tmp();
+      writeFileSync(join(bin, "node"), `#!/bin/sh\necho ${version}\n`);
+      chmodSync(join(bin, "node"), 0o755);
+      return bin;
+    };
+    expect(headlessNodeCheck({ PATH: fakeNode("v22.18.0") })).toMatchObject({ status: "pass", detail: expect.stringMatching(/^v22\.18\.0 on PATH meets the headless CLI/) });
+    expect(headlessNodeCheck({ PATH: fakeNode("v20.11.1") })).toMatchObject({ status: "fail", detail: expect.stringMatching(/^v20\.11\.1 on PATH is older than the headless CLI needs/) });
+    expect(headlessNodeCheck({ PATH: tmp() })).toMatchObject({ status: "fail", detail: expect.stringMatching(/no working `node` on PATH/) });
   });
 });
