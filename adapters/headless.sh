@@ -7,6 +7,8 @@
 #   headless <agent> --debug --usage --model <model> [--reasoning-effort <effort>]
 #            --work-dir <call directory> --prompt-file <attempt>.prompt.md
 #
+# (Pi with a prompt over ARG_LIMIT bytes: `--prompt @<attempt>.prompt.md` in place of --prompt-file.)
+#
 # Inputs, set by AutoSim from the run's agent (src/agents/spec.ts):
 #   AUTOSIM_INTERNAL_AGENT_HARNESS  the headless agent: claude, codex, gemini, opencode, pi, cursor or acp
 #   AUTOSIM_INTERNAL_AGENT_MODEL    the model; required, so headless never falls back to a built-in model
@@ -100,11 +102,16 @@ if [ -f PROMPT_REPAIR.md ]; then PROMPT="$(cat PROMPT_REPAIR.md)"
 elif [ -f PROMPT.md ]; then PROMPT="$(cat PROMPT.md)"
 else PROMPT="$(cat)"; fi
 
-# The headless CLI passes the prompt to pi, opencode and cursor as one exec argument.
+# The headless CLI passes the prompt to pi, opencode and cursor as one exec argument. Pi receives a
+# longer prompt as `@<attempt prompt file>`, which it reads from the working directory.
+PI_FILE_PROMPT=0
 case "$AD_HARNESS" in
   pi|opencode|cursor)
     _pb=$(printf '%s' "$PROMPT" | wc -c | tr -d ' ')
-    [ "$_pb" -le "$ARG_LIMIT" ] || ad_fail "the prompt has $_pb bytes; the headless CLI passes it to $AD_HARNESS as one exec argument, which Linux caps at 131072 bytes"
+    if [ "$_pb" -gt "$ARG_LIMIT" ]; then
+      [ "$AD_HARNESS" = pi ] || ad_fail "the prompt has $_pb bytes; the headless CLI passes it to $AD_HARNESS as one exec argument, which Linux caps at 131072 bytes"
+      PI_FILE_PROMPT=1
+    fi
     ;;
 esac
 
@@ -229,7 +236,11 @@ codex_session_file() {
 launch_attempt() {
   set -- "$AD_BIN" "$AD_HARNESS" --debug --usage --model "$AD_MODEL"
   [ -n "$EFFORT" ] && set -- "$@" --reasoning-effort "$EFFORT"
-  set -- "$@" --work-dir "$PWD" --prompt-file "$attempt_stem.prompt.md"
+  if [ "$PI_FILE_PROMPT" -eq 1 ]; then
+    set -- "$@" --work-dir "$PWD" --prompt "@$attempt_stem.prompt.md"
+  else
+    set -- "$@" --work-dir "$PWD" --prompt-file "$attempt_stem.prompt.md"
+  fi
   _line=""
   for _a in "$@"; do
     case "$_a" in *[!A-Za-z0-9_./=:@,+-]*|"") _line="$_line '$_a'" ;; *) _line="$_line $_a" ;; esac

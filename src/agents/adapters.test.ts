@@ -243,7 +243,20 @@ describe("adapters/headless.sh", () => {
     }
   });
 
-  it("refuses when the headless CLI is missing, and a prompt over the argument limit for pi, opencode and cursor", () => {
+  it("passes Pi a prompt over the argument limit as an @file argument, the attempt's prompt file", () => {
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const big = `Write \`simulation.py\`.\n${"y".repeat(130_000)}\n`;
+    const r = run(f, { AUTOSIM_INTERNAL_AGENT_HARNESS: "pi" }, big);
+    expect(r.status).toBe(0);
+    expect(read(`${f.log}.argv`).trim()).toBe(
+      `pi --debug --usage --model m-fixture --work-dir ${f.wd} --prompt @headless.retry-001.prompt.md`);
+    expect(read(join(f.wd, "headless.retry-001.prompt.md"))).toBe(big.replace(/\n+$/, ""));
+    const g = fixture({ headless: FAKE_HEADLESS });
+    expect(run(g, { AUTOSIM_INTERNAL_AGENT_HARNESS: "pi" }).status).toBe(0);
+    expect(read(`${g.log}.argv`)).toContain("--prompt-file headless.retry-001.prompt.md");
+  });
+
+  it("refuses when the headless CLI is missing, and a prompt over the argument limit for opencode and cursor", () => {
     const f = fixture({});
     const nodeOnly = join(f.root, "node-only");
     mkdirSync(nodeOnly);

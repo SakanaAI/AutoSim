@@ -141,7 +141,7 @@ Add the server to Pi's `models.json` in `~/.pi/agent/` (or in `$PI_CODING_AGENT_
 Then run with `--agent pi:vllm/qwen3-coder-30b` or `--agent pi:vllm/gpt-oss-120b@high`, and check the setup with `autosim doctor --agent <spec>` and a 1-iteration run.
 
 - Coding agents stream their requests, so the server must parse tool calls in streamed responses. Qwen3-Coder often omits the opening `<tool_call>` tag when it writes text before a tool call. The streaming parsers of vLLM 0.11.0 drop such calls (the agent then writes no files), and vLLM 0.34.0 parses them. These recipes were tested with vLLM 0.34.0 and Pi 1.7.0.
-- Pi, OpenCode and Cursor CLI receive the prompt as one command-line argument. The adapter stops a call whose prompt exceeds 120,000 bytes, below the Linux limit of 131,072 bytes for one argument.
+- OpenCode and Cursor CLI receive the prompt as one command-line argument. The adapter stops a call whose prompt exceeds 120,000 bytes, below the Linux limit of 131,072 bytes for one argument. Pi receives such a prompt as an `@file` argument, which it reads from the call's working directory.
 
 ## Calls and cost
 
