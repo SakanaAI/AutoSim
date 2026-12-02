@@ -223,7 +223,7 @@ export function namedSecretEnv(names: readonly string[] = []): NodeJS.ProcessEnv
 export class MissingDataAccessError extends Error {
   constructor(readonly datasets: string[]) {
     super(`dataset ${datasets.map((d) => `'${d}'`).join(", ")} has no data access: load its application ` +
-      "with --app <dir>, or give a seed with --seed");
+      "with --app <dir>, or give a seed with --seed (a first application to try: `autosim example copy toy-check`)");
     this.name = "MissingDataAccessError";
   }
 }

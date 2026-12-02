@@ -35,6 +35,18 @@ Open your coding agent in a working folder and tell it what you want to do in pl
 - **Run on your own dataset:**
   > *"Help me set up AutoSim on my trajectory data in `./my_data/`. Ask me about the variables, units, split, and scientific question, run a 1-iteration sanity check, and let me review the setup before launching a longer search."*
 
+**Or check the install from the shell** (the toy example, about 3 minutes, `--agent` is any of `claude`, `codex`, `gemini`, `opencode`):
+
+```sh
+autosim example copy toy-check && cd toy-check
+eval "$(autosim setup --show)"
+"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_toy.py autosim/data
+autosim evaluate --app autosim --datasets app_template_toy --program autosim/tools/reference_toy.py   # val RMSE about 1.6e-8
+autosim run --app autosim --datasets app_template_toy --agent claude --iterations 2 --kb ../runs/first/kb.sqlite
+```
+
+After two iterations a val RMSE above the persistence baseline is normal; the check shows that the agent, the evaluator and the run bundle (`../runs/first/summary.md`) work.
+
 <details>
 <summary>Using an agent without skills support (click to expand)</summary>
 

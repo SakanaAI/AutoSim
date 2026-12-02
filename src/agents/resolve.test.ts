@@ -235,6 +235,12 @@ describe("resolution order", () => {
     const run = () => resolveRunAgents({ needAgent: true, env: { ...adapters, PATH: fakeBin([]) } });
     expect(run).toThrow(AgentResolutionError);
     expect(run).toThrow(/^no agent: .*docs\/coding-agents\.md\)$/);
+    expect(run).not.toThrow(/installed here/);
+  });
+
+  it("names the installed agents and the flag to type when nothing names an agent", () => {
+    const run = () => resolveRunAgents({ needAgent: true, env: { ...adapters, PATH: fakeBin(["claude", "codex"]) } });
+    expect(run).toThrow(/installed here: claude, codex, for example --agent claude \(.*docs\/coding-agents\.md\)$/);
   });
 
   it("refuses several launching agents, a harness that is not installed, and a missing headless CLI", () => {

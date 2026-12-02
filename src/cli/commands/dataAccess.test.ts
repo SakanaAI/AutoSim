@@ -27,7 +27,7 @@ describe("a dataset without data access", () => {
     await expect(run).rejects.toBeInstanceOf(MissingDataAccessError);
     await expect(runCommand({
       kb: join(tmp(), "kb.sqlite"), datasets: "rotation", agent: agent(), iterations: 1, eval: "subprocess", analysis: "agent", quiet: true,
-    } as never)).rejects.toThrow(/^dataset 'rotation' has no data access: load its application with --app <dir>, or give a seed with --seed$/);
+    } as never)).rejects.toThrow(/^dataset 'rotation' has no data access: load its application with --app <dir>, or give a seed with --seed \(a first application to try: `autosim example copy toy-check`\)$/);
   });
 
   it("is left alone under the test implementations", async () => {
