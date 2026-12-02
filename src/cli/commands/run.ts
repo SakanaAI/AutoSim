@@ -39,6 +39,12 @@ import { applicationAgentConfig } from "../../config/agent.js";
 import { describeAgent, describeAgentLine, describeRunAgents, resolveRunAgents, type RunAgents } from "../../agents/resolve.js";
 import { seedInto } from "./seed.js";
 import { applicationSeed } from "./problem.js";
+import {
+  continuationLine as continuedDatasetLine, definitionFingerprint, definitionMetaKey, definitionMetricKeys,
+  goalFingerprint, previousRunSeed,
+  refreshContinuedDatasets, rescoreEarlierVersions, storedDefinition,
+} from "./continuation.js";
+import { readGoalState } from "../../goal/goal.js";
 import { RunBundle, assertFreshBundleDestination, sha256 } from "../../loop/bundle.js";
 import { headText, iterationRmseText } from "../../loop/runSummary.js";
 import { goalRunRecords, prepareRunGoals, restoreRunGoals } from "../../goal/run.js";
@@ -267,6 +273,15 @@ export function assertDatasetsInSeed(seedPath: string, spec: RunSpec): void {
   );
 }
 
+/** The metric definitions a seed records for a dataset (null: none). */
+function metricDefinitionsOf(seed: SeedFile | null, datasetId: string): unknown {
+  return (seed?.applications ?? []).find((a) => a.metricDefinitions?.[datasetId])?.metricDefinitions?.[datasetId] ?? null;
+}
+
+function readSeedFile(seedPath: string): SeedFile {
+  return SeedFile.parse(JSON.parse(readFileSync(seedPath, "utf8")));
+}
+
 /** Warm-start the KB from a seed file. Returns the seed's own dataset ids, so a refusal downstream
  *  can name what WAS available. */
 export function seedForRun(kb: KB, seedPath: string, spec: RunSpec): string[] {
@@ -283,8 +298,9 @@ export function seedForRun(kb: KB, seedPath: string, spec: RunSpec): string[] {
   const seedIds = seed.datasets.map((d) => d.id);
   const declared = spec.datasets.map((d) => d.id);
   if (!declared.length) return seedIds;
-  // A continuation takes its datasets from the copied KB; seedInto skips datasets already present, so
-  // it seeds only those missing from it. A dataset with no description is an accident: refused here.
+  // A continuation takes its datasets from the copied KB, refreshed from the current application files
+  // by `refreshContinuedDatasets`; seedInto skips datasets already present, so it seeds only those
+  // missing from it. A dataset with no description is an accident: refused here.
   seedInto(kb, seed, { only: new Set(declared), requireDescription: true });
   return seedIds;
 }
@@ -550,6 +566,12 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
     evalScratch = acquireEvalScratch();
     // Auditable run bundle: artifacts land next to kb.sqlite.
     const bundle = new RunBundle(opts.kb, { resume: step.kind === "iter" });
+    // A continuation brings the copied dataset rows up to date with the current application files
+    // (and refuses one whose data changed) before the seed adds the datasets the KB lacks.
+    const previousSeed = spec.previousKb && step.kind !== "iter" ? previousRunSeed(spec.previousKb) : null;
+    const continued = opts.seed && spec.previousKb && step.kind !== "iter"
+      ? refreshContinuedDatasets(kb, readSeedFile(opts.seed), spec, previousSeed)
+      : [];
     if (opts.seed && step.kind !== "iter") {
       const seedIds = seedForRun(kb, opts.seed, spec);
       // BEFORE the environment probe (minutes on a julia run) and before the first iteration: an
@@ -579,10 +601,39 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
       ? metricWorkerPreflight() : undefined;
     const startupFailure = preflight && !preflight.ok ? `the metric worker's start-up check failed: ${preflight.error}` : undefined;
     if (startupFailure) writeProgress(`[infra] ${startupFailure}\n`);
+    const earlierDefinition = new Map(spec.datasets.map(({ id }) => {
+      const goal = readGoalState((k) => kb!.getMeta(k), id);
+      return [id, {
+        stored: storedDefinition(kb!, id), goal: goalFingerprint(goal),
+        keys: definitionMetricKeys(previousSeed, goal, id),
+      }];
+    }));
+    const evalClient = buildEval(opts.eval);
     const { states: goals, notes: goalNotes } = step.kind === "iter"
       ? { states: restoreRunGoals(kb, spec.datasets, bundleDir), notes: [] }
       : startupFailure ? { states: [], notes: [] }
       : await prepareRunGoals({ datasets: spec.datasets, kb, bundleDir, log: writeProgress });
+    if (step.kind !== "iter" && !startupFailure) {
+      const seed = opts.seed ? readSeedFile(opts.seed) : null;
+      for (const { id } of spec.datasets) {
+        const now = definitionFingerprint(kb, seed, spec, id);
+        const r = continued.find((c) => c.datasetId === id);
+        if (r) {
+          // Earlier versions are scored again when the definition that scores them changed, or when
+          // the earlier run did not record it.
+          const before = earlierDefinition.get(id)!;
+          const metricsChanged = before.stored ? before.stored.metrics !== now.metrics
+            : JSON.stringify(metricDefinitionsOf(previousSeed, id)) !== JSON.stringify(metricDefinitionsOf(seed, id));
+          const scoring = [...(before.goal !== now.goal ? ["goal"] : []), ...(metricsChanged ? ["metrics"] : [])];
+          const current = new Set(definitionMetricKeys(seed, readGoalState((k) => kb!.getMeta(k), id), id));
+          const stale = before.keys.filter((k) => !current.has(k));
+          const rescore = !before.stored || scoring.length
+            ? await rescoreEarlierVersions(kb, evalClient, spec, id, stale) : null;
+          writeProgress(`${continuedDatasetLine(r, scoring, rescore)}\n`);
+        }
+        kb.setMeta(definitionMetaKey(id), JSON.stringify(now));
+      }
+    }
     if (step.kind === "iter") {
       // run.json is the immutable run contract written once by `init`.
       bundle.adoptSpec(spec);
@@ -606,7 +657,7 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
     const result = await runDiscovery(
       {
         kb,
-        evalClient: buildEval(opts.eval),
+        evalClient,
         method: buildMethod(opts.analysis, opts.kb, spec, {
           secretEnv,
           environment,

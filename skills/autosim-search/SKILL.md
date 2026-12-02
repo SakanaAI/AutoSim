@@ -47,12 +47,13 @@ Pause and ask whether to refine live application files (`descriptions/<id>.md`, 
 ## 4. Launch the full search
 
 Ask how many iterations (`N`) to run (each iteration makes up to 3 agent calls: selection, modification, write-up):
-- If application files changed, start a fresh run without `--previous-kb`:
+- To build on the versions of `runs/smoke`, continue it with `--previous-kb` and a new `--kb`, whether or not the application files changed since:
   ```sh
-  autosim run --app <project>/autosim --datasets <id> \
+  autosim run --app <project>/autosim --datasets <id> --previous-kb runs/smoke \
     --agent <harness>:<model> --iterations <N> --kb runs/run-1/kb.sqlite
   ```
-- If the application is unchanged and continuing from `runs/smoke`, pass `--previous-kb runs/smoke` with a new `--kb runs/run-1/kb.sqlite`.
+  The continuation keeps the earlier versions (code, write-ups, lineage, development log), so the agent can read them and choose one as a parent. It reads the current description, goal, rubric, references and metrics: a changed description, rubric, reference or interface contract replaces the copied one, and when the metrics, the metric code or the goal changed, every earlier version is evaluated again on the validation split under the current definition (CPU only, no agent call) before the first iteration, so earlier and new versions are compared under the same metrics and `objective`. One stderr line per dataset says what was refreshed, for example `previous_kb: refreshed definition of <id> from <project>/autosim (description, goal, metrics); 7 earlier versions re-scored`.
+- AutoSim refuses the continuation when the data of the dataset changed (data file, data location, split, input window, horizon, fields, or trajectory length): start a fresh run without `--previous-kb` then.
 - Useful flags: `--solved-rmse <val>` (default `1e-4`; `0` disables early stop), `--simulation-lang julia` (Linux with `bubblewrap` and `autosim setup --extras julia`), `--no-analysis-content` (skip mappings/discoveries during the run; backfill later with `autosim analyze --kb runs/run-1`), `--verbose`.
 - Runs stop cleanly on provider usage limits (exit 75) or two consecutive failed iterations (exit 25) and print the continuation command. For step-by-step control, use `autosim init` and `autosim iter`.
 

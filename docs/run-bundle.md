@@ -1,6 +1,6 @@
 # Run bundle: files written beside `kb.sqlite`
 
-Running `autosim run --kb <dir>/kb.sqlite` creates a run bundle in `<dir>`. Always use a fresh directory: AutoSim refuses a directory that already holds a run and never overwrites prior evidence. To continue a finished run, pass `--previous-kb <old-dir>/kb.sqlite` with a new `--kb`.
+Running `autosim run --kb <dir>/kb.sqlite` creates a run bundle in `<dir>`. Always use a fresh directory: AutoSim refuses a directory that already holds a run and never overwrites prior evidence. To continue a finished run, also after editing the application files, pass `--previous-kb <old-dir>/kb.sqlite` with a new `--kb` ([continuing a run](run-options.md#continuing-a-run)).
 
 ## Key files to read first
 

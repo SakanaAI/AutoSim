@@ -166,7 +166,7 @@ autosim doctor --app my-project/autosim
 autosim run --app my-project/autosim --datasets my_problem --iterations 2 --kb runs/first/kb.sqlite
 ```
 
-- Start with `--iterations 2`, then continue a finished run with `--previous-kb runs/first/kb.sqlite` and a fresh `--kb`.
+- Start with `--iterations 2`, then continue a finished run with `--previous-kb runs/first/kb.sqlite` and a fresh `--kb`; edits to the application files in between are picked up ([continuing a run](run-options.md#continuing-a-run)).
 - Keep `runs/` outside your application repository, and always use a fresh run directory.
 - Before iteration 1, AutoSim prints `[agent]` with the resolved agent, model, and effort so you can cancel if needed. Override with `--agent <spec>` or `my-project/autosim/agent.yaml` ([docs/coding-agents.md](coding-agents.md)).
 - When the run ends, open the interactive analysis UI with `autosim viz ui runs/first` (read-only `marimo run`, or add `--edit` for `marimo edit`), read `runs/first/summary.md`, or run `autosim simulation best --dataset my_problem --kb runs/first/kb.sqlite`.

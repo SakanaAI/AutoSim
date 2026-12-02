@@ -315,6 +315,10 @@ export class KB {
     return row ? String(row.value) : null;
   }
 
+  deleteMeta(key: string): void {
+    this.db.prepare(`DELETE FROM kb_meta WHERE key = ?`).run(key);
+  }
+
   // ── datasets ──────────────────────────────────────────────────────────────
 
   addDataset(input: unknown): Dataset {
@@ -364,6 +368,23 @@ export class KB {
     }
     for (const id of w.journalIds ?? []) this.db.prepare(`DELETE FROM journal WHERE id = ? AND datasetId = ?`).run(id, datasetId);
     for (const id of w.observationIds ?? []) this.db.prepare(`DELETE FROM observations WHERE id = ? AND datasetId = ?`).run(id, datasetId);
+  }
+
+  /** Replace the parts of a dataset's definition that come from its application files (a
+   *  continuation with `--previous-kb` after the files changed). Absent field = unchanged. */
+  refreshDatasetDefinition(datasetId: string, d: {
+    description?: string | null;
+    rubric?: Dataset["rubric"];
+    references?: Dataset["references"];
+    promptContract?: string | null;
+  }): void {
+    if (!this.getDataset(datasetId)) throw new Error(`refreshDatasetDefinition: unknown dataset '${datasetId}'`);
+    const set = (column: string, value: string | null) =>
+      this.db.prepare(`UPDATE datasets SET ${column} = ? WHERE id = ?`).run(value, datasetId);
+    if (d.description !== undefined) set("description", d.description);
+    if (d.rubric !== undefined) set("rubric", d.rubric ? j(d.rubric) : null);
+    if (d.references !== undefined) set("refs", j(d.references));
+    if (d.promptContract !== undefined) set("promptContract", d.promptContract);
   }
 
   setDatasetDescription(datasetId: string, description: string): void {

@@ -40,7 +40,8 @@ export async function prepareRunGoals(o: PrepareRunGoalsOptions): Promise<{ stat
   };
   for (const d of o.datasets) {
     const source = resolveGoalSource(d.id, o.appDirs);
-    if (!source) continue;
+    // A goal copied with `--previous-kb` whose file was removed since is not this run's goal.
+    if (!source) { o.kb.deleteMeta(goalMetaKey(d.id)); continue; }
     const dataset = o.kb.getDataset(d.id);
     if (!dataset || !dataset.accessCode.trim()) { skip(d.id, "the dataset has no seeded access code at setup"); continue; }
     const state = await prepareGoal({

@@ -13,7 +13,7 @@ Complete reference for `autosim run` flags, fixed release behaviors, automatic s
 | `--agent <spec>` | `agent.yaml`, else launching agent | Coding agent: `claude`, `codex`, `gemini`, `opencode`, `pi`, or `cursor`, with optional `:<model>` and `@<effort>` (for example `claude:claude-opus-5-5@high`), or a custom adapter path ([coding agents](coding-agents.md)) |
 | `--simulation-lang <lang>` | `python` | Candidate language: `python` or `julia` (Julia requires Linux with `bubblewrap`) |
 | `--solved-rmse <value>` | `1e-4` | Early stop per dataset once every scored channel of its reported version has validation RMSE <= `<value>` (absolute, in data units; `0` disables early stop) |
-| `--previous-kb <path>` | none | Continue a finished run by copying its `kb.sqlite` (or run directory) as the starting KB for a new `--kb` |
+| `--previous-kb <path>` | none | Continue a finished run by copying its `kb.sqlite` (or run directory) as the starting KB for a new `--kb`, under the current application files ([continuing a run](#continuing-a-run)) |
 | `--seed <path>` | generated from `--app` | Pre-built seed JSON defining datasets (`src/protocol/seed.ts`), for integrations without `--app` |
 | `--no-analysis-content` | off (content on by default) | Skip generating `analysis-content/` (math-to-code mappings, parameter tracking, and discoveries narrative) during the run to save tokens ([analysis-content.md](analysis-content.md)) |
 | `--quiet` | off | Suppress per-call and per-iteration progress lines on stderr |
@@ -32,12 +32,31 @@ Other run-related commands:
 
 These defaults have no CLI toggle in the public release (details in [design](design.md)):
 
-- The KB starts with each dataset's description, rubric, and reference sources (if provided); `--previous-kb` copies a prior run's KB instead.
+- The KB starts with each dataset's description, rubric, and reference sources (if provided); `--previous-kb` copies a prior run's KB instead and brings it up to date with the current application files ([continuing a run](#continuing-a-run)).
 - Admission requires tier `execution` (the program ran and returned the expected shape); every admitted candidate is re-scored on one fresh confirmation seed.
 - The reported version applies the dynamics gate (`valDynamicsPenalty < 0.7`) and code-copy check unless the application sets `penalties.dynamics: false`.
 - Declared static fields are passed to `rollout()`, and scored channels follow `ProblemSpec.n_scored_fields` (default: all channels).
 - Every scored rollout of admitted candidates is retained for replay.
 - Extra credential variable names belong in `agent.yaml` under `secret_env` ([coding agents](coding-agents.md)).
+
+## Continuing a run
+
+`--previous-kb` starts a run from the KB of a finished run, so the new iterations build on its versions. The application files may change between the two runs: edit `descriptions/<id>.md`, `goals/<id>.json`, `rubrics/<id>.json`, `metrics/<id>.py` and `metrics/<id>.json`, or `references/`, then continue with a new `--kb`:
+
+```sh
+autosim run --app apps/flu_us --datasets flu_us --iterations 3 \
+  --previous-kb runs/flu_us --kb runs/flu_us_2/kb.sqlite
+```
+
+Before the first agent call, the continuation:
+
+- keeps every earlier version with its code, write-up, lineage and test metrics, and the development log, so the agent can read them and choose one as a parent;
+- replaces the copied description, rubric, reference sources and interface contract with those of the current files when they changed (an unchanged description keeps the restatement the selection call wrote in the earlier run);
+- prepares the goal from the current `goals/` (a removed goal file removes the goal), and scores new versions with the current metrics and `objective`;
+- when the metric definitions, the metric code, the scored channels or the goal changed, or the earlier run predates this record, evaluates every earlier version again on the validation split under the current definition (CPU only, no agent call). Its validation RMSE, metric values and objective score are replaced, values of removed metrics are dropped, and a version that no longer runs gets the objective score `1e6`. The selection prompt, the parent's metrics and the reported version then compare earlier and new versions under the same definition;
+- prints one line per dataset on stderr, for example `previous_kb: refreshed definition of flu_us from apps/flu_us (description, goal, metrics); 7 earlier versions re-scored`, or `previous_kb: definition of flu_us from apps/flu_us unchanged; earlier versions keep their scores`.
+
+AutoSim refuses the continuation, before it writes the run bundle, when the data of a dataset changed between the runs: its access code (data location, input window, or horizon), its data file or split (the split manifest that `autosim problem new` writes, compared from runs of this version on), its fields, its static fields, or its trajectory length. The earlier versions were fitted and scored on other data; start a new run without `--previous-kb`. It also refuses a target directory that already holds a run and a previous KB with no simulation of the run's datasets.
 
 ## Automatic stops and exit codes
 
