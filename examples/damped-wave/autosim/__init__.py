@@ -1,27 +1,27 @@
-"""Template application: one toy dataset registered from outside AutoSim.
+"""Template application: one dataset (a damped travelling wave) registered from outside AutoSim.
 
 AutoSim imports this package when its directory is named in `AUTOSIM_APP_DIR` (or passed to
-`autosim run --app`) and calls `problems(registry)` once. Replace the toy dataset with the
+`autosim run --app`) and calls `problems(registry)` once. Replace this dataset with the
 application's datasets; keep the module free of data and of heavy imports (it is imported by every
 process that loads the registry).
 """
 
 import os
 
-NAME = "application-template"
+NAME = "damped-wave"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
-# The data root of the toy dataset: `APP_TEMPLATE_DATA_ROOT`, else `data/` in this directory.
-# `tools/stage_toy.py <root>` writes `<root>/app_template_toy/data/valid/{train,val,test}.hdf5`.
-DATA_ROOT_ENV = "APP_TEMPLATE_DATA_ROOT"
+# The data root of the dataset: `DAMPED_WAVE_DATA_ROOT`, else `data/` in this directory.
+# `tools/stage_damped_wave.py <root>` writes `<root>/damped_wave/data/valid/{train,val,test}.hdf5`.
+DATA_ROOT_ENV = "DAMPED_WAVE_DATA_ROOT"
 
 
 def problems(registry):
     """The datasets of this application, as `registry.ProblemSpec` entries."""
     yield registry.ProblemSpec(
-        problem_id="app_template_toy",
+        problem_id="damped_wave",
         # The loader of this directory reads the staged HDF5 files with h5py.
-        access_file="access/app_template_toy.py",
+        access_file="access/damped_wave.py",
         # Hidden from candidate programs and agents, as every application data root.
         data_root=os.environ.get(DATA_ROOT_ENV) or os.path.join(_HERE, "data"),
         physics_tags=["synthetic", "advection", "damping", "template"],
@@ -37,9 +37,9 @@ def problems(registry):
         n_test=4,
         n_ood=0,
         exclude_static_zero_cells=False,
-        # Problem metrics: the functions of `metrics/toy.py`, listed in `metrics/toy.json` (the form
+        # Problem metrics: the functions of `metrics/damped_wave.py`, listed in `metrics/damped_wave.json` (the form
         # `autosim problem new` writes).
-        metric_kind="toy",
+        metric_kind="damped_wave",
         # The name run views show for this dataset.
-        display_name="Template: damped travelling wave",
+        display_name="Damped travelling wave (starter)",
     )

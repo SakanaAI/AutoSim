@@ -163,7 +163,7 @@ describe("continuationLine", () => {
 // End to end through `autosim run --app` with the stub agent and evaluator: a first run, edits of
 // the application files, and the continuation.
 const python = process.env.AUTOSIM_EVAL_PYTHON;
-const template = join(packageRoot(), "examples", "application-template", "autosim");
+const template = join(packageRoot(), "examples", "damped-wave", "autosim");
 const savedApp = process.env.AUTOSIM_APP_DIR;
 afterEach(() => { if (savedApp === undefined) delete process.env.AUTOSIM_APP_DIR; else process.env.AUTOSIM_APP_DIR = savedApp; });
 
@@ -172,7 +172,7 @@ async function run(app: string, kb: string, previousKb?: string, init = false): 
   const err = vi.spyOn(process.stderr, "write").mockImplementation((s: string | Uint8Array) => { lines.push(String(s)); return true; });
   try {
     await runCommand({
-      kb, app: [app], datasets: "app_template_toy", agent: "a", iterations: 1, eval: "stub", analysis: "stub",
+      kb, app: [app], datasets: "damped_wave", agent: "a", iterations: 1, eval: "stub", analysis: "stub",
       quiet: true, ...(previousKb ? { previousKb } : {}),
     } as never, init ? { kind: "init" } : undefined);
   } finally {
@@ -191,29 +191,29 @@ describe("run --app --previous-kb after the application files changed", () => {
 
     // Unchanged application files: the continuation goes on as before.
     const same = await run(app, join(root, "same", "kb.sqlite"), first);
-    expect(same).toContain("previous_kb: definition of app_template_toy");
+    expect(same).toContain("previous_kb: definition of damped_wave");
     expect(same).toContain("unchanged; earlier versions keep their scores");
 
-    writeFileSync(join(app, "descriptions", "app_template_toy.md"), "An edited statement of the toy problem.\n");
+    writeFileSync(join(app, "descriptions", "damped_wave.md"), "An edited statement of the toy problem.\n");
     mkdirSync(join(app, "goals"));
-    writeFileSync(join(app, "goals", "app_template_toy.json"), JSON.stringify({
+    writeFileSync(join(app, "goals", "damped_wave.json"), JSON.stringify({
       question: "Is the toy field a rotation?", hypothesis: "u rotates at a fixed rate.", criteria: ["the phase advances linearly"],
     }));
-    const metricsFile = join(app, "metrics", "toy.json");
+    const metricsFile = join(app, "metrics", "damped_wave.json");
     const metrics = JSON.parse(readFileSync(metricsFile, "utf8")) as { metrics: { name: string }[] };
-    metrics.metrics = metrics.metrics.filter((m) => m.name !== "valToyCorrLast");
+    metrics.metrics = metrics.metrics.filter((m) => m.name !== "valDampedWaveCorrLast");
     writeFileSync(metricsFile, JSON.stringify(metrics, null, 1));
     const next = join(root, "next", "kb.sqlite");
     // `autosim init`: the continuation's starting KB, before an iteration's selection call restates it.
     const out = await run(app, next, first, true);
-    expect(out).toMatch(/previous_kb: refreshed definition of app_template_toy from \S+ \(description, goal, metrics\); 1 earlier versions re-scored/);
+    expect(out).toMatch(/previous_kb: refreshed definition of damped_wave from \S+ \(description, goal, metrics\); 1 earlier versions re-scored/);
     const kb = new KB(next);
     try {
-      expect(kb.getDataset("app_template_toy")!.description?.trim()).toBe("An edited statement of the toy problem.");
-      const sims = kb.listSimulations({ datasetId: "app_template_toy" });
+      expect(kb.getDataset("damped_wave")!.description?.trim()).toBe("An edited statement of the toy problem.");
+      const sims = kb.listSimulations({ datasetId: "damped_wave" });
       expect(sims.length).toBe(1);
-      expect(sims.every((s) => !("valToyCorrLast" in s.metrics))).toBe(true);
-      expect(kb.getMeta("autosim.goal.app_template_toy")).toContain("Is the toy field a rotation?");
+      expect(sims.every((s) => !("valDampedWaveCorrLast" in s.metrics))).toBe(true);
+      expect(kb.getMeta("autosim.goal.damped_wave")).toContain("Is the toy field a rotation?");
     } finally {
       kb.close();
     }
@@ -226,7 +226,7 @@ describe("run --app --previous-kb after the application files changed", () => {
     const first = join(root, "first", "kb.sqlite");
     await run(app, first);
     const kb = new KB(first);
-    const d = kb.getDataset("app_template_toy")!;
+    const d = kb.getDataset("damped_wave")!;
     kb.close();
     // The earlier run had another field layout.
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -234,7 +234,7 @@ describe("run --app --previous-kb after the application files changed", () => {
     db.prepare("UPDATE datasets SET fieldNames = ? WHERE id = ?").run(JSON.stringify([...d.fieldNames, "extra"]), d.id);
     db.close();
     const next = join(root, "next", "kb.sqlite");
-    await expect(run(app, next, first)).rejects.toThrow(/previous_kb: the data of app_template_toy changed/);
+    await expect(run(app, next, first)).rejects.toThrow(/previous_kb: the data of damped_wave changed/);
     expect(existsSync(join(root, "next", "run.json"))).toBe(false);
   }, 180_000);
 });

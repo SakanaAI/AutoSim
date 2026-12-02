@@ -1,6 +1,6 @@
-"""Stage the template's toy dataset into a data root, as HDF5 files written with h5py.
+"""Stage the damped-wave dataset into a data root, as HDF5 files written with h5py.
 
-    python stage_toy.py <data root>        writes <data root>/app_template_toy/data/valid/*.hdf5
+    python stage_damped_wave.py <data root>        writes <data root>/damped_wave/data/valid/*.hdf5
 
 An application's staging tool turns its prepared product into the dataset layout and records the
 checksums of what it wrote; this one generates the data. Each split file holds whole trajectories:
@@ -17,7 +17,7 @@ import sys
 
 import numpy as np
 
-NAME = "app_template_toy"
+NAME = "damped_wave"
 NY, NX, N_T, DT = 4, 16, 24, 0.1
 SPLITS = {"train": 4, "val": 2, "test": 2}
 

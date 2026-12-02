@@ -15,14 +15,14 @@ describe("autosim example copy", () => {
   it("copies the template with a .gitignore and refuses an existing directory or a place inside the package", () => {
     const target = join(tmp(), "my-application");
     expect(exampleCopy(target)).toBe(target);
-    for (const f of ["autosim/__init__.py", "autosim/access/app_template_toy.py", "autosim/tools/stage_toy.py", "README.md"]) {
+    for (const f of ["autosim/__init__.py", "autosim/access/damped_wave.py", "autosim/tools/stage_damped_wave.py", "README.md"]) {
       expect(existsSync(join(target, f))).toBe(true);
     }
     expect(readFileSync(join(target, ".gitignore"), "utf8")).toBe(EXAMPLE_GITIGNORE);
     expect(statSync(join(target, "agents", "persistence-agent.cjs")).mode & 0o111).not.toBe(0);
     expect(existsSync(join(target, "autosim", "data"))).toBe(false);
     expect(() => exampleCopy(target)).toThrow(/exists; choose a new directory/);
-    expect(() => exampleCopy(join(packageRoot(), "examples", "application-template", "x"))).toThrow(/outside the package/);
+    expect(() => exampleCopy(join(packageRoot(), "examples", "damped-wave", "x"))).toThrow(/outside the package/);
   });
 
   it("copies the plankton example without data; its printed commands never name the hidden model", () => {
@@ -41,7 +41,7 @@ describe("autosim example copy", () => {
     // The printed commands stage and run this example's dataset and never name its hidden model.
     const next = EXAMPLES["plankton-patches"]!.next.join("\n");
     expect(next).toMatch(/stage_plankton\.py/);
-    expect(next).not.toMatch(/app_template_toy|stage_toy|reference_plankton/);
+    expect(next).not.toMatch(/damped_wave|stage_damped_wave|reference_plankton/);
   });
 
   it("copies the turbulent radiative layer example with its reference licence and refuses an unknown name", () => {
@@ -58,7 +58,7 @@ describe("autosim example copy", () => {
     expect(readFileSync(join(target, ".gitignore"), "utf8")).toBe(EXAMPLES["turbulent-radiative-layer-2d"]!.gitignore);
     expect(statSync(join(target, "agents", "persistence-agent.cjs")).mode & 0o111).not.toBe(0);
     // Every command printed after the copy names this example's dataset or its setup.
-    expect(EXAMPLES["turbulent-radiative-layer-2d"]!.next.join("\n")).not.toMatch(/app_template_toy|stage_toy/);
-    expect(() => exampleCopy(join(tmp(), "x"), "no-such-example")).toThrow(/unknown example 'no-such-example'; available: application-template, plankton-patches, turbulent-radiative-layer-2d/);
+    expect(EXAMPLES["turbulent-radiative-layer-2d"]!.next.join("\n")).not.toMatch(/damped_wave|stage_damped_wave/);
+    expect(() => exampleCopy(join(tmp(), "x"), "no-such-example")).toThrow(/unknown example 'no-such-example'; available: damped-wave, plankton-patches, turbulent-radiative-layer-2d/);
   });
 });

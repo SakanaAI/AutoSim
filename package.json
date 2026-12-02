@@ -18,7 +18,7 @@
     "py/autosim_render/",
     "py/autosim_viz/",
     "adapters/",
-    "examples/application-template/",
+    "examples/damped-wave/",
     "examples/plankton-patches/",
     "examples/turbulent-radiative-layer-2d/",
     "examples/agents/",

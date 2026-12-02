@@ -31,18 +31,18 @@ autosim doctor                # verifies Node, Python, sandbox, and agent
 Open your coding agent in a working folder and tell it what you want to do in plain language. With the installed skills, your agent already knows the data formats, split rules, and CLI commands:
 
 - **Try a built-in example:**
-  > *"Verify my AutoSim install with the toy example (or run a 5-iteration search on the `plankton-patches` example) and show me how to open the results UI."*
+  > *"Verify my AutoSim install with the damped-wave example (or run a 5-iteration search on the `plankton-patches` example) and show me how to open the results UI."*
 - **Run on your own dataset:**
   > *"Help me set up AutoSim on my trajectory data in `./my_data/`. Ask me about the variables, units, split, and scientific question, run a 1-iteration sanity check, and let me review the setup before launching a longer search."*
 
-**Or check the install from the shell** (the toy example, about 3 minutes, `--agent` is any of `claude`, `codex`, `gemini`, `opencode`):
+**Or check the install from the shell** (the damped-wave example, about 3 minutes, `--agent` is any of `claude`, `codex`, `gemini`, `opencode`):
 
 ```sh
-autosim example copy toy-check && cd toy-check
+autosim example copy first-run && cd first-run
 eval "$(autosim setup --show)"
-"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_toy.py autosim/data
-autosim evaluate --app autosim --datasets app_template_toy --program autosim/tools/reference_toy.py   # val RMSE about 1.6e-8
-autosim run --app autosim --datasets app_template_toy --agent claude --iterations 2 --kb ../runs/first/kb.sqlite
+"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_damped_wave.py autosim/data
+autosim evaluate --app autosim --datasets damped_wave --program autosim/tools/reference_damped_wave.py   # val RMSE about 1.6e-8
+autosim run --app autosim --datasets damped_wave --agent claude --iterations 2 --kb ../runs/first/kb.sqlite
 ```
 
 After two iterations a val RMSE above the persistence baseline is normal; the check shows that the agent, the evaluator and the run bundle (`../runs/first/summary.md`) work.

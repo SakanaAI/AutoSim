@@ -75,22 +75,22 @@ describe("autosim evaluate (read-only evaluation of one program)", () => {
   });
 
   it.skipIf(!process.env.AUTOSIM_EVAL_PYTHON)("generates the seed of --app when --seed is not given", async () => {
-    const template = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "examples", "application-template", "autosim");
+    const template = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "examples", "damped-wave", "autosim");
     const app = join(tmp(), "autosim");
     cpSync(template, app, { recursive: true });
-    execFileSync(process.env.AUTOSIM_EVAL_PYTHON!, [join(app, "tools", "stage_toy.py"), join(app, "data")]);
-    const program = join(app, "tools", "reference_toy.py");
+    execFileSync(process.env.AUTOSIM_EVAL_PYTHON!, [join(app, "tools", "stage_damped_wave.py"), join(app, "data")]);
+    const program = join(app, "tools", "reference_damped_wave.py");
     const savedApp = process.env.AUTOSIM_APP_DIR;
-    const savedRoot = process.env.APP_TEMPLATE_DATA_ROOT;
-    delete process.env.APP_TEMPLATE_DATA_ROOT;
+    const savedRoot = process.env.DAMPED_WAVE_DATA_ROOT;
+    delete process.env.DAMPED_WAVE_DATA_ROOT;
     const out = captureStdout();
     process.exitCode = 0;
     try {
-      await evaluateCommand({ program, app: [app], datasets: "app_template_toy", agent: "none",
+      await evaluateCommand({ program, app: [app], datasets: "damped_wave", agent: "none",
         simulationLang: "python", eval: "subprocess" });
     } finally {
       if (savedApp === undefined) delete process.env.AUTOSIM_APP_DIR; else process.env.AUTOSIM_APP_DIR = savedApp;
-      if (savedRoot !== undefined) process.env.APP_TEMPLATE_DATA_ROOT = savedRoot;
+      if (savedRoot !== undefined) process.env.DAMPED_WAVE_DATA_ROOT = savedRoot;
     }
     const text = out();
     const result = JSON.parse(text.slice(text.lastIndexOf("{\n  \"program\""))) as

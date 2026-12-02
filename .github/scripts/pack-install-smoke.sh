@@ -75,10 +75,10 @@ fi
 python="$(node -p "JSON.parse(require('fs').readFileSync('$XDG_CONFIG_HOME/autosim/python.json','utf8')).python" 2>/dev/null || true)"
 python="${AUTOSIM_EVAL_PYTHON:-$python}"
 mkdir -p "$work/data"
-"$python" - "$work/app-template/autosim/tools/stage_toy.py" "$work/data/toy.npz" <<'PY'
+"$python" - "$work/app-template/autosim/tools/stage_damped_wave.py" "$work/data/toy.npz" <<'PY'
 import importlib.util, sys
 import numpy as np
-spec = importlib.util.spec_from_file_location("stage_toy", sys.argv[1])
+spec = importlib.util.spec_from_file_location("stage_damped_wave", sys.argv[1])
 toy = importlib.util.module_from_spec(spec); spec.loader.exec_module(toy)
 fields, scalars = zip(*(toy.trajectories(split, n) for split, n in toy.SPLITS.items()))
 u = np.concatenate(fields)[..., 0]           # [trajectory, time, y, x]
@@ -114,10 +114,10 @@ export AUTOSIM_AGENT_SANDBOX="${AUTOSIM_AGENT_SANDBOX:-none}"
 #     reference program scored by the evaluator at a near-zero error.
 template="$work/app-template/autosim"
 eval "$("$autosim" setup --show)"
-"$AUTOSIM_EVAL_PYTHON" "$template/tools/stage_toy.py" "$template/data" >/dev/null
+"$AUTOSIM_EVAL_PYTHON" "$template/tools/stage_damped_wave.py" "$template/data" >/dev/null
 "$autosim" doctor --app "$template" | grep -E "^(pass|warn|fail) +application"
-"$autosim" evaluate --app "$template" --datasets app_template_toy \
-  --program "$template/tools/reference_toy.py" >"$work/template-eval.json" || true
+"$autosim" evaluate --app "$template" --datasets damped_wave \
+  --program "$template/tools/reference_damped_wave.py" >"$work/template-eval.json" || true
 node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const v=r.scored ? r.evaluation?.valRmse : undefined;
   if (!(v < 1e-3)) { console.error("[smoke] template reference not scored near zero: " + JSON.stringify(r).slice(0, 400)); process.exit(1); }
   console.log("[smoke] template: reference program scored, valRmse " + v.toExponential(2));' "$work/template-eval.json"
@@ -156,7 +156,7 @@ fi
 log "installed package unchanged ($(wc -l <"$work/manifest-after.txt" | tr -d ' ') files)"
 # Files that setup, doctor, skills and the agent resolution read from the installed package.
 for f in py/requirements.txt py/requirements-media.txt py/requirements-julia.txt py/julia-packages.json \
-         py/autosim_viz/notebooks/analysis.py adapters/headless.sh examples/application-template/autosim/__init__.py \
+         py/autosim_viz/notebooks/analysis.py adapters/headless.sh examples/damped-wave/autosim/__init__.py \
          skills/autosim-quickstart/SKILL.md skills/autosim-prepare-data/SKILL.md skills/autosim-search/SKILL.md LICENSE; do
   [ -f "$pkg/$f" ] || { echo "the installed package lacks $f" >&2; exit 1; }
 done

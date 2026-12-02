@@ -10,7 +10,7 @@ import { packageRoot } from "../../util/pythonPlane.js";
 import { runCommand } from "./run.js";
 
 const python = process.env.AUTOSIM_EVAL_PYTHON;
-const template = join(packageRoot(), "examples", "application-template", "autosim");
+const template = join(packageRoot(), "examples", "damped-wave", "autosim");
 const dirs: string[] = [];
 const tmp = (): string => { const d = realpathSync(mkdtempSync(join(tmpdir(), "app-seed-"))); dirs.push(d); return d; };
 const savedApp = process.env.AUTOSIM_APP_DIR;
@@ -21,18 +21,18 @@ describe("run --app without --seed", () => {
   it.skipIf(!python)("writes application-seed.json beside the KB and seeds the application dataset", async () => {
     const run = tmp();
     await runCommand({
-      kb: join(run, "kb.sqlite"), app: [template], datasets: "app_template_toy", agent: "a", iterations: 1,
+      kb: join(run, "kb.sqlite"), app: [template], datasets: "damped_wave", agent: "a", iterations: 1,
       eval: "stub", analysis: "stub", quiet: true,
     } as never);
     const seedPath = join(run, "application-seed.json");
     expect(existsSync(seedPath)).toBe(true);
     const seed = JSON.parse(readFileSync(seedPath, "utf8")) as { datasets: { id: string }[] };
-    expect(seed.datasets.map((d) => d.id)).toContain("app_template_toy");
+    expect(seed.datasets.map((d) => d.id)).toContain("damped_wave");
     const runJson = JSON.parse(readFileSync(join(run, "run.json"), "utf8"));
     expect(runJson.seed.path).toBe(seedPath);
     const kb = new KB(join(run, "kb.sqlite"));
     try {
-      expect(kb.listDatasets().map((d) => d.id)).toContain("app_template_toy");
+      expect(kb.listDatasets().map((d) => d.id)).toContain("damped_wave");
     } finally {
       kb.close();
     }

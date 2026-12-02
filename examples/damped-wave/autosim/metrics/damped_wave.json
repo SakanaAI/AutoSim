@@ -9,21 +9,21 @@
    "description": "Root mean square error over the scored fields and steps of the validation windows"
   },
   {
-   "name": "valToyCorrMean",
+   "name": "valDampedWaveCorrMean",
    "function": "corr_mean",
    "direction": "higher",
    "unit": "1",
    "description": "Pattern correlation of u, mean over the steps of the window (1 is ideal)"
   },
   {
-   "name": "valToyCorrLast",
+   "name": "valDampedWaveCorrLast",
    "function": "corr_last",
    "direction": "higher",
    "unit": "1",
    "description": "Pattern correlation of u at the last step of the window (1 is ideal)"
   },
   {
-   "name": "valToyAmpRatio",
+   "name": "valDampedWaveAmpRatio",
    "function": "amp_ratio",
    "direction": "higher",
    "unit": "1",

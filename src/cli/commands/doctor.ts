@@ -237,7 +237,7 @@ export function doctor(o: DoctorOptions, env: NodeJS.ProcessEnv = process.env): 
       }
       checks.push({ name: "application", status: "pass", detail: `${loaded.name} at ${dir}: ${loaded.datasets.join(", ")}` });
       // Where each dataset reads its data. A missing directory is a warning: data that are staged or
-      // downloaded later (for example the toy data of the example application) are not there yet.
+      // downloaded later (for example the data of the example application) are not there yet.
       for (const [dataset, root] of Object.entries(loaded.datasetRoots ?? {})) {
         if (!existsSync(root)) {
           checks.push({

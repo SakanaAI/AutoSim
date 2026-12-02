@@ -149,21 +149,21 @@ describe("autosim init + iter (a run executed in steps)", () => {
     const root = tmp();
     const savedApp = process.env.AUTOSIM_APP_DIR;
     try {
-      const template = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "examples", "application-template", "autosim");
+      const template = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "examples", "damped-wave", "autosim");
       const app = join(root, "app", "autosim");
       cpSync(template, app, { recursive: true });
       mkdirSync(join(root, "run"));
       const kbPath = join(root, "run", "kb.sqlite");
       quietStdout();
       delete process.env.AUTOSIM_APP_DIR;
-      await initCommand(OPTS(kbPath, { datasets: "app_template_toy", iterations: 2, app: [app] }));
+      await initCommand(OPTS(kbPath, { datasets: "damped_wave", iterations: 2, app: [app] }));
       const kb = new KB(kbPath);
       let recorded: Array<{ path: string; sha256: string }>;
       try {
         recorded = readStepState(kb).options.metricFiles ?? [];
       } finally { kb.close(); }
       // Paths are recorded resolved (on macOS the temporary directory resolves under /private).
-      expect(recorded.map((f) => f.path.split("/").slice(-3).join("/"))).toEqual(["autosim/metrics/toy.json", "autosim/metrics/toy.py"]);
+      expect(recorded.map((f) => f.path.split("/").slice(-3).join("/"))).toEqual(["autosim/metrics/damped_wave.json", "autosim/metrics/damped_wave.py"]);
       expect(recorded.every((f) => /^[0-9a-f]{64}$/.test(f.sha256))).toBe(true);
 
       delete process.env.AUTOSIM_APP_DIR;
@@ -171,9 +171,9 @@ describe("autosim init + iter (a run executed in steps)", () => {
       await iterCommand({ kb: kbPath, quiet: true });
       expect(process.exitCode).toBe(0);
 
-      writeFileSync(join(app, "metrics", "toy.json"), readFileSync(join(app, "metrics", "toy.json"), "utf8") + "\n");
+      writeFileSync(join(app, "metrics", "damped_wave.json"), readFileSync(join(app, "metrics", "damped_wave.json"), "utf8") + "\n");
       delete process.env.AUTOSIM_APP_DIR;
-      await expect(iterCommand({ kb: kbPath, quiet: true })).rejects.toThrow(/metric files changed since `autosim init`.*toy\.json/);
+      await expect(iterCommand({ kb: kbPath, quiet: true })).rejects.toThrow(/metric files changed since `autosim init`.*damped_wave\.json/);
     } finally {
       if (savedApp === undefined) delete process.env.AUTOSIM_APP_DIR;
       else process.env.AUTOSIM_APP_DIR = savedApp;
@@ -185,14 +185,14 @@ describe("autosim init + iter (a run executed in steps)", () => {
     const savedApp = process.env.AUTOSIM_APP_DIR;
     const savedCwd = process.cwd();
     try {
-      const template = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "examples", "application-template", "autosim");
+      const template = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "examples", "damped-wave", "autosim");
       cpSync(template, join(root, "app", "autosim"), { recursive: true });
       mkdirSync(join(root, "run"));
       const kbPath = join(root, "run", "kb.sqlite");
       quietStdout();
       delete process.env.AUTOSIM_APP_DIR;
       process.chdir(root);
-      await initCommand(OPTS(kbPath, { datasets: "app_template_toy", iterations: 1, app: ["app/autosim"] }));
+      await initCommand(OPTS(kbPath, { datasets: "damped_wave", iterations: 1, app: ["app/autosim"] }));
       process.chdir(savedCwd);
       const kb = new KB(kbPath);
       let app: string[] | undefined;

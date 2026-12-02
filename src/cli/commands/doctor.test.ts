@@ -12,7 +12,7 @@ const tmp = (): string => { const d = realpathSync(mkdtempSync(join(tmpdir(), "d
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 const python = process.env.AUTOSIM_EVAL_PYTHON;
-const template = join(packageRoot(), "examples", "application-template", "autosim");
+const template = join(packageRoot(), "examples", "damped-wave", "autosim");
 
 describe("autosim doctor", () => {
   it("fails the python check when the interpreter does not run", () => {
@@ -30,7 +30,7 @@ describe("autosim doctor", () => {
     expect(checks.find((c) => c.name === "python imports")?.status).toBe("pass");
     expect(["pass", "warn"]).toContain(checks.find((c) => c.name === "sandbox")?.status);
     const app = checks.filter((c) => c.name === "application");
-    expect(app[0]).toMatchObject({ status: "pass", detail: expect.stringMatching(/application-template at .*: app_template_toy/) });
+    expect(app[0]).toMatchObject({ status: "pass", detail: expect.stringMatching(/damped-wave at .*: damped_wave/) });
     // The template lies in the repository of this checkout, which also holds the evaluator.
     expect(app[1]).toMatchObject({ status: "warn", detail: expect.stringMatching(/^the AutoSim package lies inside .*, so the sandbox cannot hide/) });
   }, 120_000);
@@ -72,7 +72,7 @@ describe("autosim doctor", () => {
     rmSync(join(app, "data"), { recursive: true, force: true });
     const checks = doctor({ app: [app] }, { HOME: tmp(), PATH: process.env.PATH, AUTOSIM_EVAL_PYTHON: python });
     expect(checks.find((c) => c.name === "data")).toMatchObject({
-      status: "warn", detail: expect.stringMatching(/^app_template_toy: the data directory .*autosim\/data\/app_template_toy does not exist/),
+      status: "warn", detail: expect.stringMatching(/^damped_wave: the data directory .*autosim\/data\/damped_wave does not exist/),
     });
   }, 120_000);
 

@@ -124,7 +124,7 @@ function referenceAgent(root: string): string {
  *  the goal record and, unless `metrics` is false, its metric file and module. */
 function goalApp(root: string, o: { metrics?: { file: unknown; module: string } | false } = {}): string {
   const app = join(root, "app");
-  cpSync(resolve(REPO, "examples/application-template/autosim"), app, { recursive: true });
+  cpSync(resolve(REPO, "examples/damped-wave/autosim"), app, { recursive: true });
   const dir = join(app, "goals", "rotation");
   mkdirSync(join(dir, "metrics"), { recursive: true });
   writeFileSync(join(dir, "goal.json"), JSON.stringify(GOAL));

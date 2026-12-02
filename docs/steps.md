@@ -3,14 +3,14 @@
 `autosim run` executes an entire search in one process. Use `autosim init` and `autosim iter` when you want to drive a search one iteration per process (for example from a notebook or a job script), keeping all state in `kb.sqlite`.
 
 ```sh
-# Copy and stage the toy example
+# Copy and stage the damped-wave example
 autosim example copy template
 eval "$(autosim setup --show)"
-"$AUTOSIM_EVAL_PYTHON" template/autosim/tools/stage_toy.py template/autosim/data
+"$AUTOSIM_EVAL_PYTHON" template/autosim/tools/stage_damped_wave.py template/autosim/data
 
 # Prepare once, then step one iteration at a time
 mkdir -p runs/r1
-autosim init --kb runs/r1/kb.sqlite --app template/autosim --datasets app_template_toy --iterations 3
+autosim init --kb runs/r1/kb.sqlite --app template/autosim --datasets damped_wave --iterations 3
 autosim iter --kb runs/r1/kb.sqlite     # iteration 1
 autosim iter --kb runs/r1/kb.sqlite     # iteration 2
 autosim iter --kb runs/r1/kb.sqlite     # iteration 3 + held-out test
@@ -54,7 +54,7 @@ Score a single standalone program on the validation split without modifying any 
 
 ```sh
 autosim evaluate --kb runs/r1/kb.sqlite --program simulation.py
-autosim evaluate --app template/autosim --datasets app_template_toy --program template/autosim/tools/reference_toy.py
+autosim evaluate --app template/autosim --datasets damped_wave --program template/autosim/tools/reference_damped_wave.py
 ```
 
 - Reads the problem from `--kb` (including goal metrics if the run has a goal) or from `--app`/`--datasets`/`--seed` (selecting `--dataset <id>`, default first).

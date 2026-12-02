@@ -1,7 +1,7 @@
 """Exact program of the template dataset, for the agent-free install check:
 
-    autosim evaluate --app <application repo>/autosim --datasets app_template_toy \
-        --program <application repo>/autosim/tools/reference_toy.py
+    autosim evaluate --app <application repo>/autosim --datasets damped_wave \
+        --program <application repo>/autosim/tools/reference_damped_wave.py
 
 It advects the last input frame and damps it, so it reproduces the data up to the sampling of the
 grid. It lives in `tools/`, which the seed does not read, so no run gives it to the agent; an

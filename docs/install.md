@@ -209,9 +209,9 @@ To verify evaluation and a full search loop without calling any LLM provider, us
 
 ```sh
 node dist/cli/index.js example copy /tmp/autosim-template
-"$AUTOSIM_EVAL_PYTHON" /tmp/autosim-template/autosim/tools/stage_toy.py /tmp/autosim-template/autosim/data
-node dist/cli/index.js evaluate --app /tmp/autosim-template/autosim --datasets app_template_toy \
-  --program /tmp/autosim-template/autosim/tools/reference_toy.py
-node dist/cli/index.js run --app /tmp/autosim-template/autosim --datasets app_template_toy \
+"$AUTOSIM_EVAL_PYTHON" /tmp/autosim-template/autosim/tools/stage_damped_wave.py /tmp/autosim-template/autosim/data
+node dist/cli/index.js evaluate --app /tmp/autosim-template/autosim --datasets damped_wave \
+  --program /tmp/autosim-template/autosim/tools/reference_damped_wave.py
+node dist/cli/index.js run --app /tmp/autosim-template/autosim --datasets damped_wave \
   --agent /tmp/autosim-template/agents/persistence-agent.cjs --iterations 2 --kb /tmp/autosim-check/kb.sqlite
 ```

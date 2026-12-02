@@ -1,4 +1,4 @@
-"""Problem metrics of the template dataset: one function per metric of `toy.json`,
+"""Problem metrics of the damped-wave dataset: one function per metric of `damped_wave.json`,
 f(pred, truth, sample, profile), called by the evaluator once per validation window with the
 prediction and the target as float64 arrays `[steps, *spatial, field]` (docs/applications.md). The
 evaluator takes the mean over the windows; a None is left out of the mean.

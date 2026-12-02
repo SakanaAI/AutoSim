@@ -43,8 +43,8 @@ are excluded from `npm run typecheck`. Node 22.13 or newer is required (the KB u
 ## Local development
 
 - The hermetic `rotation` dataset (built into `py/seed_kb.py`, no data files) is the fastest case for
-  loop, gate and agent-wiring changes. `examples/application-template/` is a toy application with
-  data, loaded with `--app`; its exact program `autosim/tools/reference_toy.py` is never given to
+  loop, gate and agent-wiring changes. `examples/damped-wave/` is a small starter application (a damped travelling wave) with
+  data, loaded with `--app`; its exact program `autosim/tools/reference_damped_wave.py` is never given to
   the agent and serves the install check. `examples/plankton-patches/` generates a synthetic
   two-field dataset at staging time; its generating model `autosim/tools/reference_plankton.py` is
   never given to the agent. `examples/turbulent-radiative-layer-2d/` is a paper dataset of The Well
@@ -121,7 +121,7 @@ py/
   autosim_viz/          Marimo analysis interface, notebook, and data loaders
   tests/                tests of the registry, the seed and the application loader
 adapters/headless.sh    the agent adapter (every agent through the headless CLI)
-examples/               the example applications (toy template, plankton patches, turbulent
+examples/               the example applications (damped-wave starter, plankton patches, turbulent
                         radiative layer) and a scripted example agent
 fixtures/               run-view and fit-detection fixtures shared by both planes
 skills/                 bundled Agent Skills installed via `autosim skills install`

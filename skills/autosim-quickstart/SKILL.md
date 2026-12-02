@@ -1,6 +1,6 @@
 ---
 name: autosim-quickstart
-description: Install, verify, and run AutoSim built-in examples (toy install check, plankton-patches, turbulent-radiative-layer-2d). Use when installing AutoSim, running autosim setup or autosim doctor, testing an installation, or trying an AutoSim example.
+description: Install, verify, and run AutoSim built-in examples (damped-wave install check, plankton-patches, turbulent-radiative-layer-2d). Use when installing AutoSim, running autosim setup or autosim doctor, testing an installation, or trying an AutoSim example.
 ---
 
 # AutoSim Quickstart and Examples
@@ -23,21 +23,21 @@ autosim doctor
 
 Optional extras (`media`, `well`, `solvers`, `julia`, `test`) can be added anytime with `autosim setup --extras <profiles>`. Ask the user which coding agent, model, and effort to use for search calls (`--agent <harness>:<model>[@<effort>]`), and verify it with `autosim doctor --agent <spec>`.
 
-## 2. Toy install check (`application-template`)
+## 2. Damped-wave install check (`damped-wave`)
 
 Copies a small synthetic wave application into a fresh directory outside the package, stages data, verifies the exact reference program (`valRmse ~1.6e-8`), and runs 2 search iterations:
 
 ```sh
 autosim example copy demo && cd demo && git init
 eval "$(autosim setup --show)"
-"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_toy.py autosim/data
+"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_damped_wave.py autosim/data
 autosim doctor --app autosim
 
-# Optional no-agent check of the evaluator (do not show reference_toy.py to the search agent)
-autosim evaluate --app autosim --datasets app_template_toy --program autosim/tools/reference_toy.py
+# Optional no-agent check of the evaluator (do not show reference_damped_wave.py to the search agent)
+autosim evaluate --app autosim --datasets damped_wave --program autosim/tools/reference_damped_wave.py
 
 # 2-iteration search into a fresh run directory outside demo/
-autosim run --app autosim --datasets app_template_toy \
+autosim run --app autosim --datasets damped_wave \
   --agent <harness>:<model> --iterations 2 --kb ../runs/demo/kb.sqlite
 ```
 
@@ -71,7 +71,7 @@ Follow the printed commands (keep `../the_well` outside the `trl2d` repository a
 
 ```sh
 autosim viz ui ../runs/demo
-autosim simulation best --dataset app_template_toy --kb ../runs/demo
+autosim simulation best --dataset damped_wave --kb ../runs/demo
 ```
 
 Read `../runs/demo/summary.md` to summarize validation RMSE, held-out test status, and the winning program for the user.

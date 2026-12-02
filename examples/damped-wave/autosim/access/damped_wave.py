@@ -1,5 +1,5 @@
-# Access file of the template dataset `app_template_toy`. Trusted evaluator code: it reads the HDF5
-# files that `tools/stage_toy.py` writes, with h5py only, and cuts the windows of each split. The
+# Access file of the template dataset `damped_wave`. Trusted evaluator code: it reads the HDF5
+# files that `tools/stage_damped_wave.py` writes, with h5py only, and cuts the windows of each split. The
 # seed generator prepends DATASET_ID, DATA_ROOT, FIELD_NAMES, STATIC_FIELD_NAMES, N_STEPS_INPUT,
 # HORIZON and OOD_HORIZON.
 #
@@ -14,11 +14,11 @@ import numpy as np
 
 def _split_file(split):
     if not DATA_ROOT:  # noqa: F821
-        raise RuntimeError(f"{DATASET_ID}: no data root; stage the data with tools/stage_toy.py "  # noqa: F821
-                           "and set APP_TEMPLATE_DATA_ROOT, or stage into <application>/data")
+        raise RuntimeError(f"{DATASET_ID}: no data root; stage the data with tools/stage_damped_wave.py "  # noqa: F821
+                           "and set DAMPED_WAVE_DATA_ROOT, or stage into <application>/data")
     path = os.path.join(DATA_ROOT, DATASET_ID, "data", "valid", f"{split}.hdf5")  # noqa: F821
     if not os.path.isfile(path):
-        raise RuntimeError(f"{DATASET_ID}: {path} is missing; run tools/stage_toy.py {DATA_ROOT}")  # noqa: F821
+        raise RuntimeError(f"{DATASET_ID}: {path} is missing; run tools/stage_damped_wave.py {DATA_ROOT}")  # noqa: F821
     return path
 
 

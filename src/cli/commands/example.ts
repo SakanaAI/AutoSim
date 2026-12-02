@@ -10,7 +10,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { packageRoot } from "../../util/pythonPlane.js";
 
 export const EXAMPLE_GITIGNORE =
-  "# Staged data (tools/stage_toy.py): hidden from agents and candidates, not part of the repository.\nautosim/data/\n";
+  "# Staged data (tools/stage_damped_wave.py): hidden from agents and candidates, not part of the repository.\nautosim/data/\n";
 
 interface Example {
   /** The `.gitignore` the copy receives. */
@@ -21,15 +21,15 @@ interface Example {
 
 /** The example applications of the package, by directory name under `examples/`. */
 export const EXAMPLES: Record<string, Example> = {
-  // A toy dataset that `autosim setup` alone runs: the install check and the skeleton to edit.
-  "application-template": {
+  // A damped travelling wave that `autosim setup` alone runs: the install check and the skeleton to edit.
+  "damped-wave": {
     gitignore: EXAMPLE_GITIGNORE,
     next: [
       'eval "$(autosim setup --show)"',
-      '"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_toy.py autosim/data',
+      '"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_damped_wave.py autosim/data',
       "autosim doctor --app autosim",
-      "autosim evaluate --app autosim --datasets app_template_toy --program autosim/tools/reference_toy.py",
-      "autosim run --app autosim --datasets app_template_toy --agent ./agents/persistence-agent.cjs --iterations 2 --kb ../runs/check/kb.sqlite",
+      "autosim evaluate --app autosim --datasets damped_wave --program autosim/tools/reference_damped_wave.py",
+      "autosim run --app autosim --datasets damped_wave --agent ./agents/persistence-agent.cjs --iterations 2 --kb ../runs/check/kb.sqlite",
     ],
   },
   // A synthetic two-field dataset generated at staging time (no data in the package), whose
@@ -61,7 +61,7 @@ export const EXAMPLES: Record<string, Example> = {
   },
 };
 
-export const DEFAULT_EXAMPLE = "application-template";
+export const DEFAULT_EXAMPLE = "damped-wave";
 
 function exampleOf(name: string): Example {
   const example = EXAMPLES[name];
