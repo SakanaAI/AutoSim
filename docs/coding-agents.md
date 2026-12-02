@@ -12,7 +12,7 @@ AutoSim runs all supported agents through [`@roberttlange/headless`](https://git
 | [Codex CLI](https://developers.openai.com/codex/cli) | `codex` | `npm install -g @openai/codex` | `codex login`, or set `OPENAI_API_KEY` |
 | [Gemini CLI](https://geminicli.com/docs/) | `gemini` | `npm install -g @google/gemini-cli` | Run `gemini` once, or set `GEMINI_API_KEY` |
 | [OpenCode](https://opencode.ai/docs/) | `opencode` | `npm install -g opencode-ai` | `opencode auth login` |
-| [Pi](https://github.com/badlogic/pi-mono) | `pi` | `npm install -g @mariozechner/pi-coding-agent` | Set your provider's API key (`pi --help`) |
+| [Pi](https://github.com/earendil-works/pi) | `pi` | `npm install -g @earendil-works/pi-coding-agent` | Set your provider's API key (`pi --help`) |
 | [Cursor CLI](https://cursor.com/docs/cli/headless) | `cursor` | `curl https://cursor.com/install -fsS \| bash` | See Cursor CLI docs |
 
 Run `autosim doctor` (or `autosim doctor --agent <spec>`) to verify that AutoSim can find and invoke your agent.
@@ -107,6 +107,41 @@ Any harness that supports an OpenAI-compatible endpoint (OpenCode, Pi, Codex CLI
 ```
 
 Then run with `--agent opencode:ollama/qwen3-coder:30b`. Use a model with at least a 128k context window: prompts grow to tens of thousands of tokens as versions accumulate.
+
+### Pi with a vLLM server
+
+Serve the model with tool calling enabled. Both models below fit on one 80 GB GPU:
+
+```sh
+vllm serve Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8 --served-model-name qwen3-coder-30b \
+  --max-model-len 131072 --enable-auto-tool-choice --tool-call-parser qwen3_coder
+vllm serve openai/gpt-oss-120b --served-model-name gpt-oss-120b \
+  --max-model-len 131072 --enable-auto-tool-choice --tool-call-parser openai --reasoning-parser openai_gptoss
+```
+
+Add the server to Pi's `models.json` in `~/.pi/agent/` (or in `$PI_CODING_AGENT_DIR`, which AutoSim forwards to every call). Mark a reasoning model with `reasoning` and `compat` so that Pi sends the effort:
+
+```json
+{
+  "providers": {
+    "vllm": {
+      "baseUrl": "http://127.0.0.1:8000/v1",
+      "api": "openai-completions",
+      "apiKey": "local",
+      "models": [
+        { "id": "qwen3-coder-30b", "contextWindow": 131072, "maxTokens": 16384 },
+        { "id": "gpt-oss-120b", "contextWindow": 131072, "maxTokens": 32768, "reasoning": true,
+          "compat": { "supportsReasoningEffort": true, "thinkingFormat": "openai" } }
+      ]
+    }
+  }
+}
+```
+
+Then run with `--agent pi:vllm/qwen3-coder-30b` or `--agent pi:vllm/gpt-oss-120b@high`, and check the setup with `autosim doctor --agent <spec>` and a 1-iteration run.
+
+- Coding agents stream their requests, so the server must parse tool calls in streamed responses. Qwen3-Coder often omits the opening `<tool_call>` tag when it writes text before a tool call. The streaming parsers of vLLM 0.11.0 drop such calls (the agent then writes no files), and vLLM 0.34.0 parses them. These recipes were tested with vLLM 0.34.0 and Pi 1.7.0.
+- Pi, OpenCode and Cursor CLI receive the prompt as one command-line argument. The adapter stops a call whose prompt exceeds 120,000 bytes, below the Linux limit of 131,072 bytes for one argument.
 
 ## Calls and cost
 
