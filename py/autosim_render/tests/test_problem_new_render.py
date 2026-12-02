@@ -43,7 +43,7 @@ def access_code(tmp_path, monkeypatch):
 def test_frames_of_a_problem_new_dataset(tmp_path, access_code):
     from autosim_render.frames import frames
 
-    res = frames({"datasetId": "toy_decay", "accessCode": access_code, "runCode": problem.DECAY,
+    res = frames({"datasetId": "wave_decay", "accessCode": access_code, "runCode": problem.DECAY,
                   "outDir": str(tmp_path / "frames"), "fieldNames": ["u", "v"]})
     assert res["ok"], res["message"]
     assert res["count"] >= 1 and all(os.path.exists(p) for p in res["paths"])
@@ -54,8 +54,8 @@ def test_frames_of_a_problem_new_dataset(tmp_path, access_code):
 def test_animate_of_a_problem_new_dataset(tmp_path, access_code):
     from autosim_render.animate import animate
 
-    res = animate({"datasetId": "toy_decay", "accessCode": access_code, "runCode": problem.DECAY,
-                   "outPath": str(tmp_path / "media" / "toy_decay-s001.mp4"), "fieldNames": ["u", "v"],
+    res = animate({"datasetId": "wave_decay", "accessCode": access_code, "runCode": problem.DECAY,
+                   "outPath": str(tmp_path / "media" / "wave_decay-s001.mp4"), "fieldNames": ["u", "v"],
                    "nSamples": 2})
     assert res["ok"], res["message"]
     assert res["count"] == 2 and all(os.path.exists(p) for p in res["paths"])
@@ -64,6 +64,6 @@ def test_animate_of_a_problem_new_dataset(tmp_path, access_code):
 def test_frames_without_an_access_code_say_which_loader_is_missing(tmp_path, access_code):
     from autosim_render.frames import frames
 
-    res = frames({"datasetId": "toy_decay", "runCode": problem.DECAY, "outDir": str(tmp_path / "frames")})
+    res = frames({"datasetId": "wave_decay", "runCode": problem.DECAY, "outDir": str(tmp_path / "frames")})
     assert not res["ok"]
     assert "no load_trajectory and the request carries no access code" in res["message"]

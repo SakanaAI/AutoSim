@@ -194,10 +194,10 @@ describe("run --app --previous-kb after the application files changed", () => {
     expect(same).toContain("previous_kb: definition of damped_wave");
     expect(same).toContain("unchanged; earlier versions keep their scores");
 
-    writeFileSync(join(app, "descriptions", "damped_wave.md"), "An edited statement of the toy problem.\n");
+    writeFileSync(join(app, "descriptions", "damped_wave.md"), "An edited statement of the wave problem.\n");
     mkdirSync(join(app, "goals"));
     writeFileSync(join(app, "goals", "damped_wave.json"), JSON.stringify({
-      question: "Is the toy field a rotation?", hypothesis: "u rotates at a fixed rate.", criteria: ["the phase advances linearly"],
+      question: "Is the wave field a rotation?", hypothesis: "u rotates at a fixed rate.", criteria: ["the phase advances linearly"],
     }));
     const metricsFile = join(app, "metrics", "damped_wave.json");
     const metrics = JSON.parse(readFileSync(metricsFile, "utf8")) as { metrics: { name: string }[] };
@@ -209,11 +209,11 @@ describe("run --app --previous-kb after the application files changed", () => {
     expect(out).toMatch(/previous_kb: refreshed definition of damped_wave from \S+ \(description, goal, metrics\); 1 earlier versions re-scored/);
     const kb = new KB(next);
     try {
-      expect(kb.getDataset("damped_wave")!.description?.trim()).toBe("An edited statement of the toy problem.");
+      expect(kb.getDataset("damped_wave")!.description?.trim()).toBe("An edited statement of the wave problem.");
       const sims = kb.listSimulations({ datasetId: "damped_wave" });
       expect(sims.length).toBe(1);
       expect(sims.every((s) => !("valDampedWaveCorrLast" in s.metrics))).toBe(true);
-      expect(kb.getMeta("autosim.goal.damped_wave")).toContain("Is the toy field a rotation?");
+      expect(kb.getMeta("autosim.goal.damped_wave")).toContain("Is the wave field a rotation?");
     } finally {
       kb.close();
     }

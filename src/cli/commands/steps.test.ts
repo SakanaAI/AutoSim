@@ -120,7 +120,7 @@ describe("autosim init + iter (a run executed in steps)", () => {
     const seed = (dynamics: boolean) => ({
       datasets: [{ id: "d1", description: "first" }, { id: "d2", description: "second" }],
       applications: [{ name: "app", dir: "/app", metricDefinitions: {
-        d2: { kind: "toy", metrics: [], penalties: { dynamics, variance: true } },
+        d2: { kind: "wave", metrics: [], penalties: { dynamics, variance: true } },
       } }],
     });
     writeFileSync(seedPath, JSON.stringify(seed(false)));

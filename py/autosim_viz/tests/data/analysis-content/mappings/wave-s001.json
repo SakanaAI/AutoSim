@@ -1,6 +1,6 @@
 {
   "schema": "autosim.math-code-mapping/v1",
-  "versionId": "toy-s001",
+  "versionId": "wave-s001",
   "language": "python",
   "overview": "A scalar that decays by a constant factor per step.",
   "symbols": [{"symbol": "x_n", "meaning": "state at step n", "unit": "1"}, {"symbol": "d", "meaning": "damping factor", "unit": "1"}],

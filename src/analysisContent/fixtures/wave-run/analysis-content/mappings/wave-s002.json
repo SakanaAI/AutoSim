@@ -1,6 +1,6 @@
 {
  "schema": "autosim.math-code-mapping/v1",
- "versionId": "toy-s002",
+ "versionId": "wave-s002",
  "language": "python",
  "sourceSha256": "e24d7cef1cb78f7fa70921154c2f582892555f651491b52a34042ed77d21ab70",
  "overview": "A field that decays by a factor per step that fit(train) sets, started from the last observed frame.",

@@ -1,6 +1,6 @@
 {
  "schema": "autosim.math-code-mapping/v1",
- "versionId": "toy-s001",
+ "versionId": "wave-s001",
  "language": "python",
  "sourceSha256": "90a443c865cd33723c4bb9498f4caddbc07fe0ded90de4d500af8cfe0d5dc65e",
  "overview": "A field that decays by a constant factor per step, started from the last observed frame.",

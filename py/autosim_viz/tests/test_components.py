@@ -13,11 +13,11 @@ av = pytest.importorskip("autosim_viz.components")
 @pytest.mark.parametrize("make", [make_paper_run, make_notebook_run, make_explanation_run])
 def test_components_build(tmp_path, make):
     run = open_run(make(tmp_path / "run"))
-    assert av.steps_table(run, "toy-s003") is not None
+    assert av.steps_table(run, "wave-s003") is not None
     assert av.journal_view(run) is not None
-    assert av.source_view(run, "toy-s003") is not None
-    src_a = run.source("toy-s003") or ""
-    src_b = run.source("toy-s002") or ""
+    assert av.source_view(run, "wave-s003") is not None
+    src_a = run.source("wave-s003") or ""
+    src_b = run.source("wave-s002") or ""
     assert av.diff_html(src_b, src_a, "s002", "s003") is not None
 
 
@@ -60,7 +60,7 @@ def _image_only_media(root, with_index):
             {"id": f"case-{i}", "label": label, "video": None, "preview": f"versions/{vid}/media/case-{i}.png"}
             for i, label in enumerate(("validation predictions against targets, 60 examples", "validation example 0"))
         ]
-        records.append({"versionId": vid, "simulationId": vid, "datasetId": "toy", "status": "admitted", "media": {"status": "ready", "cases": cases}})
+        records.append({"versionId": vid, "simulationId": vid, "datasetId": "wave", "status": "admitted", "media": {"status": "ready", "cases": cases}})
     conn.commit()
     conn.close()
     if with_index:
@@ -71,10 +71,10 @@ def _image_only_media(root, with_index):
 @pytest.mark.parametrize("with_index", [False, True])
 def test_image_only_cases_are_shown(tmp_path, with_index):
     run = open_run(_image_only_media(make_explanation_run(tmp_path / "run"), with_index))
-    clips = run.versions["toy-s003"].clips
+    clips = run.versions["wave-s003"].clips
     assert len(clips) == 2 and all(c.video is None and c.preview.is_file() for c in clips)
     if with_index:
         assert clips[0].label == "validation predictions against targets, 60 examples"
     assert run.availability()["media"]
-    view = aa.unified_agreement_view(run, "toy-s003", "toy-s002", case_idx=1)
+    view = aa.unified_agreement_view(run, "wave-s003", "wave-s002", case_idx=1)
     assert view is not None
