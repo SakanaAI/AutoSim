@@ -185,6 +185,27 @@ describe("adapters/headless.sh", () => {
     expect(r.stdout.trim().split("\n").at(-1)).toBe('{"input_tokens": 1000, "output_tokens": 50}');
   });
 
+  it("counts the tokens of every assistant message of a Pi attempt, not only the last", () => {
+    const end = (role: string, usage: string) =>
+      `printf '%s\\n' '{"type":"message_end","message":{"role":"${role}","content":[]${usage}}}'`;
+    const f = fixture({
+      headless: [
+        '[ "${1:-}" = --version ] && exit 0',
+        end("user", ""),
+        end("assistant", ',"usage":{"input":100,"output":10,"cacheRead":1000,"cacheWrite":0,"totalTokens":1110}'),
+        end("toolResult", ""),
+        end("assistant", ',"usage":{"input":50,"output":5,"cacheRead":1200,"cacheWrite":0,"totalTokens":1255}'),
+        PROGRAM,
+        'printf -- "--- final message ---\\ndone\\n"',
+        'printf \'{"usage":{"agent":"pi","inputTokens":50,"cacheReadTokens":1200,"cacheWriteTokens":0,"outputTokens":5,"totalTokens":1255}}\\n\'',
+      ].join("\n"),
+    });
+    const r = run(f, { AUTOSIM_INTERNAL_AGENT_HARNESS: "pi" });
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim().split("\n").at(-1)).toBe('{"input_tokens": 2350, "output_tokens": 15}');
+    expect(JSON.parse(read(join(f.wd, "headless.retry-001.usage.json"))).usage).toMatchObject({ messages: 2, inputTokens: 150 });
+  });
+
   it("passes no effort to Gemini CLI and harvests headless.retry-* logs", async () => {
     const f = fixture({ headless: FAKE_HEADLESS });
     const r = run(f, { AUTOSIM_INTERNAL_AGENT_HARNESS: "gemini", AUTOSIM_INTERNAL_AGENT_EFFORT: "high" });

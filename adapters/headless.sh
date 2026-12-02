@@ -188,6 +188,30 @@ add_usage() {
   IN_TOK=$((IN_TOK + $1)); OUT_TOK=$((OUT_TOK + $2)); HAVE_TOK=1
 }
 
+# headless --usage reports a Pi session's usage from its last assistant message only. A Pi attempt's
+# usage JSON ($2) is therefore the sum over the assistant messages of Pi's `message_end` events in
+# the attempt log ($1); a log without such events leaves it unchanged.
+pi_usage() {
+  node -e '
+    const fs = require("fs");
+    const sum = { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, totalTokens: 0 };
+    let messages = 0;
+    for (const line of fs.readFileSync(process.argv[1], "utf8").split("\n")) {
+      if (!line.includes("\"message_end\"")) continue;
+      let e;
+      try { e = JSON.parse(line); } catch { continue; }
+      const m = (e && e.type === "message_end" && e.message) || {};
+      if (m.role !== "assistant" || !m.usage) continue;
+      const n = (k) => Number.isFinite(Number(m.usage[k])) ? Number(m.usage[k]) : 0;
+      sum.inputTokens += n("input"); sum.cacheReadTokens += n("cacheRead"); sum.cacheWriteTokens += n("cacheWrite");
+      sum.outputTokens += n("output");
+      sum.totalTokens += n("totalTokens") || n("input") + n("cacheRead") + n("cacheWrite") + n("output");
+      messages += 1;
+    }
+    if (messages > 0) fs.writeFileSync(process.argv[2], JSON.stringify({ usage: { agent: "pi", messages, ...sum } }) + "\n");
+  ' "$1" "$2" 2>/dev/null || true
+}
+
 # Codex writes its reasoning to the session file under $CODEX_HOME/sessions, not to its `exec --json`
 # stdout, so a turn that reasons for minutes grows only that file. The stall clock counts its growth
 # too; the file is found by the thread id the log names first, and copied per attempt as
@@ -256,6 +280,7 @@ $PROMPT"
     awk 'f { print } /^--- final message ---$/ { f = 1 }' "$attempt_stem.log" | sed '/^{"usage":/d' > "$attempt_stem.final.md"
     [ -s "$attempt_stem.final.md" ] || rm -f "$attempt_stem.final.md"
     grep '^{"usage":' "$attempt_stem.log" | tail -n 1 > "$attempt_stem.usage.json"
+    [ "$AD_HARNESS" = pi ] && pi_usage "$attempt_stem.log" "$attempt_stem.usage.json"
     # The effort is in no agent event; this line lets the attempt record name it.
     [ -n "$EFFORT" ] && printf '{"type":"adapter","reasoning_effort":"%s"}\n' "$EFFORT" >> "$attempt_stem.log"
   fi
