@@ -149,6 +149,17 @@ Add `$AUTOSIM_EVAL_PYDIR` to `sys.path` in `tests/conftest.py` (as in `examples/
 
 ---
 
+### Staging an example by hand
+
+`autosim example copy <dir> --stage` copies an example and writes its data with the Python that `autosim setup` recorded. To stage a copy made without `--stage` (or to stage into another data root), run the example's script with that interpreter:
+
+```sh
+eval "$(autosim setup --show)"
+"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_damped_wave.py autosim/data   # plankton-patches: stage_plankton.py
+```
+
+The turbulent radiative layer example has no staging script: its data is a download (see its README).
+
 ## Custom metrics and penalties
 
 All custom metrics run on the trusted evaluator side, never inside candidate code. Metric names must start with `val` followed by an uppercase letter or `_`, and never reuse built-in names (`valRmse`, `trainRmse`, `testRmse`). Test and OOD metric values never reach the agent.

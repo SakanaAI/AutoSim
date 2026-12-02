@@ -28,17 +28,13 @@ Optional extras (`media`, `well`, `solvers`, `julia`, `test`) can be added anyti
 Copies a small synthetic wave application into a fresh directory outside the package, stages data, verifies the exact reference program (`valRmse ~1.6e-8`), and runs 2 search iterations:
 
 ```sh
-autosim example copy demo && cd demo && git init
-eval "$(autosim setup --show)"
-"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_damped_wave.py autosim/data
-autosim doctor --app autosim
+autosim example copy first-run --stage && cd first-run
 
 # Optional no-agent check of the evaluator (do not show reference_damped_wave.py to the search agent)
 autosim evaluate --app autosim --datasets damped_wave --program autosim/tools/reference_damped_wave.py
 
-# 2-iteration search into a fresh run directory outside demo/
-autosim run --app autosim --datasets damped_wave \
-  --agent <harness>:<model> --iterations 2 --kb ../runs/demo/kb.sqlite
+# 2-iteration search into a fresh run directory outside first-run/ (use the agent the user chose, for example claude)
+autosim run --app autosim --datasets damped_wave --agent claude --iterations 2 --kb ../runs/first/kb.sqlite
 ```
 
 For a no-provider smoke test of the pipeline, pass `--agent ./agents/persistence-agent.cjs`.
@@ -48,13 +44,8 @@ For a no-provider smoke test of the pipeline, pass `--agent ./agents/persistence
 A two-field prey-grazer system on a 48 x 48 periodic grid whose generating model stays hidden from the search agent (`stage_plankton.py` generates data in 20 to 30 s):
 
 ```sh
-autosim example copy plankton --example plankton-patches && cd plankton && git init
-eval "$(autosim setup --show)"
-"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_plankton.py autosim/data
-autosim doctor --app autosim
-
-autosim run --app autosim --datasets plankton_patches \
-  --agent <harness>:<model> --iterations 5 --kb ../runs/plankton-1/kb.sqlite
+autosim example copy plankton --example plankton-patches --stage && cd plankton
+autosim run --app autosim --datasets plankton_patches --agent claude --iterations 5 --kb ../runs/plankton-1/kb.sqlite
 ```
 
 ## 4. Paper benchmark example (`turbulent-radiative-layer-2d`)

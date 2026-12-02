@@ -20,18 +20,11 @@ The model that generated the data combines several mechanisms. The agent receive
 ## Setup and run
 
 ```sh
-autosim example copy plankton --example plankton-patches && cd plankton
-git init
-eval "$(autosim setup --show)"
+# 1. Copy the application, then generate and stage the data into autosim/data/ (Git-ignored, hidden from agents and candidates)
+autosim example copy plankton --example plankton-patches --stage && cd plankton
 
-# 1. Generate and stage the data into autosim/data/ (Git-ignored, hidden from agents and candidates)
-"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_plankton.py autosim/data
-
-# 2. Verify the application
-autosim doctor --app autosim
-
-# 3. Run a 5-iteration search with your coding agent
-autosim run --app autosim --datasets plankton_patches --iterations 5 --kb ../runs/plankton-1/kb.sqlite
+# 2. Run a 5-iteration search with your coding agent
+autosim run --app autosim --datasets plankton_patches --agent claude --iterations 5 --kb ../runs/plankton-1/kb.sqlite
 ```
 
 Set `PLANKTON_DATA_ROOT` to stage the data in a different directory, and export it for every command.

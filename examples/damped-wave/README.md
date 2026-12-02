@@ -5,19 +5,14 @@ A minimal application directory for AutoSim ([applications guide](https://github
 ## Quick run
 
 ```sh
-autosim example copy my-application && cd my-application
-git init
-eval "$(autosim setup --show)"
+# 1. Copy the application and stage its data into autosim/data/ (Git-ignored, hidden from agents and candidates)
+autosim example copy my-application --stage && cd my-application
 
-# 1. Stage the damped-wave data into autosim/data/ (Git-ignored, hidden from agents and candidates)
-"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_damped_wave.py autosim/data
-
-# 2. Verify the application and score the exact reference program (val RMSE ~1.6e-8)
-autosim doctor --app autosim
+# 2. Score the exact reference program (val RMSE ~1.6e-8)
 autosim evaluate --app autosim --datasets damped_wave --program autosim/tools/reference_damped_wave.py
 
 # 3. Run a 2-iteration search with your coding agent
-autosim run --app autosim --datasets damped_wave --iterations 2 --kb ../runs/first/kb.sqlite
+autosim run --app autosim --datasets damped_wave --agent claude --iterations 2 --kb ../runs/first/kb.sqlite
 ```
 
 ### Agent-free check and contract tests
@@ -31,7 +26,7 @@ autosim run --app autosim --datasets damped_wave --agent ./agents/persistence-ag
 "$AUTOSIM_EVAL_PYTHON" -m pytest autosim/tests -q
 ```
 
-Set `DAMPED_WAVE_DATA_ROOT` to store staged data in a different directory, and export it for every command above.
+Set `DAMPED_WAVE_DATA_ROOT` to store staged data in a different directory, and export it for every command above. To stage by hand instead of `--stage`, see "Staging an example by hand" in [docs/applications.md](https://github.com/SakanaAI/AutoSim/blob/main/docs/applications.md).
 
 ## Layout
 

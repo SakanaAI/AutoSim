@@ -38,14 +38,12 @@ Open your coding agent in a working folder and tell it what you want to do in pl
 **Or check the install from the shell** (the damped-wave example, about 3 minutes, `--agent` is `claude`, `codex`, `gemini`, `opencode`, `pi` or `cursor`):
 
 ```sh
-autosim example copy first-run && cd first-run
-eval "$(autosim setup --show)"
-"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_damped_wave.py autosim/data
-autosim evaluate --app autosim --datasets damped_wave --program autosim/tools/reference_damped_wave.py   # val RMSE about 1.6e-8
+autosim example copy first-run --stage && cd first-run
+autosim evaluate --app autosim --datasets damped_wave --program autosim/tools/reference_damped_wave.py
 autosim run --app autosim --datasets damped_wave --agent claude --iterations 2 --kb ../runs/first/kb.sqlite
 ```
 
-After two iterations a val RMSE above the persistence baseline is normal; the check shows that the agent, the evaluator and the run bundle (`../runs/first/summary.md`) work.
+`evaluate` should print a val RMSE of about 1.6e-8 for the exact reference program. After two iterations a val RMSE above the persistence baseline is normal; the check shows that the agent, the evaluator and the run bundle (`../runs/first/summary.md`) work.
 
 <details>
 <summary>Using an agent without skills support (click to expand)</summary>

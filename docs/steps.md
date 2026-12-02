@@ -4,9 +4,7 @@
 
 ```sh
 # Copy and stage the damped-wave example
-autosim example copy template
-eval "$(autosim setup --show)"
-"$AUTOSIM_EVAL_PYTHON" template/autosim/tools/stage_damped_wave.py template/autosim/data
+autosim example copy template --stage
 
 # Prepare once, then step one iteration at a time
 mkdir -p runs/r1
