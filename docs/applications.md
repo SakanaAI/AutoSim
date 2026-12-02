@@ -192,7 +192,29 @@ This checks truth-vs-truth, persistence, and frozen predictions for finiteness, 
 
 ### Selection objective
 
-By default, AutoSim ranks admitted versions by validation RMSE. To rank by a domain metric instead, define `objective(values)` in `metrics/<kind>.py` returning `(score, note)` (lower is better; missing/None scores get sentinel `1e6`). RMSE stays recorded for every candidate. The reported version still applies the dynamics gate and code-copy check unless `penalties.dynamics` is `false` ([docs/design.md](design.md)).
+AutoSim has no single scalar reward that the agent optimizes directly, and **the agent never sees the `objective(values)` score**. A domain metric affects a run in three distinct ways:
+
+1. **The agent reads the metric values in all three calls:** the selection call lists the best value of each metric and which version achieved it; the modification call shows the parent version's validation metrics; the write-up call compares the new version with its parent, metric by metric (each displayed with its title, unit, and direction).
+2. **The goal steers the search:** the scientific goal (`goals/<id>.json`) is shown to every agent call. To steer the search toward a domain metric, **name the metric (its key and title) in the goal's `criteria`** so the agent prioritizes it when picking parents and proposing modifications.
+3. **`objective(values)` chooses the reported version:** by default, AutoSim reports the admitted version with the lowest validation RMSE. Defining `objective(values)` in `metrics/<kind>.py` returning `(score, note)` (lower is better; missing or `None` scores get sentinel `1e6`) changes which version is reported in `summary.md`, evaluated on the held-out test split, and returned by `autosim simulation best`. Validation RMSE remains recorded for every candidate, and the reported version still applies the dynamics gate and code-copy check unless `penalties.dynamics` is `false` ([docs/design.md](design.md)).
+
+Keep two limits of `objective(values)` in mind:
+
+- **`values` contains only the problem's own metrics, never `valRmse`.** To choose the reported version by combining accuracy with a domain metric, add an RMSE function to `metrics/<kind>.py`, register it in `metrics/<kind>.json` (or `draft.json`), and combine both in `objective(values)`:
+
+  ```python
+  def rmse(pred, truth, sample, profile):
+      return float(np.sqrt(np.mean((pred - truth) ** 2)))
+
+  def objective(values):
+      r, a = values.get("valMyRmse"), values.get("valArmLengthError")
+      if r is None or a is None:
+          return None, "undefined"
+      return r * (1.0 + 10.0 * a), "RMSE times (1 + 10 x arm length error)"
+  ```
+
+  A custom function like `valMyRmse` pools all steps and windows, so its value can differ slightly from the per-step averaged `valRmse`.
+- **A metric satisfied by a trivial program wins when it alone chooses.** For example, a pendulum held still keeps its arm lengths exact, and an all-zero prediction has zero negative densities. Use physical-constraint or invariant metrics in `objective(values)` only in combination with an accuracy metric.
 
 ### Full domain metric hook (`metrics/<kind>.py`)
 

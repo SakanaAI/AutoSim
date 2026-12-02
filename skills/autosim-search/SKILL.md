@@ -46,7 +46,7 @@ Pause and ask whether to refine live application files (`descriptions/<id>.md`, 
 
 ## 4. Launch the full search
 
-Ask how many iterations (`N`) to run (each iteration makes up to 3 agent calls: selection, modification, write-up):
+Ask how many iterations (`N`) to run (each iteration makes up to 3 agent calls: selection, modification, write-up; on real datasets with Claude Opus 5.5 at effort `high`, expect 1.3 to 1.8 M tokens, ~90% cached, and 10 to 15 minutes per iteration). Remind the user to check subscription usage limits (`/usage` in Claude Code, `/status` in Codex CLI) and recommend starting with 2 or 3 iterations per cycle, then iterating with `--previous-kb`:
 - To build on the versions of `runs/smoke`, continue it with `--previous-kb` and a new `--kb`, whether or not the application files changed since:
   ```sh
   autosim run --app <project>/autosim --datasets <id> --previous-kb runs/smoke \

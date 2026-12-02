@@ -45,8 +45,8 @@ Key split and extension rules:
 - `split.rule`: `"trajectory"`, `"group"` (`"by": "<array>"`), `"block"` (`"gap": <frames>`), or `"column"` (`"by": "<array>"` with values `train`, `val`, `test`, `ood`, or `none`).
 - Cross-split identical windows are blocked by default (`"allowDuplicates": true` overrides only if explicitly intended).
 - Validation-only dataset: set `"fractions": { "val": 0.25, "test": 0 }` (or omit `test` labels in a `column` split).
-- Optional `goal`: `{ "question": "...", "hypothesis": "...", "criteria": ["..."] }`.
-- Optional `metrics`: `{ "file": "metrics.py", "functions": [{ "name": "valMyMetric", "function": "my_metric", "direction": "lower", "unit": "...", "description": "..." }] }`. Each function has signature `fn(pred, truth, sample, profile) -> float | None`; optional `objective(values) -> (score, note)` overrides RMSE for choosing the reported version.
+- Optional `goal`: `{ "question": "...", "hypothesis": "...", "criteria": ["..."] }`. To steer the search toward a custom metric, name that metric (key and title) in `criteria`; the agent reads the goal and metric values in all three calls and never sees `objective(values)`.
+- Optional `metrics`: `{ "file": "metrics.py", "functions": [{ "name": "valMyMetric", "function": "my_metric", "direction": "lower", "unit": "...", "description": "..." }] }`. Each function has signature `fn(pred, truth, sample, profile) -> float | None`. Optional `objective(values) -> (score, note)` changes only which version is reported (not what the agent optimizes); `values` holds only the problem's own metrics (not `valRmse`), so combine accuracy with constraint metrics (for example by adding a custom RMSE function) to prevent trivial programs from winning.
 
 ## 4. Scaffold, verify, and isolate raw data
 

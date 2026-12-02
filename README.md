@@ -1,9 +1,6 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.png">
-    <img alt="AutoSim" src="docs/assets/banner-light.png" width="460">
-  </picture>
+  <img src="docs/assets/banner-light.png#gh-light-mode-only" alt="AutoSim" width="460">
+  <img src="docs/assets/banner-dark.png#gh-dark-mode-only" alt="AutoSim" width="460">
 </p>
 
 AutoSim discovers executable Python or Julia simulation models from scientific trajectory data. You bring measurements or simulation trajectories and describe the physical question; AutoSim runs an iterative search using your own coding agent (Claude Code, Codex CLI, Gemini CLI, OpenCode, Pi, or Cursor CLI), evaluates every proposed simulator against held-out trajectories in a trusted evaluator, and saves every version, metric, and write-up in a local knowledge base.
@@ -64,6 +61,20 @@ autosim viz ui runs/first --edit   # editable Marimo notebook and Python workben
 
 From the terminal, read `runs/first/summary.md` (best version, validation and explicit held-out test status beside persistence, and write-up) or run `autosim simulation best --dataset <id> --kb runs/first`.
 
+## The insight loop
+
+AutoSim works best in short cycles:
+
+1. **Run** 2 or 3 iterations.
+2. **Inspect** candidate models, rollouts, equations, and metrics in `autosim viz ui runs/first`.
+3. **Refine** the problem's goal, custom metrics, or description (`goals/`, `metrics/`, `descriptions/`) based on what failed or what you want to test next. To steer the search toward a domain metric, name it in the goal criteria; `objective(values)` only picks which version is reported ([Selection objective](docs/applications.md#selection-objective)).
+4. **Continue** from the prior versions with `--previous-kb` and a fresh `--kb`. AutoSim picks up your edited description, goal, and metrics, and re-scores earlier versions on CPU when metrics or the goal changed ([Continuing a run](docs/run-options.md#continuing-a-run)):
+
+```sh
+autosim run --app my-project/autosim --datasets my_problem \
+  --previous-kb runs/first --iterations 3 --kb runs/second/kb.sqlite
+```
+
 ## Documentation
 
 **Getting started**
@@ -97,7 +108,7 @@ Every program that runs and returns the expected shape is stored in the local SQ
 
 ## Coding agents
 
-AutoSim brings no built-in LLM. It invokes an installed coding agent you have already authenticated: **Claude Code** (`claude`), **Codex CLI** (`codex`), **Gemini CLI** (`gemini`), **OpenCode** (`opencode`), **Pi** (`pi`), **Cursor CLI** (`cursor`), or a local model via Ollama or vLLM. Name the agent explicitly with `--agent <harness>[:<model>][@<effort>]` (for example `--agent claude:claude-opus-5-5@high` or `--agent codex:gpt-5.5`), save it in `agent.yaml`, or let AutoSim inherit the coding agent session that launched it. Expect up to 3 agent calls per iteration; see [docs/coding-agents.md](docs/coding-agents.md) for setup, cost notes, and custom adapters.
+AutoSim brings no built-in LLM. It invokes an installed coding agent you have already authenticated: **Claude Code** (`claude`), **Codex CLI** (`codex`), **Gemini CLI** (`gemini`), **OpenCode** (`opencode`), **Pi** (`pi`), **Cursor CLI** (`cursor`), or a local model via Ollama or vLLM. Name the agent explicitly with `--agent <harness>[:<model>][@<effort>]` (for example `--agent claude:claude-opus-5-5@high` or `--agent codex:gpt-5.5`), save it in `agent.yaml`, or let AutoSim inherit the coding agent session that launched it. Expect up to 3 agent calls per iteration: on real datasets with Claude Opus 5.5 at effort `high`, each iteration uses about 1.3 to 1.8 M tokens (about 90% cached) and takes 10 to 15 minutes. Start with 2 or 3 iterations per run and check subscription usage limits (`/usage` in Claude Code, `/status` in Codex CLI); see [docs/coding-agents.md](docs/coding-agents.md) for setup, cost notes, and custom adapters.
 
 ## Safety
 

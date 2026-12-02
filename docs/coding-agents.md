@@ -153,9 +153,9 @@ Each iteration runs up to three calls per dataset (about `3N` calls for `--itera
 | Modification | Iterations `1..N` | Writes `simulation.py` (or `simulation.jl`) and `proposal.json` |
 | Write-up | Iterations `1..N` | Summarizes what the attempt changed and what evaluation showed |
 
-- **Measured cost:** On small 1D problems with Claude Opus 5.5 at effort `xhigh`, one iteration used ~0.85 M tokens (mostly cached input). Costs scale with archive size and program length; choose a smaller model or lower effort to reduce spend.
+- **Measured time and tokens:** On real scientific datasets with Claude Opus 5.5 at effort `high`, one iteration used 1.3 to 1.8 M tokens (about 90% cached input) and took 10 to 15 minutes. On small 1D synthetic problems with Claude Opus 5.5 at effort `xhigh`, one iteration used ~0.85 M tokens (mostly cached input). Costs scale with archive size and program length; choose a smaller model or lower effort to reduce spend.
 - **Retries and repair:** A failed preflight check triggers at most one repair round. Stalled or empty attempts are retried within the call time budget. Exact counts appear in `call_usage.jsonl` and `metrics.json` (`tokensByCall`).
-- **Usage limits:** If your provider refuses a call due to a quota limit, AutoSim exits immediately with code `75` and prints the exact continuation command.
+- **Usage limits and pacing:** Subscription plans enforce weekly or rolling usage limits in addition to per-window rate limits. Check your remaining allowance before launching a run (`/usage` in Claude Code, `/status` in Codex CLI), and start with 2 or 3 iterations per run so you can inspect results and continue with `--previous-kb` as needed. If your provider refuses a call due to a quota limit, AutoSim exits immediately with code `75` and prints the exact continuation command.
 
 ## Writing your own adapter (advanced)
 
