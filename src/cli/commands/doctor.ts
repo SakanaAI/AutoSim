@@ -11,7 +11,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 
 import { AgentResolutionError, describeAgentLine, resolveRunAgents } from "../../agents/resolve.js";
 import { headlessBinary } from "../../agents/spec.js";
@@ -153,30 +153,76 @@ function nodeChecks(): Check[] {
   return checks;
 }
 
+type Triple = [number, number, number];
+const cmpTriple = (a: Triple, b: Triple): number => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+/** Whether `version` (for example `v22.18.0`) satisfies an `engines.node` range. The grammar is the
+ *  part of semver that `engines` fields use: comparators `>=`, `>`, `<=`, `<` and `^` joined by spaces
+ *  (and), alternatives joined by `||` (or). `>`, `<=` need a full version; anything else (`~`, `x`,
+ *  `*`, hyphen ranges, bare versions) throws, so a range this check cannot read is reported and never
+ *  guessed. */
+export function nodeSatisfies(version: string, range: string): boolean {
+  const have = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  if (!have) throw new Error(`cannot read the Node version '${version.trim()}'`);
+  const v: Triple = [Number(have[1]), Number(have[2]), Number(have[3])];
+  return range.split("||").some((alternative) => alternative.trim().split(/\s+/).every((token) => {
+    const m = /^(>=|>|<=|<|\^)(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(token);
+    if (!m) throw new Error(`unsupported engines.node syntax '${token}' in '${range}'`);
+    const op = m[1]!;
+    const given = m.slice(2, 5).filter((x) => x !== undefined).length;
+    if ((op === ">" || op === "<=") && given < 3) throw new Error(`engines.node '${token}' needs a full version`);
+    const t: Triple = [Number(m[2]), Number(m[3] ?? 0), Number(m[4] ?? 0)];
+    switch (op) {
+      case ">=": return cmpTriple(v, t) >= 0;
+      case ">": return cmpTriple(v, t) > 0;
+      case "<=": return cmpTriple(v, t) <= 0;
+      case "<": return cmpTriple(v, t) < 0;
+      default: return cmpTriple(v, t) >= 0 && cmpTriple(v, t[0] > 0 ? [t[0] + 1, 0, 0] : [0, t[1] + 1, 0]) < 0;
+    }
+  }));
+}
+
+/** The `engines.node` of the headless package that `headlessBin` belongs to: the nearest
+ *  `package.json` named `@roberttlange/headless` above the binary's real path (the bundled copy, a
+ *  copy named by `AUTOSIM_HEADLESS_BIN`, or one on PATH). Null: the package declares none. */
+export function headlessEngines(headlessBin: string): string | null {
+  for (let dir = dirname(realpathSync(headlessBin)); dir !== dirname(dir); dir = dirname(dir)) {
+    const file = join(dir, "package.json");
+    if (!existsSync(file)) continue;
+    const pkg = JSON.parse(readFileSync(file, "utf8")) as { name?: string; engines?: { node?: string } };
+    if (pkg.name === "@roberttlange/headless") return pkg.engines?.node ?? null;
+  }
+  throw new Error(`no @roberttlange/headless package.json above ${headlessBin}`);
+}
+
 /** The Node a headless call would start: the headless CLI begins with `#!/usr/bin/env node`, so the
  *  `node` first on the PATH of the run (which can differ from the Node running AutoSim, for example
- *  after a version manager switched) must meet the `engines.node` of the headless package. */
-export function headlessNodeCheck(env: NodeJS.ProcessEnv): Check {
+ *  after a version manager switched) must meet the `engines.node` of the headless package. The probe
+ *  runs in the run's whole environment (version managers select a Node by variables), without
+ *  `NODE_OPTIONS`, and times out so that a wedged shim cannot hang `doctor`. */
+export function headlessNodeCheck(env: NodeJS.ProcessEnv, headlessBin: string, engines?: string | null): Check {
   const name = "headless node";
-  let engines: string | undefined;
+  let range: string | null;
   try {
-    const pkgPath = createRequire(import.meta.url).resolve("@roberttlange/headless/package.json");
-    engines = (JSON.parse(readFileSync(pkgPath, "utf8")) as { engines?: { node?: string } }).engines?.node;
+    range = engines === undefined ? headlessEngines(headlessBin) : engines;
   } catch (e) {
-    return { name, status: "fail", detail: `cannot read the headless package: ${(e as Error).message}; reinstall AutoSim` };
+    return { name, status: "fail", detail: `cannot read the headless package of ${headlessBin}: ${(e as Error).message}` };
   }
-  const need = /(\d+)(?:\.(\d+))?/.exec(engines ?? "");
-  if (!need) return { name, status: "fail", detail: `the headless package names no Node version (engines.node: ${engines ?? "absent"})` };
-  const [needMaj, needMin = 0] = [Number(need[1]), Number(need[2] ?? 0)];
-  const r = spawnSync("node", ["--version"], { encoding: "utf8", env: { PATH: env.PATH ?? "", HOME: env.HOME ?? "" } });
-  const have = r.status === 0 ? /^v(\d+)\.(\d+)/.exec(r.stdout.trim()) : null;
-  if (!have) return { name, status: "fail", detail: "no working `node` on PATH; the headless CLI starts with `#!/usr/bin/env node`" };
-  const [maj, min] = [Number(have[1]), Number(have[2])];
-  const ok = maj > needMaj || (maj === needMaj && min >= needMin);
-  const shown = r.stdout.trim();
-  return ok
-    ? { name, status: "pass", detail: `${shown} on PATH meets the headless CLI (node ${engines})` }
-    : { name, status: "fail", detail: `${shown} on PATH is older than the headless CLI needs (node ${engines}); put a newer Node first on PATH` };
+  if (range === null) return { name, status: "info", detail: "the headless package declares no Node requirement" };
+  const { NODE_OPTIONS: _dropped, ...probeEnv } = env;
+  const r = spawnSync("node", ["--version"], { encoding: "utf8", env: probeEnv, timeout: 5000 });
+  const shown = r.status === 0 ? r.stdout.trim() : "";
+  if (!shown) {
+    const why = r.error?.message ?? (r.stderr?.trim() || `exit ${r.status}`);
+    return { name, status: "fail", detail: `no working \`node\` on PATH (${why}); the headless CLI starts with \`#!/usr/bin/env node\`` };
+  }
+  try {
+    return nodeSatisfies(shown, range)
+      ? { name, status: "pass", detail: `${shown} on PATH meets the headless CLI (node ${range})` }
+      : { name, status: "fail", detail: `${shown} on PATH does not meet the headless CLI (node ${range}); put a suitable Node first on PATH` };
+  } catch (e) {
+    return { name, status: "fail", detail: (e as Error).message };
+  }
 }
 
 /** Run the checks and return them; `env` is the environment the commands of a run would see. */
@@ -291,7 +337,7 @@ export function doctor(o: DoctorOptions, env: NodeJS.ProcessEnv = process.env): 
   checks.push(headless
     ? { name: "headless", status: "pass", detail: headless }
     : { name: "headless", status: "fail", detail: `the headless CLI is missing from ${packageRoot()}/node_modules; reinstall AutoSim` });
-  if (headless) checks.push(headlessNodeCheck(appEnv));
+  if (headless) checks.push(headlessNodeCheck(appEnv, headless));
   // The agent, resolved as a run resolves it, in the words the run prints before its first
   // iteration. An agent named by --agent or by the application's agent.yaml that cannot run fails
   // the check; without a named agent the failure is a warning, since `autosim run --agent` can

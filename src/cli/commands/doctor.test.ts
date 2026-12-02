@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { packageRoot } from "../../util/pythonPlane.js";
-import { describeChecks, doctor, headlessNodeCheck, juliaCheck } from "./doctor.js";
+import { describeChecks, doctor, headlessEngines, headlessNodeCheck, juliaCheck, nodeSatisfies } from "./doctor.js";
 
 const dirs: string[] = [];
 const tmp = (): string => { const d = realpathSync(mkdtempSync(join(tmpdir(), "doctor-"))); dirs.push(d); return d; };
@@ -86,15 +86,47 @@ describe("autosim doctor", () => {
     });
   });
 
+  it("reads engines.node ranges exactly and refuses syntax it cannot read", () => {
+    const cases: [string, string, boolean][] = [
+      ["v22.18.0", ">=22", true], ["v21.9.0", ">=22", false], ["v22.12.9", ">=22.13", false], ["v22.13.0", ">=22.13", true],
+      ["v22.13.0", ">=22.13.1", false], ["v25.0.0", ">=22.13 <25", false], ["v24.9.9", ">=22.13 <25", true],
+      ["v21.0.0", "^20.19 || >=22.12", false], ["v20.19.0", "^20.19 || >=22.12", true], ["v22.12.0", "^20.19 || >=22.12", true],
+      ["v23.0.0", "^22.0.0", false], ["v22.5.1", "^22.0.0", true],
+    ];
+    for (const [version, range, expected] of cases) expect([version, range, nodeSatisfies(version, range)]).toEqual([version, range, expected]);
+    expect(() => nodeSatisfies("v22.0.0", "~22")).toThrow(/unsupported engines\.node syntax/);
+    expect(() => nodeSatisfies("v22.0.0", "*")).toThrow(/unsupported/);
+    expect(() => nodeSatisfies("v22.0.0", "<=24")).toThrow(/needs a full version/);
+    expect(() => nodeSatisfies("nonsense", ">=22")).toThrow(/cannot read the Node version/);
+  });
+
   it("checks that the node first on PATH meets the headless CLI", () => {
-    const fakeNode = (version: string): string => {
+    const fakeNode = (body: string): string => {
       const bin = tmp();
-      writeFileSync(join(bin, "node"), `#!/bin/sh\necho ${version}\n`);
+      writeFileSync(join(bin, "node"), `#!/bin/sh\n${body}\n`);
       chmodSync(join(bin, "node"), 0o755);
       return bin;
     };
-    expect(headlessNodeCheck({ PATH: fakeNode("v22.18.0") })).toMatchObject({ status: "pass", detail: expect.stringMatching(/^v22\.18\.0 on PATH meets the headless CLI/) });
-    expect(headlessNodeCheck({ PATH: fakeNode("v20.11.1") })).toMatchObject({ status: "fail", detail: expect.stringMatching(/^v20\.11\.1 on PATH is older than the headless CLI needs/) });
-    expect(headlessNodeCheck({ PATH: tmp() })).toMatchObject({ status: "fail", detail: expect.stringMatching(/no working `node` on PATH/) });
+    const headless = join(packageRoot(), "node_modules", ".bin", "headless");
+    // The engines of the bundled headless package.
+    expect(headlessNodeCheck({ PATH: fakeNode("echo v22.18.0") }, headless)).toMatchObject({ status: "pass", detail: expect.stringMatching(/^v22\.18\.0 on PATH meets the headless CLI/) });
+    expect(headlessNodeCheck({ PATH: fakeNode("echo v20.11.1") }, headless)).toMatchObject({ status: "fail", detail: expect.stringMatching(/^v20\.11\.1 on PATH does not meet the headless CLI/) });
+    expect(headlessNodeCheck({ PATH: tmp() }, headless)).toMatchObject({ status: "fail", detail: expect.stringMatching(/no working `node` on PATH/) });
+    // The other probe outcomes, with the engines given.
+    expect(headlessNodeCheck({ PATH: fakeNode("echo broken >&2; exit 3") }, headless, ">=22")).toMatchObject({ status: "fail", detail: expect.stringMatching(/no working `node` on PATH \(broken\)/) });
+    expect(headlessNodeCheck({ PATH: fakeNode("echo garbage") }, headless, ">=22")).toMatchObject({ status: "fail", detail: expect.stringMatching(/cannot read the Node version/) });
+    expect(headlessNodeCheck({ PATH: fakeNode("echo v22.13.0") }, headless, ">=22.13.1")).toMatchObject({ status: "fail" });
+    expect(headlessNodeCheck({ PATH: fakeNode("echo v22.13.0") }, headless, "~22")).toMatchObject({ status: "fail", detail: expect.stringMatching(/unsupported engines\.node syntax/) });
+    expect(headlessNodeCheck({ PATH: fakeNode("echo v22.13.0") }, headless, null)).toMatchObject({ status: "info" });
+    // The whole environment reaches the probe (version managers select a Node by variables), NODE_OPTIONS does not.
+    expect(headlessNodeCheck({ PATH: fakeNode('test "$PROBE_VERSION" = v23.1.0 && test -z "$NODE_OPTIONS" && echo v23.1.0'), PROBE_VERSION: "v23.1.0", NODE_OPTIONS: "--no-warnings" }, headless, ">=22")).toMatchObject({ status: "pass" });
+    // The engines come from the package of the binary given.
+    expect(() => headlessEngines(join(tmp(), "headless"))).toThrow();
+  });
+
+  it("lists the headless node check in the checks of a run", () => {
+    const checks = doctor({}, { HOME: tmp(), PATH: process.env.PATH });
+    expect(checks.map((c) => c.name)).toContain("headless node");
+    expect(checks.findIndex((c) => c.name === "headless node")).toBe(checks.findIndex((c) => c.name === "headless") + 1);
   });
 });

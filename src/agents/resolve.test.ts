@@ -243,6 +243,12 @@ describe("resolution order", () => {
     expect(run).toThrow(/installed here: claude, codex, for example --agent claude \(.*docs\/coding-agents\.md\)$/);
   });
 
+  it("does not take the generic binary name of Cursor CLI for an installed agent", () => {
+    const run = () => resolveRunAgents({ needAgent: true, env: { ...adapters, PATH: fakeBin(["agent"]) } });
+    expect(run).toThrow(AgentResolutionError);
+    expect(run).not.toThrow(/installed here/);
+  });
+
   it("refuses several launching agents, a harness that is not installed, and a missing headless CLI", () => {
     expect(() => resolveRunAgents({ needAgent: true, env: { ...adapters, PATH: fakeBin(["claude", "codex", "headless"]), CLAUDECODE: "1", CODEX_THREAD_ID: "t" } }))
       .toThrow(/several launching agents detected \(claude, codex\)/);

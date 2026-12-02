@@ -200,7 +200,8 @@ export function resolveRunAgents(o: ResolveOptions): RunAgents {
     const d = fromDetection(detectLaunchingAgents(env));
     if (!d) {
       // Name the agents installed here, so the message holds the flag to type.
-      const installed = HARNESS_NAMES.filter((h) => lookupCommand(HARNESSES[h].binary, env) !== null);
+      // Cursor CLI's binary is the generic name `agent`, which says nothing about Cursor.
+      const installed = HARNESS_NAMES.filter((h) => h !== "cursor" && harnessBinary(h, env) !== null);
       const hint = installed.length ? `; installed here: ${installed.join(", ")}, for example --agent ${installed[0]}` : "";
       throw new AgentResolutionError(
         "no agent: start AutoSim from a coding agent (Claude Code, Codex CLI, Gemini CLI, OpenCode, Pi), " +
