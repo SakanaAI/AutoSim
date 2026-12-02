@@ -29,9 +29,9 @@ def _load(path: pathlib.Path, name: str):
     return module
 
 
-stage_damped_wave = _load(APP_DIR / "tools" / "stage_damped_wave.py", "app_template_stage_damped_wave")
+stage_damped_wave = _load(APP_DIR / "tools" / "stage_damped_wave.py", "damped_wave_stage")
 damped_wave_metrics = _load(APP_DIR / "metrics" / "damped_wave.py", "damped_wave_metrics")
-reference = _load(APP_DIR / "tools" / "reference_damped_wave.py", "app_template_reference")
+reference = _load(APP_DIR / "tools" / "reference_damped_wave.py", "damped_wave_reference")
 
 
 @pytest.fixture()

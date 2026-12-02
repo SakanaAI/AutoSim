@@ -35,7 +35,7 @@ Open your coding agent in a working folder and tell it what you want to do in pl
 - **Run on your own dataset:**
   > *"Help me set up AutoSim on my trajectory data in `./my_data/`. Ask me about the variables, units, split, and scientific question, run a 1-iteration sanity check, and let me review the setup before launching a longer search."*
 
-**Or check the install from the shell** (the damped-wave example, about 3 minutes, `--agent` is any of `claude`, `codex`, `gemini`, `opencode`):
+**Or check the install from the shell** (the damped-wave example, about 3 minutes, `--agent` is `claude`, `codex`, `gemini`, `opencode`, `pi` or `cursor`):
 
 ```sh
 autosim example copy first-run && cd first-run

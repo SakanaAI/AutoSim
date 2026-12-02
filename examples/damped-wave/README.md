@@ -1,4 +1,4 @@
-# Application template
+# Damped wave: a starter application
 
 A minimal application directory for AutoSim ([applications guide](https://github.com/SakanaAI/AutoSim/blob/main/docs/applications.md)). Copy `autosim/` into your own project and replace the starter dataset `damped_wave` (a damped travelling wave). It needs only the core Python environment from `autosim setup` (reads HDF5 files with `h5py`).
 

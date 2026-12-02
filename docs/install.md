@@ -117,11 +117,12 @@ info  python extras   imageio_ffmpeg (media) no, the_well (well) no, juliacall (
 info  julia           not set up (Python candidates only; autosim setup --extras julia adds Julia)
 warn  sandbox         bubblewrap does not exist on darwin: candidate programs run under an in-process guard ...
 pass  headless        /usr/local/lib/node_modules/autosim/node_modules/.bin/headless
+pass  headless node   v22.14.0 on PATH meets the headless CLI (node >=22)
 pass  agent           Claude Code (claude), model opus (from ~/.claude/settings.json), effort high; chosen by detected (CLAUDECODE, ...)
 ready (1 warning(s))
 ```
 
-Any `fail` line exits with status 1 and states what to fix; `warn` lines do not block runs. The model printed on the `agent` line reflects your configured value (which may be an alias such as `opus`; `call_usage.jsonl` records the full resolved model name). Pass `--app <dir>` to verify an application directory or `--agent <spec>` to verify a specific coding agent.
+The `headless node` line checks the `node` first on your PATH, which is the one the headless CLI starts with, against the Node version its package requires; it can differ from the Node that runs `autosim` after a version manager switches. Any `fail` line exits with status 1 and states what to fix; `warn` lines do not block runs. The model printed on the `agent` line reflects your configured value (which may be an alias such as `opus`; `call_usage.jsonl` records the full resolved model name). Pass `--app <dir>` to verify an application directory or `--agent <spec>` to verify a specific coding agent.
 
 ## 6. Create your first application
 
