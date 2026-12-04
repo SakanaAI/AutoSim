@@ -38,6 +38,17 @@ Ask for:
 - Natural split boundary that prevents leakage (whole trajectories, groups/experiments, time blocks with a gap, or explicit split column; whether a held-out `test` split is wanted or validation-only).
 - Scientific question (`goal`) and how a scientist would judge a good prediction, so you can propose domain metrics beyond RMSE (see section 3).
 
+### Confirm the field names before packing and drafting
+
+The viewer, the plots and the search agent's prompts show the field names exactly as the draft writes them. A field named `y` tells the reader nothing. Before you pack the `.npz` (section 2) or write `draft.json` (section 3):
+
+1. List the field (channel) names you extracted from the raw data, each with the array, variable or column it comes from.
+2. When a name is generic (one character such as `u`, `y` or `T`, a number, or a placeholder such as `field_0`, `channel_1`, `var2` or `x1`), propose a name for the quantity it holds (for example `sea_surface_temperature`). Infer it from the problem description or the file metadata: netCDF variable attributes (`long_name`, `standard_name`, `units`), HDF5 dataset names and attributes, CSV column headers, `.npz` key names.
+3. Show the user one line per field: the current name, the proposed name, the unit, and the source of the proposal. Ask the user to confirm or edit each name. When neither the metadata nor the description says what a field holds, ask; do not invent a quantity.
+4. Use the confirmed names as the keys of `fields` in the draft and, when each field is its own array, as the `.npz` array names.
+
+`autosim problem new` prints a `warning: generic field names ...` line and a `fix:` line when a field name is still generic. The warning does not stop the command: show it to the user and ask whether to rename the fields before you go on.
+
 ## 2. Pack trajectories into `.npz`
 
 Store arrays with the trajectory axis first:
@@ -54,7 +65,7 @@ Store arrays with the trajectory axis first:
   "schema": "autosim-problem/1",
   "id": "my_problem",
   "description": "What one trajectory is, how it was measured, and what drives it.",
-  "fields": { "u": { "unit": "m/s", "description": "velocity" } },
+  "fields": { "velocity": { "unit": "m/s", "description": "flow velocity along the channel" } },
   "scalars": { "forcing": { "unit": "N", "description": "constant forcing" } },
   "dt": 0.1,
   "windows": { "input": 4, "horizon": 8 },
@@ -129,7 +140,7 @@ git -C my-project add autosim && git -C my-project commit -m "application: my_pr
 autosim doctor --app my-project/autosim
 ```
 
-- `--check` writes nothing: show the user the window counts per split, the shapes, the leakage warnings and the persistence baseline RMSE it prints.
+- `--check` writes nothing: show the user the window counts per split, the shapes, the leakage warnings, any generic field name warning and the persistence baseline RMSE it prints.
 - A `refused:` line or a `FAILED` check is an error: show it verbatim with the fix it names and stop (rules above).
 - Pass `--data-root` to `problem new` to reference `data.npz` in place instead of copying it into `autosim/data/`.
 - Keep raw data inside the application repository or the declared data root: on Linux with `bubblewrap` AutoSim hides those folders from the coding agent, and a copy elsewhere stays readable (see `docs/sandbox.md` of the AutoSim package).

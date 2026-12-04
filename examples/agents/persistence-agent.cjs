@@ -35,21 +35,18 @@ function mappingJson(text) {
   }, null, 2);
 }
 
+// The run summary: one sentence on the best version, then one list line per version change.
 function discoveriesBody(text) {
   const bestMatch = /Best versions? by the run's selection:\s*`([^`]+)`/.exec(text);
   const best = bestMatch ? bestMatch[1] : "V1";
   return (
-    `The best admitted version so far is **${best}**, which repeats the final input frame across the forecast horizon. ` +
-    `Every evaluated attempt from this scripted persistence agent applies the same constant-state update rule without fitting free parameters. ` +
-    `No candidate improved over the persistence baseline because the scripted agent does not modify the dynamical model across iterations. ` +
-    `Scores are validation metrics observed during selection; no held-out test result is reported here.`
+    `The best version so far is ${best}, which repeats the final input frame across the forecast horizon without fitting any parameter.\n\n` +
+    `- ${best}: **persistence update** copies the last observed frame; this scripted agent proposes no other mechanism.`
   );
 }
 
 const PLAIN_SUMMARY = "The search looks for a short program that reproduces how the recorded fields change over time. " +
-  "This scripted agent always proposes the same program, which keeps the last observed state unchanged, " +
-  "so the search has found only that simple rule and no description of the underlying process. " +
-  "A coding agent in its place would propose and refine models of the mechanism behind the data.";
+  "This scripted agent always proposes the same program, which keeps the last observed state unchanged, so the search has found only that simple rule.";
 
 if (first.startsWith("# Review the work so far")) {
   // Selection call: keep the description, build on the newest version.
@@ -58,7 +55,7 @@ if (first.startsWith("# Review the work so far")) {
 } else if (first.startsWith("# Math-to-code mapping of program version")) {
   fs.writeFileSync("reply.md", mappingJson(prompt) + "\n");
 } else if (first.startsWith("# What the run has found so far")) {
-  fs.writeFileSync("reply.md", `### What the run found\n\n${discoveriesBody(prompt)}\n\n### PLAIN SUMMARY OF THE SEARCH\n\n${PLAIN_SUMMARY}\n`);
+  fs.writeFileSync("reply.md", `${discoveriesBody(prompt)}\n\n### PLAIN SUMMARY OF THE SEARCH\n\n${PLAIN_SUMMARY}\n`);
 } else if (first.startsWith("# Write the summary for") || first.startsWith("# Record what was tried")) {
   // Write-up call (plus optional analysis-content sections when requested).
   const parts = [

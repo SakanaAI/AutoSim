@@ -148,22 +148,19 @@ Best version by the run's selection: `V3`.
 
 The run recorded no rejected attempt.
 
-### Limits to state
+### Limits to respect
 
-- All scores are on the validation split, which the search saw during selection.
-- The run has no test-split score in these facts; say that no test score is stated here.
+- All scores in the table are on the validation split, which the search saw during selection; claim no test result.
 
 ### DISCOVERIES OF THE RUN
 
-Write this section after the write-up and the mapping: the heading `### DISCOVERIES OF THE RUN`, then 150 to 250 words of Markdown prose and lists (never more than 300), with no heading inside the section, in this order:
+Write this section after the write-up and the mapping: the heading `### DISCOVERIES OF THE RUN`, then at most 200 words of Markdown (never more than 250), with no heading inside the section, in this order:
 
-1. The best version, its score, and what distinguishes it from its parent.
-2. The changes that moved the score, each against its parent, with the parent's value and the new value (a short list).
-3. What was tried without improvement: rejected attempts, and versions that scored worse than their parent.
-4. Limits.
+1. One or two plain sentences: the best version, named as in the table (for example `V4`), and the main mechanism that sets it apart. No score values.
+2. A list of at most 10 lines, each starting with `- `, one version change per line in the order the versions were found, for example `- V5 (from V3): **advection by a fitted velocity** replaces the fixed drift`. Put the added or changed mechanism of each line in bold. Never join two version changes on one line, with a semicolon or otherwise. When the run has more versions than 10 lines allow, let one line cover consecutive steps (for example `- V6 to V9 (from V5): ...`). A short note on a dead end (rejected attempts, or versions worse than their parent) may take one of the lines; do not end with a list of the versions that scored worse than their parent.
 
-Rules: every statement names the version ids it rests on, written as in the table (for example `V4`), in bold. Compare a version only with its parent. Copy numbers from the table with three significant digits. State only what the table, the recorded changes and the equations support; do not explain why a change worked unless a recorded text says so. No code blocks, no file paths, no provider names. Plain technical English.
+Rules: name versions as in the table (for example `V4`), and only versions of the table or of the rejected attempts. Compare a version only with its parent. Write no score values and no score changes (no `0.0721 -> 0.0709`, no `0.9 to 0.4`); say in words whether a change improved on its parent. State only what the table, the recorded changes and the equations support; do not explain why a change worked unless a recorded text says so. No heading, no table, no code blocks, no file paths, no provider names, and nothing after the list. Plain technical English.
 
 ### PLAIN SUMMARY OF THE SEARCH
 
-Write this section last: the heading `### PLAIN SUMMARY OF THE SEARCH`, then one paragraph of 60 to 120 words for a reader who is not a specialist: what the search looks for, in the words of the problem, and what it has found so far. Plain sentences only: no mathematics, no numbers, no variable or parameter names, no version names, no Markdown and no list.
+Write this section last: the heading `### PLAIN SUMMARY OF THE SEARCH`, then one or two plain sentences, 20 to 50 words in all, for a reader who is not a specialist: what the search looks for, in the words of the problem, and what it has found so far. No mathematics, no numbers, no variable or parameter names, no version names, no Markdown and no list.

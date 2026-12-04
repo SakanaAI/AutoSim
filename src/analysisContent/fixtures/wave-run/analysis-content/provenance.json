@@ -36,7 +36,7 @@
   "generatedBy": "agent",
   "model": "fake-ok",
   "date": "2026-11-15T12:00+09:00",
-  "words": 119,
+  "words": 71,
   "inputs": [
    "wave-v1",
    "wave-v2",
@@ -44,14 +44,14 @@
    "trace.jsonl (proposal, decision, eval message)",
    "analysis-content/mappings"
   ],
-  "checks": "At most 300 words, no code block, names the best version, names no version the run does not have. Numbers are not checked automatically."
+  "checks": "No heading, table or code block; 1 to 2 opening sentences, then 1 to 10 list lines and nothing after them; each list line has a mechanism in bold and joins no two version changes with a semicolon; no score change (two numbers joined by an arrow, or two decimals joined by \"to\") and no number next to a score name; 15 to 250 words; names the best version and no version the run does not have. Other numbers are not checked automatically."
  },
  "plainSummary": {
   "file": "plain-summary.md",
   "generatedBy": "agent",
   "model": "fake-ok",
   "date": "2026-11-15T12:00+09:00",
-  "words": 72,
-  "checks": "One paragraph, no heading, list or table, no digit (so no number and no version name), none of the characters $ \\ ` ^ _ { } = * # |, and 30 to 160 words. Written from the same reply as the discoveries text."
+  "words": 47,
+  "checks": "At most 2 sentences in one paragraph, no heading, list or table, no digit (so no number and no version name), none of the characters $ \\ ` ^ _ { } = * # |, and 15 to 65 words. Written from the same reply as the discoveries text."
  }
 }

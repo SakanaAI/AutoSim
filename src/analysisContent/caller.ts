@@ -137,26 +137,28 @@ export function stubMappingText(label: string, source: string, fitParameters: Re
 
 function stubDiscoveries(request: ContentRequest): string {
   const { facts, bestIds = [] } = request.context;
-  return `### What the run found\n\n${stubDiscoveriesBody(facts, bestIds)}\n\n${PLAIN_SUMMARY_HEADING}\n\n${STUB_PLAIN_SUMMARY}\n`;
+  return `${stubDiscoveriesBody(facts, bestIds)}\n\n${PLAIN_SUMMARY_HEADING}\n\n${STUB_PLAIN_SUMMARY}\n`;
 }
 
 /** The stub plain summary: the separate stub call and the stub write-up write the same words. */
-export const STUB_PLAIN_SUMMARY = "This paragraph was written by the stub producer of the software tests. " +
-  "It stands in for the plain description of the search that a coding agent writes for a reader who is not a specialist: " +
-  "what kind of behaviour the search tries to reproduce from the recorded data, and what the programs it found so far have in common. " +
-  "It states no scientific result about the problem or its programs.";
+export const STUB_PLAIN_SUMMARY = "This summary was written by the stub producer of the software tests, in place of the plain " +
+  "description of the search that a coding agent writes. It states no scientific result about the problem or its programs.";
 
-/** The stub discoveries text without its heading: the separate stub call and the stub write-up
- *  write the same words. */
+/** List lines of the stub run summary: one per version, the last line covering the remaining ones. */
+const STUB_LINES = 10;
+
+/** The stub run summary (the discoveries text): one sentence on the best version, then one list
+ *  line per version. The separate stub call and the stub write-up write the same words. */
 export function stubDiscoveriesBody(facts: RunFacts, bestIds: readonly string[]): string {
   const best = facts.versions.find((v) => v.id === bestIds[0]);
-  const parent = best?.parentId ? facts.versions.find((v) => v.id === best.parentId) : undefined;
-  const words = best
-    ? `The best version is **${best.label}**, with a selection score of ${best.objective ?? "not recorded"}` +
-      (parent ? `; its parent **${parent.label}** had ${parent.objective ?? "not recorded"}. ` : "; it has no parent. ") +
-      `The run has ${facts.versions.length} admitted versions and recorded ${facts.rejected.length} rejected attempts. ` +
-      "This text was written by the stub producer of the software tests and states no scientific result. " +
-      "The scores are validation scores that the search saw during selection; no test score is stated here."
-    : "The run has no admitted version yet. This text was written by the stub producer of the software tests and states no scientific result about the problem or its programs.";
-  return words;
+  const opening = best
+    ? `The best version so far is ${best.label}; this text was written by the stub producer of the software tests and states no scientific result.`
+    : "The run has no admitted version yet; this text was written by the stub producer of the software tests and states no scientific result.";
+  const line = (v: { label: string; parentLabel: string | null }): string =>
+    `- ${v.label}${v.parentLabel ? ` (from ${v.parentLabel})` : ""}: **stub program** recorded by the test run.`;
+  const versions = facts.versions;
+  const lines = versions.length > STUB_LINES
+    ? [...versions.slice(0, STUB_LINES - 1).map(line), `- ${versions[STUB_LINES - 1]!.label} to ${versions.at(-1)!.label}: **stub programs** recorded by the test run.`]
+    : versions.map(line);
+  return [opening, "", ...(lines.length ? lines : ["- **No version** has been admitted yet."])].join("\n");
 }

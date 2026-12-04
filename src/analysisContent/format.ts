@@ -4,8 +4,8 @@
 //
 //   analysis-content/mappings/<version id>.json   schema autosim.math-code-mapping/v1
 //   analysis-content/parameters.json              schema autosim.parameter-tracking/v1
-//   analysis-content/discoveries.md               Markdown, at most about 250 words
-//   analysis-content/plain-summary.md             one paragraph of plain text, about 100 words
+//   analysis-content/discoveries.md               Markdown: 1 or 2 sentences, then at most 10 list lines
+//   analysis-content/plain-summary.md             at most 2 plain sentences, about 15 to 65 words
 //   analysis-content/provenance.json              schema autosim.analysis-content-provenance/v1
 //
 // `checkMapping` holds the notebook reader's own checks (ranges inside the source, entries with
@@ -18,7 +18,7 @@ export const CONTENT_DIR = "analysis-content";
 export const MAPPINGS_DIR = "mappings";
 export const TRACKING_FILE = "parameters.json";
 export const DISCOVERIES_FILE = "discoveries.md";
-/** One paragraph of plain text about the search, written in the same call as `discoveries.md`. */
+/** At most two plain sentences about the search, written in the same call as `discoveries.md`. */
 export const PLAIN_SUMMARY_FILE = "plain-summary.md";
 export const PROVENANCE_FILE = "provenance.json";
 /** One line per generation call: kind, version, outcome, tokens, duration. */
@@ -49,13 +49,19 @@ export const CATEGORIES = [
 ] as const;
 export type Category = typeof CATEGORIES[number];
 
-/** Word limit of the discoveries text: the format asks for 150 to 250 words; a reply up to this
- *  bound is accepted, a longer one is repaired once and otherwise not written. */
-export const DISCOVERIES_MAX_WORDS = 300;
-/** Word bounds of the plain summary: the format asks for 60 to 120 words; a reply inside these
- *  bounds is accepted. */
-export const PLAIN_SUMMARY_MIN_WORDS = 30;
-export const PLAIN_SUMMARY_MAX_WORDS = 160;
+/** Word bounds of the discoveries text: the format asks for at most 200 words; a reply inside
+ *  these bounds is accepted, any other is repaired once and otherwise not written. */
+export const DISCOVERIES_MIN_WORDS = 15;
+export const DISCOVERIES_MAX_WORDS = 250;
+/** List lines of the discoveries text after its opening sentences: one version change per line. */
+export const DISCOVERIES_MAX_LINES = 10;
+/** Sentences of the opening of the discoveries text, and of the plain summary. */
+export const DISCOVERIES_MAX_SENTENCES = 2;
+export const PLAIN_SUMMARY_MAX_SENTENCES = 2;
+/** Word bounds of the plain summary: the format asks for 20 to 50 words in at most two sentences;
+ *  a reply inside these bounds is accepted. */
+export const PLAIN_SUMMARY_MIN_WORDS = 15;
+export const PLAIN_SUMMARY_MAX_WORDS = 65;
 /** Upper bound on entries of one mapping (the instructions ask for 4 to 10). */
 export const MAPPING_MAX_ENTRIES = 16;
 
@@ -299,21 +305,60 @@ export function wordCount(markdown: string): number {
   return markdown.replace(/[#*_`>|-]+/g, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 }
 
-/** Problems of a plain summary; empty when it can be written. The text is one paragraph of plain
- *  words for a reader who is not a specialist: no heading, list or table, no digit (so no number
- *  and no version name such as `V3`), and none of the characters that mathematics, code or Markdown
- *  emphasis need. Variable names are not detected beyond those characters. */
+/** Abbreviations whose final period does not end a sentence before a capital letter (compared in
+ *  lower case, without the final period). A word with an inner period (`e.g.`, `i.e.`, `U.S.`) and
+ *  a single letter (an initial) are treated the same way without being listed. `etc.` is not listed:
+ *  it often ends a sentence, and before a lower-case word it ends none anyway. */
+const ABBREVIATIONS = new Set([
+  "al", "approx", "cf", "dr", "eq", "eqs", "fig", "figs", "mr", "mrs", "ms", "prof", "resp", "st", "vs",
+]);
+
+/** Closing quotes or brackets after a sentence mark, and opening ones (or Markdown emphasis) before
+ *  the first letter of a word. */
+const SENTENCE_END = /([.!?]+)["'\u2019\u201d)\]*_]*$/;
+const SENTENCE_START = /^[*_"'\u2018\u201c(\[]*[\p{Lu}\p{N}]/u;
+
+/** Number of sentences of a text. A sentence ends at a word that ends with `.`, `!` or `?` (closing
+ *  quotes or brackets after the mark allowed) when the text ends there or the next word starts with
+ *  a capital letter or a digit. A period after an abbreviation (`e.g.`, `et al.`, `approx.`, a
+ *  single initial) ends a sentence only at the end of the text, so `e.g. Rayleigh damping` and
+ *  `approx. two` stay in one sentence. Words after the last sentence mark count as one sentence. */
+export function sentenceCount(text: string): number {
+  const words = text.trim().split(/\s+/).filter((w) => w.length > 0);
+  if (words.length === 0) return 0;
+  let count = 0;
+  words.forEach((word, i) => {
+    const mark = SENTENCE_END.exec(word);
+    const next = words[i + 1];
+    if (!mark) return;
+    if (next !== undefined) {
+      if (!SENTENCE_START.test(next)) return;
+      const stem = word.slice(0, mark.index).replace(/^[*_"'\u2018\u201c(\[]+/, "");
+      if (mark[1] === "." && (ABBREVIATIONS.has(stem.toLowerCase()) || stem.includes(".") || /^\p{L}$/u.test(stem))) return;
+    }
+    count += 1;
+  });
+  if (!SENTENCE_END.test(words[words.length - 1]!)) count += 1;
+  return count;
+}
+
+/** Problems of a plain summary; empty when it can be written. The text is at most two plain
+ *  sentences for a reader who is not a specialist: no heading, list or table, no digit (so no
+ *  number and no version name such as `V3`), and none of the characters that mathematics, code or
+ *  Markdown emphasis need. Variable names are not detected beyond those characters. */
 export function checkPlainSummary(text: string): string[] {
   const body = text.trim();
   if (!body) return ["the plain summary is empty"];
   const problems: string[] = [];
-  if (/\n[ \t]*\n/.test(body)) problems.push("the plain summary has more than one paragraph; write one paragraph");
-  if (/^[ \t]*(?:#|[-*+>|]\s|\d+[.)]\s)/m.test(body)) problems.push("the plain summary holds a heading, a list or a table; write one paragraph of sentences");
+  if (/\n[ \t]*\n/.test(body)) problems.push("the plain summary has more than one paragraph; write one or two sentences in one paragraph");
+  if (/^[ \t]*(?:#|[-*+>|]\s|\d+[.)]\s)/m.test(body)) problems.push("the plain summary holds a heading, a list or a table; write one or two plain sentences");
   if (/\d/.test(body)) problems.push("the plain summary holds digits; write no numbers and no version names");
   const symbols = [...new Set(body.match(/[$\\`^_{}=*#|]/g) ?? [])];
   if (symbols.length) problems.push(`the plain summary holds the characters ${symbols.join(" ")}; write no mathematics, code, variable names or Markdown`);
+  const sentences = sentenceCount(body);
+  if (sentences > PLAIN_SUMMARY_MAX_SENTENCES) problems.push(`the plain summary has ${sentences} sentences; write at most ${PLAIN_SUMMARY_MAX_SENTENCES}`);
   const words = wordCount(body);
-  if (words < PLAIN_SUMMARY_MIN_WORDS) problems.push(`the plain summary has ${words} words; write 60 to 120`);
-  if (words > PLAIN_SUMMARY_MAX_WORDS) problems.push(`the plain summary has ${words} words; write at most 120`);
+  if (words < PLAIN_SUMMARY_MIN_WORDS) problems.push(`the plain summary has ${words} words; write 20 to 50`);
+  if (words > PLAIN_SUMMARY_MAX_WORDS) problems.push(`the plain summary has ${words} words; write at most 50`);
   return problems;
 }

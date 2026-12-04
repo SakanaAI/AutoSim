@@ -15,7 +15,7 @@ Complete reference for `autosim run` flags, fixed release behaviors, automatic s
 | `--solved-rmse <value>` | `1e-4` | Early stop per dataset once every scored channel of its reported version has validation RMSE <= `<value>` (absolute, in data units; `0` disables early stop) |
 | `--previous-kb <path>` | none | Continue a finished run by copying its `kb.sqlite` (or run directory) as the starting KB for a new `--kb`, under the current application files ([continuing a run](#continuing-a-run)) |
 | `--seed <path>` | generated from `--app` | Pre-built seed JSON defining datasets (`src/protocol/seed.ts`), for integrations without `--app` |
-| `--no-analysis-content` | off (content on by default) | Skip generating `analysis-content/` (math-to-code mappings, parameter tracking, discoveries narrative and plain-language summary) during the run to save tokens ([analysis-content.md](analysis-content.md)) |
+| `--no-analysis-content` | off (content on by default) | Skip generating `analysis-content/` (math-to-code mappings, parameter tracking, run summary and plain-language summary) during the run to save tokens ([analysis-content.md](analysis-content.md)) |
 | `--quiet` | off | Suppress the progress lines and the heartbeat on stderr; failure causes are still printed ([run progress](run-status.md)) |
 | `--verbose` | off | Print diagnostic lines on stderr, including provider command lines (`[provider-argv]`) and held-out horizon notes (`[terminal]`) |
 

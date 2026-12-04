@@ -3,7 +3,7 @@
 // The work is done by the Python data plane (`py/autosim_eval/scaffold.py`, `autosim_eval problem-new`):
 // it validates the draft (schema `autosim-problem/1`) against the data, makes the splits under the
 // declared rule, writes the application directory and runs the setup checks. This command passes the
-// options through and prints the plan, the checks and the next command.
+// options through and prints the plan, the checks, the warnings with their fix and the next command.
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -38,6 +38,8 @@ interface ProblemNewReport {
     ok: boolean;
   };
   draft?: { id: string; goal?: unknown };
+  /** Advisory warnings with their fix (generic field names); the written files are the same either way. */
+  warnings?: { message: string; fix: string }[];
   next?: string;
 }
 
@@ -76,6 +78,7 @@ export function describeProblemReport(r: ProblemNewReport): string {
       `metrics checked ${Object.keys(r.check.metricsCheck).length}` +
       (failed.length ? ` (failed: ${failed.join(", ")})` : "") + `; ${r.check.ok ? "ok" : "FAILED"}`);
   }
+  for (const w of r.warnings ?? []) lines.push(`warning: ${w.message}`, `  fix: ${w.fix}`);
   if (r.next) lines.push(`next: ${r.next}`);
   return lines.join("\n") + "\n";
 }

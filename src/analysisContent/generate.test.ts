@@ -276,7 +276,7 @@ describe("the discoveries rewrite schedule", () => {
     kb.close();
     expect(outcomes).toEqual(["written", "deferred", "deferred", "written", "written", "deferred", "written", "unchanged"]);
     const text = readFileSync(join(bundle, "analysis-content", "discoveries.md"), "utf8");
-    expect(text).toContain("**V6**");
+    expect(text).toMatch(/^The best version so far is V6;/);
     // The file counts iterations from 1, the provenance from 0 (as the trace).
     expect(text.trimEnd().endsWith("_Written after iteration 6 of the run._")).toBe(true);
     const provenance = JSON.parse(readFileSync(join(bundle, "analysis-content", "provenance.json"), "utf8"));

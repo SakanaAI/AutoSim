@@ -25,9 +25,11 @@ import { join } from "node:path";
 
 import type { KB } from "../kb/store.js";
 import {
-  CALLS_FILE, CALL_RECORDS_DIR, CATEGORIES, CONTENT_DIR, DISCOVERIES_FILE, DISCOVERIES_MAX_WORDS,
-  MAPPINGS_DIR, PLAIN_SUMMARY_FILE, PROVENANCE_FILE, PROVENANCE_SCHEMA, TRACKING_FILE, TRACKING_SCHEMA,
-  checkMapping, checkPlainSummary, checkStoredMapping, extractJsonObject, sha256Text, wordCount,
+  CALLS_FILE, CALL_RECORDS_DIR, CATEGORIES, CONTENT_DIR, DISCOVERIES_FILE, DISCOVERIES_MAX_LINES,
+  DISCOVERIES_MAX_SENTENCES, DISCOVERIES_MAX_WORDS, DISCOVERIES_MIN_WORDS, MAPPINGS_DIR, PLAIN_SUMMARY_FILE,
+  PLAIN_SUMMARY_MAX_SENTENCES, PLAIN_SUMMARY_MAX_WORDS, PLAIN_SUMMARY_MIN_WORDS, PROVENANCE_FILE, PROVENANCE_SCHEMA,
+  TRACKING_FILE, TRACKING_SCHEMA, checkMapping, checkPlainSummary, checkStoredMapping, extractJsonObject,
+  sentenceCount, sha256Text, wordCount,
   type DiscoveriesWhen, type Mapping, type TrackedValue, type Tracking, type TrackingParameter,
   type TrackingVersion,
 } from "./format.js";
@@ -38,7 +40,7 @@ import {
 import type { ContentCaller, ContentKind, ContentReply } from "./caller.js";
 import type { ContentCallRecord } from "./usage.js";
 import { splitPlainSummarySection, type WriteupDiscoveriesOutcome, type WriteupMappingOutcome } from "./writeup.js";
-import { DISCOVERIES_FILE_HEADING, PLAIN_SUMMARY_HEADING } from "./prompts.js";
+import { PLAIN_SUMMARY_HEADING } from "./prompts.js";
 import { versionLabel, versionLabelNumbers, versionNumber } from "../util/versionIds.js";
 
 export { analysisContentUsage, type ContentCallRecord } from "./usage.js";
@@ -236,11 +238,10 @@ export function buildTracking(runKey: string, rows: TrackingVersion[], mappings:
   };
 }
 
-/** The limits every discoveries text states. */
+/** The limits every discoveries text respects. */
 export function discoveriesLimits(facts: RunFacts): string[] {
   return [
-    `All scores are on the validation split, which the search saw during selection.`,
-    "The run has no test-split score in these facts; say that no test score is stated here.",
+    "All scores in the table are on the validation split, which the search saw during selection; claim no test result.",
     ...(facts.datasets.some((d) => !d.description) ? ["The problem description was not available to the writer; do not name the physical system beyond the equations."] : []),
   ];
 }
@@ -250,25 +251,83 @@ export function readContentState(bundleDir: string): { discoveriesAt?: { version
   return readJson<ContentState>(join(bundleDir, CONTENT_DIR, STATE_FILE)) ?? {};
 }
 
-/** Problems of a discoveries reply; empty when it can be written. Versions are named `V<n>` as in
- *  the facts table; a `V<n>` that no version or rejected attempt of the run has, or a name in the
- *  earlier `s<nnn>` form, is a problem. */
+const escapeRegExp = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A number in a text, not part of a word or of another number (so `V3` holds none). */
+const NUMBER = String.raw`(?<![\p{L}\p{N}_.])[-+]?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?)`;
+/** A number with a decimal part or an exponent (`0.0721`, `7.5e-6`). */
+const DECIMAL = String.raw`(?<![\p{L}\p{N}_.])[-+]?(?:\d+\.\d+(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+)`;
+/** A score change: two numbers joined by an arrow (`0.0721 -> 0.0709`, `→`, `=>`), or two decimals
+ *  joined by `to` (`0.9 to 0.4`). */
+const SCORE_CHANGE = new RegExp(String.raw`${NUMBER}\s*(?:-+>|→|⟶|=>|⇒)\s*${NUMBER}|${DECIMAL}\s+to\s+${DECIMAL}`, "u");
+/** Names of scores: the metric keys of the facts table and the words the table and the text use for
+ *  them. Other metric keys are left out: the writer is not given their values, and a custom metric
+ *  can carry the name of a physical quantity. */
+const SCORE_NAMES = ["valRmse", "trainRmse", "objectiveScore", "RMSE", "score", "objective"];
+/** A list line of the discoveries text: `- `, `* `, `+ ` or `1. ` at its start. */
+const LIST_LINE = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\S/;
+
+/** Problems of a discoveries reply; empty when it can be written. The text has no heading; it opens
+ *  with one or two sentences (the best version and its main mechanism), then lists at most
+ *  `DISCOVERIES_MAX_LINES` lines, one version change per line with the changed mechanism in bold,
+ *  and nothing after the list. It holds no score change (two numbers joined by an arrow, two decimals
+ *  joined by `to`) and no number next to a score name (`SCORE_NAMES`); other numbers, such as a
+ *  physical parameter value, are allowed. Versions are named
+ *  `V<n>` as in the facts table; a `V<n>` that no version or rejected attempt of the run has, or a
+ *  name in the earlier `s<nnn>` form, is a problem. */
 export function checkDiscoveries(text: string, facts: RunFacts, bestIds: readonly string[]): string[] {
   const problems: string[] = [];
   const body = text.trim();
   if (!body) return ["the reply is empty"];
-  if (body.includes("```")) problems.push("the text holds a code block; write Markdown prose and lists only");
+  if (body.includes("```")) problems.push("the text holds a code block; write sentences and a list only");
+  // Structure: opening sentences, then the list; an indented line after a list line continues it.
+  const opening: string[] = [];
+  const items: string[] = [];
+  let after = false;
+  let heading = false;
+  let table = false;
+  for (const line of body.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    if (/^[ \t]*#{1,6}(?:[ \t]|$)/.test(line)) { heading = true; continue; }
+    if (/^[ \t]*\|/.test(line)) { table = true; continue; }
+    if (LIST_LINE.test(line)) { items.push(line.trim()); continue; }
+    if (items.length && /^[ \t]+\S/.test(line)) { items[items.length - 1] += ` ${line.trim()}`; continue; }
+    if (items.length) after = true;
+    else opening.push(line.trim());
+  }
+  if (heading) problems.push("the text holds a heading; write no heading");
+  if (table) problems.push("the text holds a table; write sentences and a list only");
+  const sentences = sentenceCount(opening.join(" "));
+  if (sentences === 0) problems.push("the text does not open with sentences; start with one or two sentences on the best version and its main mechanism");
+  if (sentences > DISCOVERIES_MAX_SENTENCES) problems.push(`the opening has ${sentences} sentences before the list; write one or two`);
+  if (items.length === 0) problems.push("the text has no list; after the opening, write one line per version change, each starting with `- `");
+  if (items.length > DISCOVERIES_MAX_LINES) problems.push(`the list has ${items.length} lines; write at most ${DISCOVERIES_MAX_LINES}, one line covering consecutive steps where needed`);
+  if (after) problems.push("the text goes on after the list; end the text with the list");
+  const labels = [...facts.versions.map((v) => v.label), ...facts.rejected.map((r) => r.label)]
+    .filter((l) => l && !/^V\d+$/.test(l)).map(escapeRegExp);
+  const id = `(?:${[...labels, String.raw`V\d+`].join("|")})\\b`;
+  const joined = new RegExp(String.raw`;\s*(?:\*\*|__)?${id}`);
+  const onlyId = new RegExp(`^${id}$`);
+  items.forEach((item, i) => {
+    if (joined.test(item)) problems.push(`list line ${i + 1} joins two version changes with a semicolon; write one change per line`);
+    const bold = [...item.matchAll(/\*\*([^*]+)\*\*|__([^_]+)__/g)].map((m) => (m[1] ?? m[2] ?? "").trim());
+    if (!bold.some((b) => b && !onlyId.test(b))) problems.push(`list line ${i + 1} has no mechanism in bold; put the added or changed mechanism in **bold**`);
+  });
+  const change = SCORE_CHANGE.exec(body);
+  if (change) problems.push(`the text holds a score change (${change[0]}); write no score values and no score arrows`);
+  const named = `(?:${SCORE_NAMES.join("|")})`;
+  const value = new RegExp(String.raw`\b${named}\b[^.\n\d]{0,25}?${NUMBER}|${NUMBER}\s*${named}\b`, "iu").exec(body);
+  if (value) problems.push(`the text gives a score value (${value[0].trim()}); write no score values`);
   const words = wordCount(body);
-  if (words > DISCOVERIES_MAX_WORDS) problems.push(`the text has ${words} words; write at most 250`);
-  if (words < 40) problems.push(`the text has ${words} words; write 150 to 250`);
+  if (words > DISCOVERIES_MAX_WORDS) problems.push(`the text has ${words} words; write at most 200`);
+  if (words < DISCOVERIES_MIN_WORDS) problems.push(`the text has ${words} words; write one or two sentences and a list of the version changes`);
   const byId = new Map(facts.versions.map((v) => [v.id, v]));
-  const escape = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  for (const id of bestIds) {
-    const label = byId.get(id)?.label ?? versionLabel(id);
-    const n = versionNumber(id);
+  for (const bestId of bestIds) {
+    const label = byId.get(bestId)?.label ?? versionLabel(bestId);
+    const n = versionNumber(bestId);
     // On a run with several datasets the label is `<dataset> V<n>`; `V<n>` alone also names it.
-    const named = new RegExp(`\\b${escape(label)}\\b`).test(body) || (n !== null && new RegExp(`\\bV${n}\\b`).test(body));
-    if (!named) problems.push(`the text does not name the best version ${label}`);
+    const isNamed = new RegExp(`\\b${escapeRegExp(label)}\\b`).test(body) || (n !== null && new RegExp(`\\bV${n}\\b`).test(body));
+    if (!isNamed) problems.push(`the text does not name the best version ${label}`);
   }
   const known = new Set([...facts.versions.map((v) => v.id), ...facts.rejected.map((r) => r.simulationId)]
     .map(versionNumber).filter((n): n is number => n !== null));
@@ -495,7 +554,7 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
         writePlainSummary(plain, plainProblems, { iteration: handed.iteration, origin: "writeup" });
         if (text !== null && problems.length === 0) {
           const asOf = bestChange ? `\n_Written after iteration ${handed.iteration + 1} of the run._\n` : "";
-          writeAtomic(discoveriesPath, `${DISCOVERIES_FILE_HEADING}\n\n${text}\n${asOf}`);
+          writeAtomic(discoveriesPath, `${text}\n${asOf}`);
           state.discoveriesDigest = digest;
           state.discoveries = {
             generatedBy: opts.caller.generatedBy, model: opts.caller.model, date: isoLocal(now()), words: wordCount(text),
@@ -526,7 +585,12 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
       const reply = await opts.caller.call({
         kind: "discoveries", prompt,
         usable: (text) => check(text).length === 0 && checkPlain(text).length === 0,
-        repairPrompt: (text) => buildDiscoveriesRepairPrompt(prompt, [...check(text), ...checkPlain(text)]),
+        repairPrompt: (text) => {
+          const problems = check(text);
+          const plainProblems = checkPlain(text);
+          const keep = problems.length === 0 ? "summary" : plainProblems.length === 0 ? "plain" : null;
+          return buildDiscoveriesRepairPrompt(prompt, [...problems, ...plainProblems], keep);
+        },
         context: { facts, bestIds }, ...(opts.iteration !== undefined ? { iteration: opts.iteration } : {}),
       });
       const problems = reply.failure ? [reply.failure] : check(reply.text);
@@ -579,13 +643,13 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
     ...(state.discoveries ? {
       discoveries: {
         file: DISCOVERIES_FILE, ...state.discoveries,
-        checks: `At most ${DISCOVERIES_MAX_WORDS} words, no code block, names the best version, names no version the run does not have. Numbers are not checked automatically.`,
+        checks: `No heading, table or code block; 1 to ${DISCOVERIES_MAX_SENTENCES} opening sentences, then 1 to ${DISCOVERIES_MAX_LINES} list lines and nothing after them; each list line has a mechanism in bold and joins no two version changes with a semicolon; no score change (two numbers joined by an arrow, or two decimals joined by "to") and no number next to a score name; ${DISCOVERIES_MIN_WORDS} to ${DISCOVERIES_MAX_WORDS} words; names the best version and no version the run does not have. Other numbers are not checked automatically.`,
       },
     } : {}),
     ...(state.plainSummary ? {
       plainSummary: {
         file: PLAIN_SUMMARY_FILE, ...state.plainSummary,
-        checks: "One paragraph, no heading, list or table, no digit (so no number and no version name), none of the characters $ \\ ` ^ _ { } = * # |, and 30 to 160 words. Written from the same reply as the discoveries text.",
+        checks: `At most ${PLAIN_SUMMARY_MAX_SENTENCES} sentences in one paragraph, no heading, list or table, no digit (so no number and no version name), none of the characters $ \\ \` ^ _ { } = * # |, and ${PLAIN_SUMMARY_MIN_WORDS} to ${PLAIN_SUMMARY_MAX_WORDS} words. Written from the same reply as the discoveries text.`,
       },
     } : {}),
   };

@@ -1,6 +1,6 @@
 // Prompts of the two analysis-content calls: the math-to-code mapping of one program version (with
-// its significant parameters), and the text of the discoveries of the run so far followed by a
-// plain-language summary of the search. Each prompt is self-contained: the agent reads only what it
+// its significant parameters), and the run summary (the discoveries of the run so far: one or two
+// sentences and a list of the version changes) followed by a plain-language summary of the search. Each prompt is self-contained: the agent reads only what it
 // is given and writes one reply file.
 //
 // The blocks of the mapping prompt (problem, parent mapping, fit record, reply format and rules) are
@@ -8,7 +8,9 @@
 // same mapping as an additional section of its reply.
 
 import { AUX_REPLY_FILE } from "../analysis/auxCall.js";
-import { CATEGORIES, DISCOVERIES_MAX_WORDS, numberedSource, lineCount, type Mapping } from "./format.js";
+import {
+  CATEGORIES, DISCOVERIES_MAX_LINES, DISCOVERIES_MAX_WORDS, numberedSource, lineCount, type Mapping,
+} from "./format.js";
 import type { DatasetFacts, FitValue, RejectedFacts, RunFacts, VersionFacts } from "./facts.js";
 
 /** Three significant digits; exponent notation below 1e-3 and from 1e5 (`7.51e-6`). */
@@ -289,7 +291,7 @@ function discoveriesFactLines(input: DiscoveriesInput, problem = true): string[]
       : ["The run recorded no rejected attempt."]),
     "",
     ...(mappingLines.length ? ["## Equations of the best version and its parent", "", ...mappingLines] : []),
-    "## Limits to state",
+    "## Limits to respect",
     "",
     ...limits.map((l) => `- ${l}`),
     "",
@@ -297,20 +299,18 @@ function discoveriesFactLines(input: DiscoveriesInput, problem = true): string[]
 }
 
 const DISCOVERIES_ORDER = [
-  "1. The best version, its score, and what distinguishes it from its parent.",
-  "2. The changes that moved the score, each against its parent, with the parent's value and the new value (a short list).",
-  "3. What was tried without improvement: rejected attempts, and versions that scored worse than their parent.",
-  "4. Limits.",
+  "1. One or two plain sentences: the best version, named as in the table (for example `V4`), and the main mechanism that sets it apart. No score values.",
+  `2. A list of at most ${DISCOVERIES_MAX_LINES} lines, each starting with \`- \`, one version change per line in the order the versions were found, for example \`- V5 (from V3): **advection by a fitted velocity** replaces the fixed drift\`. Put the added or changed mechanism of each line in bold. Never join two version changes on one line, with a semicolon or otherwise. When the run has more versions than ${DISCOVERIES_MAX_LINES} lines allow, let one line cover consecutive steps (for example \`- V6 to V9 (from V5): ...\`). A short note on a dead end (rejected attempts, or versions worse than their parent) may take one of the lines; do not end with a list of the versions that scored worse than their parent.`,
 ];
 
-const DISCOVERIES_RULES = "Rules: every statement names the version ids it rests on, written as in the table (for example `V4`), in bold. Compare a version only with its parent. Copy numbers from the table with three significant digits. State only what the table, the recorded changes and the equations support; do not explain why a change worked unless a recorded text says so. No code blocks, no file paths, no provider names. Plain technical English.";
+const DISCOVERIES_RULES = "Rules: name versions as in the table (for example `V4`), and only versions of the table or of the rejected attempts. Compare a version only with its parent. Write no score values and no score changes (no `0.0721 -> 0.0709`, no `0.9 to 0.4`); say in words whether a change improved on its parent. State only what the table, the recorded changes and the equations support; do not explain why a change worked unless a recorded text says so. No heading, no table, no code blocks, no file paths, no provider names, and nothing after the list. Plain technical English.";
 
 /** The heading of the plain summary section, in the write-up reply and in the reply of the
  *  separate discoveries call. */
 export const PLAIN_SUMMARY_HEADING = "### PLAIN SUMMARY OF THE SEARCH";
 
 /** What the plain summary is, after its heading has been named. */
-const PLAIN_SUMMARY_TASK = "then one paragraph of 60 to 120 words for a reader who is not a specialist: what the search looks for, in the words of the problem, and what it has found so far. Plain sentences only: no mathematics, no numbers, no variable or parameter names, no version names, no Markdown and no list.";
+const PLAIN_SUMMARY_TASK = "then one or two plain sentences, 20 to 50 words in all, for a reader who is not a specialist: what the search looks for, in the words of the problem, and what it has found so far. No mathematics, no numbers, no variable or parameter names, no version names, no Markdown and no list.";
 
 export function buildDiscoveriesPrompt(input: DiscoveriesInput): string {
   const rewritten = input.schedule === "best-change"
@@ -324,7 +324,7 @@ export function buildDiscoveriesPrompt(input: DiscoveriesInput): string {
     ...discoveriesFactLines(input),
     "## What to write",
     "",
-    `Write the file \`${AUX_REPLY_FILE}\` with Markdown only: the heading \`### What the run found\`, then 150 to 250 words (never more than ${DISCOVERIES_MAX_WORDS}), in this order:`,
+    `Write the file \`${AUX_REPLY_FILE}\` with Markdown only, without a heading: at most 200 words in all (never more than ${DISCOVERIES_MAX_WORDS}), in this order:`,
     "",
     ...DISCOVERIES_ORDER,
     "",
@@ -334,10 +334,9 @@ export function buildDiscoveriesPrompt(input: DiscoveriesInput): string {
   ].join("\n");
 }
 
-/** The heading of the discoveries section of a merged write-up reply. */
+/** The heading of the discoveries section of a merged write-up reply. The file
+ *  `discoveries.md` has no heading. */
 export const WRITEUP_DISCOVERIES_HEADING = "### DISCOVERIES OF THE RUN";
-/** The heading the discoveries file starts with, as the separate call writes it. */
-export const DISCOVERIES_FILE_HEADING = "### What the run found";
 
 /** The discoveries part of a merged write-up prompt (when the text is due): the facts of the run
  *  including this attempt, then the reply section `### DISCOVERIES OF THE RUN` with the order and
@@ -352,7 +351,7 @@ export function writeupDiscoveriesLines(input: DiscoveriesInput): string[] {
     ...discoveriesFactLines(input, !input.withMapping).map((line) => (line.startsWith("##") ? `#${line}` : line)),
     WRITEUP_DISCOVERIES_HEADING,
     "",
-    `Write this section after the write-up${input.withMapping ? " and the mapping" : ""}: the heading \`${WRITEUP_DISCOVERIES_HEADING}\`, then 150 to 250 words of Markdown prose and lists (never more than ${DISCOVERIES_MAX_WORDS}), with no heading inside the section, in this order:`,
+    `Write this section after the write-up${input.withMapping ? " and the mapping" : ""}: the heading \`${WRITEUP_DISCOVERIES_HEADING}\`, then at most 200 words of Markdown (never more than ${DISCOVERIES_MAX_WORDS}), with no heading inside the section, in this order:`,
     "",
     ...DISCOVERIES_ORDER,
     "",
@@ -365,7 +364,11 @@ export function writeupDiscoveriesLines(input: DiscoveriesInput): string[] {
   ];
 }
 
-export function buildDiscoveriesRepairPrompt(prompt: string, problems: string[]): string {
+/** The repair prompt of the discoveries call. `keep` names the part of the first reply that passed
+ *  its checks (the run summary, or the plain summary section), which the agent copies unchanged. */
+export function buildDiscoveriesRepairPrompt(prompt: string, problems: string[], keep: "summary" | "plain" | null = null): string {
+  const kept = keep === "summary" ? "The run summary before the plain summary section passed its checks: copy it unchanged and rewrite the plain summary section."
+    : keep === "plain" ? `The \`${PLAIN_SUMMARY_HEADING}\` section passed its checks: copy it unchanged and rewrite the run summary before it.` : null;
   return [
     prompt,
     "",
@@ -374,5 +377,6 @@ export function buildDiscoveriesRepairPrompt(prompt: string, problems: string[])
     `A first reply was checked and could not be used. Write \`${AUX_REPLY_FILE}\` again and fix these problems:`,
     "",
     ...problems.map((p) => `- ${p}`),
+    ...(kept ? ["", kept] : []),
   ].join("\n");
 }

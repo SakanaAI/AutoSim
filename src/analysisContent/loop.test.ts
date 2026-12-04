@@ -70,7 +70,8 @@ describe("analysis-content in a run", () => {
       expect(checkStoredMapping(mapping, s.runCode)).toEqual([]);
     }
     expect(JSON.parse(readFileSync(join(content, "parameters.json"), "utf8")).versions).toHaveLength(sims.length);
-    expect(readFileSync(join(content, "discoveries.md"), "utf8")).toContain("### What the run found");
+    // The run summary has no heading: one sentence on the best version, then one line per version.
+    expect(readFileSync(join(content, "discoveries.md"), "utf8")).toMatch(/^The best version so far is V\d+;[^\n]*\n\n- V1: \*\*/);
     expect(JSON.parse(readFileSync(join(content, "provenance.json"), "utf8"))).toMatchObject({ generatedBy: "stub", run: on.split("/").pop() });
     // Three calls per iteration: every mapping and discoveries text came from the write-up call.
     const usage = mOn.analysisContentUsage as { calls: number; fromWriteup: Record<string, number> };
@@ -117,6 +118,6 @@ describe("analysis-content in a run", () => {
     await analyzeCommand({ kb: root, analysis: "stub", quiet: true });
     expect(process.exitCode ?? 0).toBe(0);
     expect(readdirSync(join(root, "analysis-content", "mappings"))).toHaveLength(simsOf(join(root, "kb.sqlite")).length);
-    expect(readFileSync(join(root, "analysis-content", "discoveries.md"), "utf8")).toContain("### What the run found");
+    expect(readFileSync(join(root, "analysis-content", "discoveries.md"), "utf8")).toMatch(/^The best version so far is V\d+;/);
   });
 });

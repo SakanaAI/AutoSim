@@ -147,3 +147,51 @@ def test_data_format_and_existing_directory_are_refused(tmp_path):
     (tmp_path / "taken").mkdir()
     with pytest.raises(ScaffoldError, match="never overwrites"):
         scaffold.plan(str(_data(tmp_path)), json.loads(_draft(tmp_path).read_text()), str(tmp_path / "taken"))
+
+
+@pytest.mark.parametrize("name", [
+    "u", "y", "T", "h", "_", "0", "12", "_1", "field", "field_0", "Field_1", "fields0", "channel1", "channel_12",
+    "ch0", "var2", "variable_3", "feature_4", "col5", "data", "data_1", "value", "signal_2", "f0", "c3", "x1",
+    "u_2", "X10",
+])
+def test_generic_field_names_flags_placeholders(name):
+    assert scaffold.generic_field_names([name]) == [name]
+
+
+@pytest.mark.parametrize("name", [
+    "sea_surface_temperature", "velocity", "velocity_x", "u_x", "vx", "prey", "grazer", "co2", "h2o",
+    "temperature2m", "density", "fieldwork", "variance", "pressure_1",
+])
+def test_generic_field_names_keeps_quantity_names(name):
+    assert scaffold.generic_field_names([name]) == []
+
+
+def test_generic_field_names_keeps_the_order_and_only_the_generic_names():
+    assert scaffold.generic_field_names(["y", "salinity", "field_0"]) == ["y", "field_0"]
+
+
+def test_the_report_warns_on_generic_field_names_and_writes_the_same_files(tmp_path):
+    out = tmp_path / "app"
+    report = scaffold.run(str(_data(tmp_path)), str(_draft(tmp_path)), str(out))
+    assert report["status"] == "written", report
+    (warning,) = report["warnings"]
+    assert warning["message"].startswith("generic field names u (one character")
+    assert "agent prompts" in warning["message"]
+    assert warning["fix"].startswith("name each field after the quantity it holds (for example sea_surface_temperature)")
+    assert warning["fix"].endswith("then rerun autosim problem new")
+    # Advisory only: the warning goes into the report, never into the written files.
+    for f in (out / "problem.json", out / "data" / "wave_shared" / "split_manifest.json"):
+        assert "generic field names" not in f.read_text()
+    assert json.loads((out / "problem.json").read_text())["fields"] == {"u": {"unit": "m/s", "description": ""}}
+    planned = scaffold.run(str(_data(tmp_path)), str(_draft(tmp_path)), str(tmp_path / "plan"), check_only=True)
+    assert planned["warnings"] == report["warnings"]
+
+
+def test_the_report_has_no_warning_for_quantity_names(tmp_path):
+    z = _arrays()
+    z["amplitude"] = z.pop("u")
+    data = tmp_path / "named.npz"
+    np.savez(data, **z)
+    report = scaffold.run(str(data), str(_draft(tmp_path, fields={"amplitude": {"unit": "m"}})), str(tmp_path / "app"))
+    assert report["status"] == "written", report
+    assert report["warnings"] == []

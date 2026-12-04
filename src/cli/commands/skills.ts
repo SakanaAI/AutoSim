@@ -188,8 +188,9 @@ export function skillsListCommand(opts: { json?: boolean } = {}): void {
     return;
   }
   process.stdout.write(`bundled skills (${source}):\n`);
+  const width = Math.max(...skills.map((s) => s.name.length));
   for (const s of skills) {
-    process.stdout.write(`  ${s.name.padEnd(22)} ${s.description}\n`);
+    process.stdout.write(`  ${s.name.padEnd(width)}  ${s.description}\n`);
   }
 }
 

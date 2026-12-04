@@ -7,7 +7,8 @@ The framework cuts the windows, makes the splits, writes a loadable application 
 (``docs/applications.md``, "Your own problem in five steps") and runs the setup checks. The draft
 names no code; the access file is generated. The rollout keys of the draft, the windows and the split
 rules are in ``scaffold_rollout.py``; this module holds the data loading, the shared draft keys (goal,
-metric draft, evaluator-only arrays), the refusals and the written files common to every problem.
+metric draft, evaluator-only arrays), the refusals, the warning on generic field names and the written
+files common to every problem.
 """
 
 from __future__ import annotations
@@ -37,10 +38,41 @@ _METRIC_NAME = re.compile(r"^val[A-Z_][A-Za-z0-9_]*$")
 GOAL_KEYS = {"question", "hypothesis", "criteria"}
 KEY_HINT = re.compile(r"(group|event|station|site|well|subject|patient|year|date|time|day|month|origin|epoch)",
                       re.IGNORECASE)
+#: Placeholder words that say nothing about the quantity a field holds (``generic_field_names``).
+GENERIC_STEMS = ("field", "channel", "chan", "ch", "var", "variable", "feature", "feat", "column", "col",
+                 "data", "array", "arr", "value", "val", "signal", "sig", "component", "comp", "series",
+                 "quantity", "dim", "state", "input", "output", "obs", "target")
+_GENERIC_NAME = re.compile(r"^(?:.|_?\d+|(?:[a-z]|(?:" + "|".join(GENERIC_STEMS) + r")s?)[_\- ]?\d*)$",
+                           re.IGNORECASE)
 
 
 class ScaffoldError(ValueError):
     """The draft or the data cannot make a problem; the message says why."""
+
+
+def generic_field_names(names: list[str]) -> list[str]:
+    """The names of ``names`` that do not say which quantity a field holds: one character (``u``,
+    ``y``, ``T``), a number (``0``, ``_1``), or a placeholder word of ``GENERIC_STEMS`` (or its plural)
+    or a single letter, alone or followed by a number (``field``, ``field_0``, ``channels1``, ``var2``,
+    ``f0``, ``x1``). Case is ignored. The viewer, the plots and the agent prompts show field names as
+    written."""
+    return [n for n in names if _GENERIC_NAME.match(str(n))]
+
+
+def field_name_warnings(names: list[str]) -> list[dict[str, str]]:
+    """The warning of the scaffold report on generic field names (empty when every name is specific).
+    Advisory: the command writes the same files either way."""
+    generic = generic_field_names(names)
+    if not generic:
+        return []
+    return [{
+        "message": f"generic field names {', '.join(generic)} (one character, a number, or a placeholder such as "
+                   "field_0, channel_1, var2, x1): the viewer, the plots and the agent prompts show these names "
+                   "as written, and they do not say what each field holds",
+        "fix": "name each field after the quantity it holds (for example sea_surface_temperature), from the "
+               "problem description or the data file's metadata, in \"fields\" of the draft and in the .npz "
+               "array of the same name, then rerun autosim problem new",
+    }]
 
 
 def _sha256(path: str | Path) -> str:
@@ -234,7 +266,7 @@ def plan(data_path: str, draft_raw: Any, out_dir: str, data_root: bool = False, 
         files.append(f"{out}/goals/{pid}.json")
     files += [f"{out}/lib/{Path(h).name}" for h in draft["metrics"].get("helpers", [])]
     p.update(draft=draft, files=files, dataRoot=str(source.resolve().parent) if data_root else None,
-             _data=data, _stored=stored)
+             warnings=field_name_warnings(list(draft["fields"])), _data=data, _stored=stored)
     return p
 
 

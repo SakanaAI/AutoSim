@@ -20,9 +20,10 @@ afterAll(() => {
 });
 
 describe("autosim skills", () => {
-  it("bundles the quickstart, data-preparation, and search skills with valid frontmatter", () => {
+  it("bundles the quickstart, data-preparation, search, and literature skills with valid frontmatter", () => {
     const skills = listBundledSkills(skillsSourceDir());
     expect(skills.map((s) => s.name)).toEqual([
+      "autosim-find-literature",
       "autosim-prepare-data",
       "autosim-quickstart",
       "autosim-search",
@@ -73,6 +74,7 @@ describe("autosim skills", () => {
     expect(existsSync(join(dest, "autosim-quickstart", "SKILL.md"))).toBe(true);
     expect(existsSync(join(dest, "autosim-prepare-data", "SKILL.md"))).toBe(true);
     expect(existsSync(join(dest, "autosim-search", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(dest, "autosim-find-literature", "SKILL.md"))).toBe(true);
     expect(readFileSync(join(sibling, "SKILL.md"), "utf8")).toContain("my-custom-skill");
   });
 
@@ -136,6 +138,6 @@ describe("autosim skills", () => {
     }
     expect(existsSync(join(home, ".agents", "skills", "autosim-quickstart", "SKILL.md"))).toBe(true);
     expect(existsSync(join(home, ".claude", "skills", "autosim-quickstart", "SKILL.md"))).toBe(true);
-    expect(out.join("")).toMatch(/would install 3 skill\(s\)/);
+    expect(out.join("")).toMatch(/would install 4 skill\(s\)/);
   });
 });

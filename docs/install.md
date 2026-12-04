@@ -7,7 +7,7 @@ This guide takes you from a fresh machine to your first AutoSim run. It assumes 
 | Component | Purpose | Location |
 |---|---|---|
 | AutoSim | `autosim` CLI (TypeScript), Python data plane (evaluator, metrics, rendering, Marimo UI), and bundled Agent Skills (`skills/`) | npm global prefix (for example `/usr/local/lib/node_modules/autosim`) |
-| Agent skills | Guides installed by `autosim skills install` (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`) | `~/.agents/skills/` and detected `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/skills/`, `~/.cursor/skills/` |
+| Agent skills | Guides installed by `autosim skills install` (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, `autosim-find-literature`) | `~/.agents/skills/` and detected `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/skills/`, `~/.cursor/skills/` |
 | Python environment | Core numerical and visualization libraries (`py/requirements.txt`), created by `autosim setup` | `~/.cache/autosim/python` (or `$XDG_CACHE_HOME/autosim/python`) |
 | Setup record | Records the interpreter path for all subsequent commands | `~/.config/autosim/python.json` (or `$XDG_CONFIG_HOME/autosim/python.json`) |
 | Temporary scratch | Split caches, per-eval scratch arrays, and agent working directories | `$TMPDIR` (override eval scratch with `AUTOSIM_EVAL_SCRATCH_DIR`) |
@@ -97,7 +97,7 @@ Julia runs only on Linux with `bubblewrap` because `juliacall` executes outside 
 autosim skills install
 ```
 
-This copies `autosim-quickstart`, `autosim-prepare-data`, and `autosim-search` into the skills directories of your coding agents, so your agent knows how to check an installation, format trajectory data, scaffold problems, run searches, and launch `autosim viz ui`. Run in a terminal, the command asks two questions: install for every project (your home directory: `~/.agents/skills` and `~/.<agent>/skills`) or for this project only (`<project>/.agents/skills` and `<project>/.<agent>/skills`, where the project is the Git repository of the current directory, else the current directory), and for which agents (default: `agents` and each agent with a configuration directory in your home directory, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`).
+This copies `autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, and `autosim-find-literature` into the skills directories of your coding agents, so your agent knows how to check an installation, format trajectory data, scaffold problems, run searches, launch `autosim viz ui`, and find reference papers and public datasets for a problem. Run in a terminal, the command asks two questions: install for every project (your home directory: `~/.agents/skills` and `~/.<agent>/skills`) or for this project only (`<project>/.agents/skills` and `<project>/.<agent>/skills`, where the project is the Git repository of the current directory, else the current directory), and for which agents (default: `agents` and each agent with a configuration directory in your home directory, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`).
 
 With an option, or when no terminal is attached (for example from a coding agent's shell), it installs without asking, into the home directory by default:
 
@@ -147,7 +147,7 @@ When an agent is named, with `--agent <spec>` or by the `agent.yaml` of an appli
   "schema": "autosim-problem/1",
   "id": "my_problem",
   "description": "What one trajectory is, how it was measured, and what drives it.",
-  "fields": { "u": { "unit": "m/s", "description": "velocity" } },
+  "fields": { "velocity": { "unit": "m/s", "description": "flow velocity along the channel" } },
   "scalars": { "forcing": { "unit": "N", "description": "constant forcing" } },
   "dt": 0.1,
   "windows": { "input": 4, "horizon": 8, "perTrajectory": "all" },

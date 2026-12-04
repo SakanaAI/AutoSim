@@ -24,7 +24,7 @@ autosim skills install        # installs AutoSim skills for your coding agent
 autosim doctor --agent claude  # verifies Node, Python, sandbox, and that the agent is logged in (one short call)
 ```
 
-`autosim skills install` installs three skills (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`). In a terminal it asks whether to install them for every project (your home directory: `~/.agents/skills` and each detected agent directory, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`) or for this project only, and for which agents; `--project` installs without asking into the top level of the Git repository that holds the current directory (which can be a parent directory), else into the current directory; add `--dry-run` to print the directories first. Run `autosim skills list` to inspect them. Name the agent you use in `autosim doctor --agent <spec>`: doctor then makes one short call to check the login, and every `fail` or `warn` line has a `fix:` line under it. See [docs/install.md](docs/install.md) for custom Python environments, Julia setup, and optional extras.
+`autosim skills install` installs four skills (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, `autosim-find-literature`). In a terminal it asks whether to install them for every project (your home directory: `~/.agents/skills` and each detected agent directory, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`) or for this project only, and for which agents; `--project` installs without asking into the top level of the Git repository that holds the current directory (which can be a parent directory), else into the current directory; add `--dry-run` to print the directories first. Run `autosim skills list` to inspect them. Name the agent you use in `autosim doctor --agent <spec>`: doctor then makes one short call to check the login, and every `fail` or `warn` line has a `fix:` line under it. See [docs/install.md](docs/install.md) for custom Python environments, Julia setup, and optional extras.
 
 ## Getting started
 
@@ -34,6 +34,8 @@ Open your coding agent in a dedicated project folder for AutoSim and tell it wha
   > *"Verify my AutoSim install with the damped-wave example (or run a 5-iteration search on the `plankton-patches` example) and show me how to open the results UI."*
 - **Run on your own dataset:**
   > *"Help me set up AutoSim on my trajectory data in `./my_data/`. Check whether my task fits AutoSim, ask me about the variables, units, split, metrics, and scientific question, and show me the launch summary before a 1-iteration sanity check. Let me review the setup before launching a longer search."*
+- **Find reference papers and public datasets** (skill `autosim-find-literature`; it asks before any download and starts no run):
+  > *"Here is the problem description of my run, my question and my hypothesis. Find papers with the physical parameter ranges, canonical models and conservation laws of this process, and public datasets that fit AutoSim. Cite every source, mark what you could not verify, and tell me how to add the findings to my problem description."*
 
 **Desktop apps** (the Claude desktop app, the Codex app, Pi): open or create a project folder in the app before your first prompt. Without one, some apps write files into their own default folder (for example `Documents/Codex/`), away from your data and your runs.
 
@@ -54,12 +56,12 @@ Point your coding agent to the bundled skill guides printed by `autosim skills l
 
 ```markdown
 I have installed AutoSim (`autosim --version`). Run `autosim skills list` to locate the bundled
-`SKILL.md` guides (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`), read the ones
-relevant to my request, and walk me interactively through checking the environment, preparing my
-data (or running an example), running a 1-iteration sanity check, reviewing the generated files
-with me, and launching the full search. Before any `autosim run`, show me the launch summary of the
-`autosim-search` skill and wait for my approval. When a command fails, show me the error and stop.
-Never modify the installed AutoSim package.
+`SKILL.md` guides (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`,
+`autosim-find-literature`), read the ones relevant to my request, and walk me interactively through
+checking the environment, preparing my data (or running an example), running a 1-iteration sanity
+check, reviewing the generated files with me, and launching the full search. Before any
+`autosim run`, show me the launch summary of the `autosim-search` skill and wait for my approval.
+When a command fails, show me the error and stop. Never modify the installed AutoSim package.
 ```
 
 </details>

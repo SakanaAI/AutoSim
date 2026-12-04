@@ -157,12 +157,13 @@ log "installed package unchanged ($(wc -l <"$work/manifest-after.txt" | tr -d ' 
 # Files that setup, doctor, skills and the agent resolution read from the installed package.
 for f in py/requirements.txt py/requirements-media.txt py/requirements-julia.txt py/julia-packages.json \
          py/autosim_viz/notebooks/analysis.py adapters/headless.sh examples/damped-wave/autosim/__init__.py \
-         skills/autosim-quickstart/SKILL.md skills/autosim-prepare-data/SKILL.md skills/autosim-search/SKILL.md LICENSE; do
+         skills/autosim-quickstart/SKILL.md skills/autosim-prepare-data/SKILL.md skills/autosim-search/SKILL.md \
+         skills/autosim-find-literature/SKILL.md LICENSE; do
   [ -f "$pkg/$f" ] || { echo "the installed package lacks $f" >&2; exit 1; }
 done
 "$autosim" skills list --json >/dev/null
 "$autosim" skills install --dir "$work/skills-out" >/dev/null
-for s in autosim-quickstart autosim-prepare-data autosim-search; do
+for s in autosim-quickstart autosim-prepare-data autosim-search autosim-find-literature; do
   [ -f "$work/skills-out/$s/SKILL.md" ] || { echo "autosim skills install missed $s" >&2; exit 1; }
 done
 [ -x "$pkg/adapters/headless.sh" ] || { echo "adapters/headless.sh is not executable" >&2; exit 1; }

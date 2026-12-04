@@ -1,9 +1,13 @@
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { describeProblemReport, problemNew } from "./problem.js";
+
+/** The interpreter of the data plane in the test environment (tests that need it skip without it). */
+const python = process.env.AUTOSIM_EVAL_PYTHON;
 
 describe("autosim problem new", () => {
   let dir: string;
@@ -48,6 +52,25 @@ describe("autosim problem new", () => {
     expect(describeProblemReport(report)).toMatch(/^refused: /);
     expect(existsSync(join(dir, "app"))).toBe(false);
   });
+
+  it.skipIf(!python)("prints the warning and the fix of the data plane for a generic field name", () => {
+    const data = join(dir, "data.npz");
+    const made = spawnSync(python!, ["-c", "import numpy as np, sys; r = np.random.default_rng(0); " +
+      "np.savez(sys.argv[1], y=r.normal(size=(8, 24, 6)))", data], { encoding: "utf8" });
+    expect(made.status, made.stderr).toBe(0);
+    const draft = join(dir, "draft.json");
+    writeFileSync(draft, JSON.stringify({
+      schema: "autosim-problem/1", id: "generic_name", fields: { y: {} }, dt: 0.1,
+      windows: { input: 2, horizon: 4 }, split: { rule: "trajectory", seed: 0, fractions: { val: 0.25, test: 0.25 } },
+    }));
+    const report = problemNew({ data, draft, out: join(dir, "app"), check: true });
+    expect(report.status).toBe("planned");
+    expect(report.warnings).toHaveLength(1);
+    const text = describeProblemReport(report);
+    expect(text).toContain("warning: generic field names y (one character, a number, or a placeholder");
+    expect(text).toContain("\n  fix: name each field after the quantity it holds (for example sea_surface_temperature)");
+    expect(existsSync(join(dir, "app"))).toBe(false);
+  }, 60_000);
 });
 
 describe("describeProblemReport", () => {
@@ -57,5 +80,13 @@ describe("describeProblemReport", () => {
       leakage: { duplicates: { "train-val": 0 }, sharedFrames: { "train-val": 0, "val-test": 0 }, warnings: [] },
     });
     expect(text).toContain('frames shared across splits {"train-val":0,"val-test":0}');
+  });
+
+  it("prints each warning with its fix before the next command, and nothing without warnings", () => {
+    const base = { status: "written" as const, examples: 16, splits: { train: 8 }, shapes: {}, files: [], next: "autosim run" };
+    const text = describeProblemReport({ ...base, warnings: [{ message: "generic field names y", fix: "name each field" }] });
+    expect(text.trimEnd().split("\n").slice(-3)).toEqual(
+      ["warning: generic field names y", "  fix: name each field", "next: autosim run"]);
+    expect(describeProblemReport({ ...base, warnings: [] })).not.toContain("warning:");
   });
 });

@@ -19,7 +19,9 @@ const log = fs.readFileSync(path.join(__dirname, ".maplog"), "utf8").trim();
 const first = (prompt.trim().split("\n")[0] || "");
 // Version ids (<dataset>-v<n>) in numeric order.
 const versionIds = () => [...new Set(prompt.match(/\b[a-z0-9_]+-v\d+\b/g) || [])].sort((a, b) => Number(/\d+$/.exec(a)[0]) - Number(/\d+$/.exec(b)[0]));
-const PLAIN = "\n### PLAIN SUMMARY OF THE SEARCH\nThe search looks for a short program that turns a recorded pattern into its next state. " + "The test agent writes this sentence to fill the paragraph. ".repeat(4) + "\n";
+const PLAIN = "\n### PLAIN SUMMARY OF THE SEARCH\nThe search looks for a short program that turns a recorded pattern into its next state. " + "The test agent writes this sentence to fill the paragraph.\n";
+// The run summary: one sentence naming the best version, then one list line.
+const summary = (best) => "The best version is " + best + ", a damped copy of the last frame.\n\n- " + best + ": **damped frame copy** written by the test agent.\n";
 const note = (k) => fs.appendFileSync(path.join(log, "calls.txt"), k + "\n");
 const maxLine = () => { const m = /between 1 and (\d+)\./.exec(prompt); return m ? Number(m[1]) : 1; };
 const mapping = () => JSON.stringify({ overview: "Repeats a damped copy of the last frame.", entries: [{ term: "frame update",
@@ -37,7 +39,7 @@ if (first.startsWith("# Review the work so far")) {
   if (prompt.includes("### DISCOVERIES OF THE RUN")) {
     note("writeup-discoveries");
     const m = /Best versions? by the run's selection: \x60([^\x60]+)\x60/.exec(prompt);
-    reply += "\n### DISCOVERIES OF THE RUN\nThe best version is **" + (m ? m[1] : "none") + "**. " + "word ".repeat(60) + "\n";
+    reply += "\n### DISCOVERIES OF THE RUN\n" + summary(m ? m[1] : "none");
   }
   if (prompt.includes("### PLAIN SUMMARY OF THE SEARCH")) reply += PLAIN;
   fs.writeFileSync("reply.md", reply);
@@ -47,7 +49,7 @@ if (first.startsWith("# Review the work so far")) {
 } else if (first.startsWith("# What the run has found")) {
   note("discoveries");
   const m = /Best versions? by the run's selection: \x60([^\x60]+)\x60/.exec(prompt);
-  fs.writeFileSync("reply.md", "### What the run found\n\nThe best version is **" + (m ? m[1] : "none") + "**. " + "word ".repeat(60) + "\n" + PLAIN);
+  fs.writeFileSync("reply.md", summary(m ? m[1] : "none") + PLAIN);
 } else {
   note("generation");
   const n = fs.readdirSync(log).filter((f) => f.startsWith("gen-")).length + 1;
@@ -150,7 +152,7 @@ describe.skipIf(process.platform === "win32")("default analysis-content generati
     expect(written).toBeGreaterThanOrEqual(2);
     expect(written).toBeLessThanOrEqual(6);
     const text = readFileSync(join(defaultRun.bundle, "analysis-content", "discoveries.md"), "utf8");
-    expect(text.startsWith("### What the run found\n\nThe best version is **")).toBe(true);
+    expect(text).toMatch(/^The best version is V\d+, a damped copy of the last frame\.\n\n- V\d+: \*\*damped frame copy\*\*/);
     // Counted from 1: the sixth iteration of the run (`iteration: 5` in the trace).
     expect(text.trimEnd().endsWith("_Written after iteration 6 of the run._")).toBe(true);
     // The plain summary comes from the same write-up replies and is stored apart from the discoveries.

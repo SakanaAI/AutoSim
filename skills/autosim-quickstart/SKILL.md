@@ -25,6 +25,8 @@ When the user brings their own task instead of an example, check it before anyth
 
 If the task fits, continue with the `autosim-prepare-data` skill. If it does not, tell the user which condition fails and why, and ask whether to reshape the task or to continue with ordinary analysis without AutoSim. Never solve the task yourself without AutoSim and present it as an AutoSim result.
 
+When the user wants reference papers (physical parameter ranges, canonical models, conservation laws) or a public dataset to try AutoSim on, use the `autosim-find-literature` skill: it searches, cites its sources, asks before any download, and starts no run.
+
 ## 1. Check the installation
 
 ```sh
@@ -116,4 +118,4 @@ autosim viz ui ../runs/first
 autosim simulation best --dataset damped_wave --kb ../runs/first
 ```
 
-Read `../runs/first/summary.md` to summarize validation RMSE, held-out test status, and the winning program for the user.
+Read `../runs/first/summary.md` to summarize validation RMSE, held-out test status, and the winning program for the user. To check whether fitted values are physically plausible against published ranges, use the `autosim-find-literature` skill (section 5).

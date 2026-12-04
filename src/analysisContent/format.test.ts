@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { checkMapping, checkPlainSummary, checkStoredMapping, extractJsonObject, lineCount, numberedSource, sha256Text, wordCount } from "./format.js";
+import {
+  checkMapping, checkPlainSummary, checkStoredMapping, extractJsonObject, lineCount, numberedSource, sentenceCount, sha256Text, wordCount,
+} from "./format.js";
 import { checkDiscoveries } from "./generate.js";
 import { agentVisibleMetric, flattenFitParameters, lineageOrder, type RunFacts, type VersionFacts } from "./facts.js";
 
@@ -86,54 +88,130 @@ describe("run facts", () => {
 
 describe("discoveries checks", () => {
   const facts = {
-    versions: [{ id: "d-v1", label: "V1" }, { id: "d-v2", label: "V2" }],
+    objectiveKey: "valRmse",
+    versions: [{ id: "d-v1", label: "V1", metrics: { valRmse: 0.9, trainRmse: 0.95 } }, { id: "d-v2", label: "V2", metrics: { valRmse: 0.4 } }],
     rejected: [{ simulationId: "d-v3", label: "V3" }],
   } as unknown as RunFacts;
-  const words = (n: number) => Array.from({ length: n }, () => "word").join(" ");
+  const good = [
+    "The best version so far is V2, which fits the decay factor of the state on the training split.",
+    "",
+    "- V1: **fixed decay factor** applied to the state at every step.",
+    "- V2 (from V1): **fitted decay factor** set from the training split; it improved on its parent.",
+    "- V3 (from V1): **explicit growth term**, rejected because its rollout was not finite.",
+  ].join("\n");
+  const list = (n: number) => Array.from({ length: n }, (_, i) => `- V${(i % 2) + 1}: **change ${i + 1}** of the program.`).join("\n");
 
-  it("accepts a text that names the best version and only known versions", () => {
-    expect(checkDiscoveries(`### What the run found\n\nThe best version is **V2**; **V3** was rejected. ${words(60)}`, facts, ["d-v2"])).toEqual([]);
+  it("accepts an opening of one or two sentences and one list line per version change", () => {
+    expect(checkDiscoveries(good, facts, ["d-v2"])).toEqual([]);
+    // Physical parameter values are allowed, an abbreviation does not end the opening sentence, and
+    // version ids may be bold beside the mechanism.
+    const values = "The best version is **V2**, e.g. a decay with a fitted factor near 0.85 per step. It keeps the grid of V1.\n\n- **V2** (from V1): **fitted decay** with a rate of 0.85 instead of 1.\n";
+    expect(checkDiscoveries(values, facts, ["d-v2"])).toEqual([]);
+    expect(checkDiscoveries(`The best version is V2, a decay.\n\n${list(10)}`, facts, ["d-v2"])).toEqual([]);
+  });
+
+  it("refuses a heading, a table, a long opening, a long list, text after the list and a missing list", () => {
+    expect(checkDiscoveries(`### What the run found\n\n${good}`, facts, ["d-v2"])).toEqual(["the text holds a heading; write no heading"]);
+    expect(checkDiscoveries(`${good}\n| a | b |`, facts, ["d-v2"])).toEqual(expect.arrayContaining(["the text holds a table; write sentences and a list only"]));
+    expect(checkDiscoveries(`The best version is V2. It fits a factor. It keeps the grid.\n\n${list(2)}`, facts, ["d-v2"]))
+      .toEqual(["the opening has 3 sentences before the list; write one or two"]);
+    expect(checkDiscoveries(`The best version is V2, a decay.\n\n${list(11)}`, facts, ["d-v2"]))
+      .toEqual(["the list has 11 lines; write at most 10, one line covering consecutive steps where needed"]);
+    expect(checkDiscoveries(`${good}\n\nTried without improvement: V3.`, facts, ["d-v2"])).toEqual(["the text goes on after the list; end the text with the list"]);
+    expect(checkDiscoveries("The best version is V2, which fits the decay factor of the state on the training split of the run.", facts, ["d-v2"]))
+      .toEqual(["the text has no list; after the opening, write one line per version change, each starting with `- `"]);
+    expect(checkDiscoveries(list(3), facts, ["d-v2"])[0]).toMatch(/^the text does not open with sentences/);
+  });
+
+  it("refuses two changes on one line, a line without a bold mechanism, score changes and score values", () => {
+    expect(checkDiscoveries(good.replace("- V3 (from V1)", "- V2 (from V1): **fit**; V3 (from V1)"), facts, ["d-v2"]))
+      .toEqual(["list line 3 joins two version changes with a semicolon; write one change per line"]);
+    expect(checkDiscoveries(good.replace("**fixed decay factor**", "fixed decay factor"), facts, ["d-v2"]))
+      .toEqual(["list line 1 has no mechanism in bold; put the added or changed mechanism in **bold**"]);
+    expect(checkDiscoveries(good.replace("**fixed decay factor**", "**V1**"), facts, ["d-v2"]))
+      .toEqual(["list line 1 has no mechanism in bold; put the added or changed mechanism in **bold**"]);
+    for (const change of ["0.0721 -> 0.0709", "0.9 → 0.4", "0.9 to 0.4", "7.5e-6 => 6e-6"]) {
+      expect(checkDiscoveries(good.replace("; it improved on its parent", `, ${change}`), facts, ["d-v2"]))
+        .toEqual([`the text holds a score change (${change}); write no score values and no score arrows`]);
+    }
+    for (const value of ["valRmse 0.4", "RMSE of 0.4", "0.4 RMSE", "trainRmse = 0.45", "a score of 0.4"]) {
+      expect(checkDiscoveries(good.replace("; it improved on its parent", ` (${value})`), facts, ["d-v2"]))
+        .toEqual([`the text gives a score value (${value.replace(/^a /, "")}); write no score values`]);
+    }
+    // Version ranges and step counts are not score changes.
+    expect(checkDiscoveries(good.replace("- V3 (from V1)", "- V2 to V3 (from V1) over 2 to 4 steps"), facts, ["d-v2"])).toEqual([]);
   });
 
   it("refuses an unknown version, a missing best version, code and a long text", () => {
-    const problems = checkDiscoveries(`**V9** is best.\n\`\`\`\ncode\n\`\`\`\n${words(320)}`, facts, ["d-v2"]);
+    const problems = checkDiscoveries(`The best is V9.\n\n- V9: **x**\n\`\`\`\ncode\n\`\`\`\n${"- V1: **word** " + "word ".repeat(300)}`, facts, ["d-v2"]);
     expect(problems).toEqual(expect.arrayContaining([
-      "the text holds a code block; write Markdown prose and lists only",
+      "the text holds a code block; write sentences and a list only",
       "the text does not name the best version V2",
       "the text names versions that the run does not have: V9",
     ]));
-    expect(problems.some((p) => p.includes("write at most 250"))).toBe(true);
+    expect(problems.some((p) => p.includes("write at most 200"))).toBe(true);
     expect(wordCount("### Heading\n\n- **V1** moved 0.1 to 0.2")).toBe(6);
   });
+
   it("accepts V<n> alone for a label with the dataset, and refuses the earlier s<nnn> names", () => {
-    const multi = { versions: [{ id: "rot-v1", label: "rot V1" }, { id: "rot-v2", label: "rot V2" }], rejected: [] } as unknown as RunFacts;
-    expect(checkDiscoveries(`The best version is **V2**, child of **rot V1**. ${words(60)}`, multi, ["rot-v2"])).toEqual([]);
-    expect(checkDiscoveries(`The best version is **s002**. ${words(60)}`, facts, ["d-v2"])).toEqual([
+    const multi = { objectiveKey: "valRmse", versions: [{ id: "rot-v1", label: "rot V1", metrics: {} }, { id: "rot-v2", label: "rot V2", metrics: {} }], rejected: [] } as unknown as RunFacts;
+    expect(checkDiscoveries("The best version is V2, a damped copy of the frame.\n\n- rot V1: **frame copy**.\n- V2 (from rot V1): **damping** of the copy.", multi, ["rot-v2"])).toEqual([]);
+    expect(checkDiscoveries("The best version is V2, a damped copy of the frame.\n\n- rot V1: **frame copy**; rot V2 (from rot V1): **damping** of the copy.", multi, ["rot-v2"]))
+      .toEqual(["list line 1 joins two version changes with a semicolon; write one change per line"]);
+    expect(checkDiscoveries(good.replace("The best version so far is V2", "The best version so far is s002").replaceAll("V2", "s002"), facts, ["d-v2"])).toEqual([
       "the text does not name the best version V2",
       "the text names versions as s002; write them as in the table (V1, V2, ...)",
     ]);
     // Versions of a run made before the `v` form are named V<n> as well.
-    const earlier = { versions: [{ id: "d-s001", label: "V1" }, { id: "d-s002", label: "V2" }], rejected: [] } as unknown as RunFacts;
-    expect(checkDiscoveries(`The best version is **V2**. ${words(60)}`, earlier, ["d-s002"])).toEqual([]);
+    const earlier = { objectiveKey: "valRmse", versions: [{ id: "d-s001", label: "V1", metrics: {} }, { id: "d-s002", label: "V2", metrics: {} }], rejected: [{ simulationId: "d-s003", label: "V3" }] } as unknown as RunFacts;
+    expect(checkDiscoveries(good, earlier, ["d-s002"])).toEqual([]);
+  });
+});
+
+describe("sentence count", () => {
+  it("ends a sentence at a mark before a capital letter or at the end of the text", () => {
+    expect(sentenceCount("")).toBe(0);
+    expect(sentenceCount("One sentence without a final mark")).toBe(1);
+    expect(sentenceCount("First one. Second one!")).toBe(2);
+    expect(sentenceCount("Does it hold? Yes, it holds. Then a third")).toBe(3);
+    expect(sentenceCount("It says \"done.\" Then it stops.")).toBe(2);
+    expect(sentenceCount("A rate (in units.) Next one.")).toBe(2);
+    expect(sentenceCount("It keeps the **decay**. **Damping** follows.")).toBe(2);
+  });
+
+  it("does not end a sentence after an abbreviation, an initial, or before a lower-case word", () => {
+    expect(sentenceCount("It damps the waves, e.g. Rayleigh damping, and keeps the mean. It stops.")).toBe(2);
+    // `et al.` before a capital letter stays inside the sentence: a missed end counts fewer sentences.
+    expect(sentenceCount("It uses i.e. Fourier modes, as in Smith et al. Their model holds.")).toBe(1);
+    expect(sentenceCount("It fits approx. Two terms, etc. The rest stays, etc. and so on.")).toBe(2);
+    expect(sentenceCount("The model of J. Smith holds. It ends.")).toBe(2);
+    expect(sentenceCount("It grows... then decays. It ends.")).toBe(2);
+    expect(sentenceCount("It holds values etc.")).toBe(1);
   });
 });
 
 describe("plain summary checks", () => {
   const good = "The search looks for a short program that predicts how a fading pattern on a grid changes from one moment "
-    + "to the next. The first program shrank the pattern by a fixed amount at every step. The best program keeps the same "
-    + "rule but learns the amount of shrinking from the recorded past, and it follows the recordings much more closely.";
+    + "to the next. The best program learns the amount of shrinking from the recorded past and follows the recordings closely.";
 
-  it("accepts one paragraph of plain sentences", () => {
+  it("accepts one or two plain sentences", () => {
     expect(checkPlainSummary(good)).toEqual([]);
     expect(checkPlainSummary(`\n${good}\n`)).toEqual([]);
+    expect(checkPlainSummary("The search looks for a short program that predicts how a fading pattern on a grid changes, e.g. how fast it fades.")).toEqual([]);
   });
 
-  it("refuses numbers, version names, mathematics, Markdown, lists, a second paragraph and a short text", () => {
-    expect(checkPlainSummary(`${good} The best is V2.`)).toEqual(["the plain summary holds digits; write no numbers and no version names"]);
-    expect(checkPlainSummary(`${good} It fits $k_d$ = **gain**.`)[0]).toMatch(/^the plain summary holds the characters \$ _ = \*; write no mathematics/);
-    expect(checkPlainSummary(`${good}\n\n${good}`)).toEqual(["the plain summary has more than one paragraph; write one paragraph"]);
-    expect(checkPlainSummary(`- ${good}`)).toEqual(["the plain summary holds a heading, a list or a table; write one paragraph of sentences"]);
-    expect(checkPlainSummary("The search looks for a program.")).toEqual(["the plain summary has 6 words; write 60 to 120"]);
+  it("refuses a third sentence, numbers, version names, mathematics, Markdown, lists, a second paragraph, a short and a long text", () => {
+    expect(checkPlainSummary(`${good} It also fades.`)).toEqual(["the plain summary has 3 sentences; write at most 2"]);
+    expect(checkPlainSummary(`${good.slice(0, -1)}, as V2 does.`)).toEqual(["the plain summary holds digits; write no numbers and no version names"]);
+    expect(checkPlainSummary(`${good.slice(0, -1)}, with $k_d$ = **gain**.`)[0]).toMatch(/^the plain summary holds the characters \$ _ = \*; write no mathematics/);
+    expect(checkPlainSummary(`${good}\n\n${good}`)).toEqual([
+      "the plain summary has more than one paragraph; write one or two sentences in one paragraph",
+      "the plain summary has 4 sentences; write at most 2",
+      "the plain summary has 80 words; write at most 50",
+    ]);
+    expect(checkPlainSummary(`- ${good}`)).toEqual(["the plain summary holds a heading, a list or a table; write one or two plain sentences"]);
+    expect(checkPlainSummary("The search looks for a program.")).toEqual(["the plain summary has 6 words; write 20 to 50"]);
+    expect(checkPlainSummary(`${good.slice(0, -1)} ${"and keeps the shape of the pattern ".repeat(5)}too.`)).toEqual(["the plain summary has 76 words; write at most 50"]);
     expect(checkPlainSummary("  ")).toEqual(["the plain summary is empty"]);
   });
 });

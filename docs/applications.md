@@ -32,7 +32,7 @@ Schema `autosim-problem/1` (unknown keys are refused):
   "schema": "autosim-problem/1",
   "id": "my_column",
   "description": "What one trajectory is, how it was measured, and any grid or boundary details.",
-  "fields": { "T": { "unit": "K", "description": "temperature" }, "S": { "unit": "psu" } },
+  "fields": { "temperature": { "unit": "K", "description": "sea water temperature" }, "salinity": { "unit": "psu" } },
   "scalars": { "wind": { "unit": "m/s" } },
   "dt": 600,
   "windows": { "input": 1, "horizon": 48, "perTrajectory": "first" },
@@ -60,13 +60,26 @@ Schema `autosim-problem/1` (unknown keys are refused):
 | `goal` | no | `{"question", "hypothesis", "criteria"}`; written to `goals/<id>.json` |
 | `allowDuplicates` | no | Set `true` to allow identical windows across splits (blocked by default across every split pair, including `train-val` and `train-test`) |
 
+**Field names.** The viewer, the plots and the agent prompts show the field names as written, so name each field after the quantity it holds (for example `sea_surface_temperature` for a field stored as `y`), from the problem description or the data file's metadata. When each field is its own array, the `.npz` array has the same name. `autosim problem new` prints a warning with a fix (and lists it under `warnings` of the `--json` report) when a field name is generic:
+
+- one character (`u`, `y`, `T`), common physical symbols included;
+- a number (`0`, `_1`);
+- a placeholder word (`field`, `channel`, `var`, `variable`, `feature`, `column`, `data`, `array`, `value`, `signal`, `component`, `series`, `quantity`, `state` and a few similar words, or their plurals; the list is `GENERIC_STEMS` in `py/autosim_eval/scaffold.py`) or a single letter, alone or followed by a number (`field_0`, `channel_1`, `var2`, `f0`, `c3`, `x1`).
+
+The warning does not stop the command and does not change the written files. For a field named `y` the command prints:
+
+```text
+warning: generic field names y (one character, a number, or a placeholder such as field_0, channel_1, var2, x1): the viewer, the plots and the agent prompts show these names as written, and they do not say what each field holds
+  fix: name each field after the quantity it holds (for example sea_surface_temperature), from the problem description or the data file's metadata, in "fields" of the draft and in the .npz array of the same name, then rerun autosim problem new
+```
+
 ### 3. Validate the plan (`--check`)
 
 ```sh
 autosim problem new --data data.npz --draft draft.json --out my-app --check
 ```
 
-Checks the draft against the arrays, prints split window counts, checks for duplicate windows or frame overlap across splits, and lists the files that would be created. Writes nothing.
+Checks the draft against the arrays, prints split window counts, checks for duplicate windows or frame overlap across splits, warns about generic field names, and lists the files that would be created. Writes nothing.
 
 ### 4. Generate the application directory
 
@@ -314,7 +327,7 @@ Place `goals/<id>.json` (or `goals/<id>/goal.json` plus optional `metrics/goal.j
 
 ### Common `ProblemSpec` fields
 
-Core fields (`field_names`, `scalar_names`, `n_steps_input`, `rollout_horizon`, `n_train`, `n_val`, `n_test`, `n_ood`, `max_horizon`, and more) are defined in `py/dataset_registry.py`. Fields commonly set by applications:
+Core fields (`field_names`, `scalar_names`, `n_steps_input`, `rollout_horizon`, `n_train`, `n_val`, `n_test`, `n_ood`, `max_horizon`, and more) are defined in `py/dataset_registry.py`. Name each entry of `field_names` after the quantity it holds, as in a draft ([field names](#2-write-draftjson)): the viewer, the plots and the agent prompts show the names as written, and a `ProblemSpec` written by hand gets no warning. Fields commonly set by applications:
 
 | Field | Meaning |
 |---|---|
