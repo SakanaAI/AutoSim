@@ -151,12 +151,12 @@ JSON
         preflightRepairs: 1,
       });
       expect(evaluations).toBe(1);
-      const child = kb.getSimulation("wake_sim-s002");
+      const child = kb.getSimulation("wake_sim-v2");
       expect(child?.metrics.valRmse).toBe(CYLINDER_SUPPORTED_CHILD_METRICS.valRmse);
 
       const analysis = kb.listAnalyses({ datasetId: CYLINDER_CALIBRATION_DATASET_ID })[0];
       expect(analysis).toMatchObject({
-        producedSimulationId: "wake_sim-s002",
+        producedSimulationId: "wake_sim-v2",
         observationIds: [CYLINDER_H16_OBSERVATION_ID],
         predictionResults: {
           valRmse: { parent: 0.049371, child: 0.044, status: "supported" },
@@ -167,7 +167,7 @@ JSON
         status: "complete",
       }).find((observation) => observation.toolName === "parent_delta");
       expect(delta).toMatchObject({
-        simulationId: "wake_sim-s002",
+        simulationId: "wake_sim-v2",
         scope: "val_sanitized",
         measurements: {
           predictions: {

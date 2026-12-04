@@ -62,9 +62,9 @@ def test_profile_line_is_the_row_mean():
 
 def test_caption_has_date_lead_week_and_rmse():
     labels = ["2005-01-03", "2005-01-10", "2005-01-17"]
-    assert A.profile_caption("tiled_obs-s004", 2, labels, 0.1234, PROF) == \
-        "Simulation 4 · 2005-01-17 · lead week 2 · RMSE 0.12 m"
-    assert A.profile_caption("tiled_obs-s004", 2, None, 0.5, PROF) == "Simulation 4 · t = 2 · RMSE 0.50 m"
+    assert A.profile_caption("tiled_obs-v4", 2, labels, 0.1234, PROF) == \
+        "V4 · 2005-01-17 · lead week 2 · RMSE 0.12 m"
+    assert A.profile_caption("tiled_obs-v4", 2, None, 0.5, PROF) == "V4 · t = 2 · RMSE 0.50 m"
 
 
 def test_no_built_in_dataset_declares_a_clip_policy(monkeypatch):

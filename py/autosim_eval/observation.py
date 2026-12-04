@@ -47,18 +47,18 @@ def _select_visual_fields(field_measurements: list[dict[str, Any]], limit: int =
     chosen = [index for index, _, _ in vectors[:limit]]
     # A pressure field is a scored target of its own. Prefer it to another generic scalar after the
     # velocity components, and never spend a visual slot on a framework-only mask channel.
-    pressure = sorted(item for item in ranked if item[1].get("kind") == "pressure_field")
-    for index, _, _ in pressure:
-        if index not in chosen:
-            chosen.append(index)
-        if len(chosen) >= limit:
-            return chosen
-    for index, _, _ in sorted(ranked, key=lambda item: (-item[2], item[0])):
-        role = field_measurements[index]["role"]
-        if role.get("kind") != "mask" and index not in chosen:
-            chosen.append(index)
+    pressure = [index for index, _, _ in sorted(
+        item for item in ranked if item[1].get("kind") == "pressure_field")]
+    by_change = [
+        index for index, role, _ in sorted(ranked, key=lambda item: (-item[2], item[0]))
+        if role.get("kind") != "mask"
+    ]
+    for index in pressure + by_change:
+        # The limit is checked before each addition: three vector components already fill it.
         if len(chosen) >= limit:
             break
+        if index not in chosen:
+            chosen.append(index)
     return chosen
 
 

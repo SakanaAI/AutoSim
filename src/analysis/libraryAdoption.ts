@@ -11,7 +11,7 @@
 // WHAT THE HATCH IS. One increment per lineage may be "swap the core for a library".
 // The candidate declares it in the same header that carries `# PARENT:`:
 //
-//     # PARENT: wake_sim-s014
+//     # PARENT: wake_sim-v14
 //     # ADOPT: WaterLily
 //
 // and that candidate — and only that candidate — is exempt from the workbench byte cap.

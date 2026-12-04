@@ -81,11 +81,3 @@ export class IterationUndo {
     return n;
   }
 }
-
-/** The log line that says how to continue a run stopped by a usage limit. */
-export function continuationLine(kbPath: string, stepped: boolean, tag = "limit"): string {
-  return stepped
-    ? `[${tag}] continue with: autosim iter --kb ${kbPath} (the run goes on from its stored cursor)\n`
-    : `[${tag}] continue with the same options plus --previous-kb ${kbPath} ` +
-      "and a new --kb (the archive carries over)\n";
-}

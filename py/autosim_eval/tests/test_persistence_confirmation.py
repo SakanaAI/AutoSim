@@ -3,7 +3,7 @@
 The static read finds no time-recurrence loop in an exact closed-form program, so it reads it as
 `persistence`. `confirm_persistence` keeps that verdict only when the rollout also copies the observed
 window, and labels the computed rollout `genuine`. The closed-form program here is the reference
-program of the application template (`examples/application-template`): exact advection and damping
+program of the application template (`examples/damped-wave`): exact advection and damping
 of the last input frame.
 """
 

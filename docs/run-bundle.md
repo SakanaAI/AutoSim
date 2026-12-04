@@ -7,31 +7,33 @@ Running `autosim run --kb <dir>/kb.sqlite` creates a run bundle in `<dir>`. Alwa
 | Path | What it contains |
 |---|---|
 | `summary.md` | Human-readable result (also printed at the end of `autosim run`): completion/stop status, iterations used per dataset, reported version ID, validation RMSE and explicit held-out test status (`scored_fitted`, `scored_unfitted` with fallback flag, `failed`, or `not_run` with reason) beside persistence (and per-channel RMSE for multi-channel data), fitted values (`parameters()` or `fit()` return, up to 800 chars), links to `candidate.py` and `reply_summary.md`, write-up excerpt, latest dataset description excerpt, token counts, and any skipped lower-scoring versions |
-| `analysis-content/` | Math-to-code mappings (`mappings/<id>.json`), parameter tracking (`parameters.json`), discovery narrative (`discoveries.md`), and provenance (`provenance.json`) read by `autosim viz ui` ([analysis-content.md](analysis-content.md)) |
+| `analysis-content/` | Math-to-code mappings (`mappings/<id>.json`), parameter tracking (`parameters.json`), discovery narrative (`discoveries.md`), plain-language summary of the search (`plain-summary.md`), and provenance (`provenance.json`) read by `autosim viz ui` ([analysis-content.md](analysis-content.md)) |
 | `metrics.json` | Machine-readable run summary, including `headline` and `perDataset.<id>` (with explicit `testStatus`, `testReason`, `testFitFallback`, and `skippedVersions`), `tokensByCall`, `tokensByAgent`, `toolUsage.byCall`, `analysisContentUsage`, `exploration`, and `explorationMeasures` |
 | `attempts/<uuid>/candidate.py` | Candidate source code (`.py` or `.jl`) for each attempt |
 | `attempts/<uuid>/reply_summary.md` | Full write-up explaining what the attempt tried and what evaluation showed |
+| `status.json` | Live status while the run works: status, dataset, iteration, current step and its start, agent and evaluation time, tokens, last error verbatim, recent progress lines ([run-status.md](run-status.md)) |
 | `kb.sqlite` | Durable SQLite knowledge base (inspect with `autosim simulation best`, `simulation show`, `analysis ls`, `kb status`, or `viz` commands) |
 
 ## Full bundle layout
 
 | Path | Purpose |
 |---|---|
-| `run.json` | Immutable run contract: parsed spec, package commit/dirty status (`git`), bundle repo state (`bundleGit`), seed and dataset access hashes, application provenance, library probes, agent resolution, and isolation details |
+| `run.json` | Immutable run contract: parsed spec, package commit/dirty status (`git`), bundle repo state (`bundleGit`), seed and dataset access hashes, application provenance, library probes, agent resolution, and isolation details. For viewers: `defaultMetrics` (the metric shown first per dataset, [applications.md](applications.md#default-metric-for-viewers)) and, in a continuation, `continuation` (where the current definition starts and what changed, [run-options.md](run-options.md#continuing-a-run)) |
 | `attempts/<uuid>/` | Authoritative per-attempt record (both admitted and rejected attempts; details below) |
 | `trace.jsonl` | One JSON line per attempt, rebuilt from committed `attempts/<uuid>/event.json` files (includes `reportedVersion` and `context.computed`/`surfaced`) |
 | `call_usage.jsonl` | One JSON line per agent call: kind (`generation`, `selection`, `summary`, `content`), agent, provider model, effort, input/cached/output tokens, turns, tool calls, timing, and any `limitRefusal` |
 | `agent_call_failures.jsonl` | One line per failed agent or metric-worker call ([steps.md](steps.md)) |
 | `tool_calls.log` | Tab-separated log of every `autosim` shim command run by agents (including refused commands): epoch, agent, iteration, args, call kind |
 | `rollouts/` | Retained validation rollouts of admitted candidates and a bounded ring of rejected ones |
-| `analysis-content/` | Generated math-to-code mappings, parameter tracking, and discoveries narrative (omitted when `--no-analysis-content` is passed; backfilled with `autosim analyze`) |
+| `views/` | Plots, animations and data series of each admitted version from the application's views, and `views/manifest.json` ([views.md](views.md)) |
+| `analysis-content/` | Generated math-to-code mappings, parameter tracking, discoveries narrative and plain-language summary (omitted when `--no-analysis-content` is passed; backfilled with `autosim analyze`) |
 | `skill/` | Content-addressed copy of the reference tree given to the agent |
 | `problem/<datasetId>/` | Copied scientific goal (`goal.json`, `metrics/goal.json`, `metrics/goal.py`, `setup/check.json`) when the application defines one |
 | `application-seed.json` | Seed JSON generated from `--app` directories at run start |
 
 ## Inside `attempts/<uuid>/`
 
-Each generation attempt receives a UUID before the agent starts, independent of admission or its later `<dataset>-sNNN` simulation ID:
+Each generation attempt receives a UUID before the agent starts, independent of admission or its later `<dataset>-v<n>` simulation ID:
 
 - `manifest.json`: prompt hashes (`prompt.sha256`, `prompt.providerPrefixSha256`), executable hash, launch timing, isolation status, retry metadata, and provider cache-token totals (`cachedInputTokens` reflects provider prefix caching; no response is ever reused across iterations).
 - `prompt.md`, `prompt_selection.md`, `prompt_summary.md`: exact prompt bytes sent to each call.
@@ -48,4 +50,4 @@ Log size caps: generation provider logs cap at 4,000,000 characters per file (ke
 
 - **Atomic writes:** Each attempt is staged in a temporary directory on the same filesystem, fsynced, and atomically renamed into `attempts/<uuid>/`. `trace.jsonl` is rebuilt from all committed `event.json` files and atomically replaced, so crashes cannot corrupt committed attempts.
 - **Reduced agent environment (`agent-v1`):** Agent subprocesses inherit only basic process/network/locale variables, `AUTOSIM_*` settings, required provider credentials, and names listed in `agent.yaml` `secret_env`. Provenance records variable names only; secret values are redacted from logs, and candidates containing credentials are rejected.
-- **Hidden bundle paths under `bubblewrap`:** Inside the Linux agent sandbox, `attempts/`, `rollouts/`, `analysis-content/`, `trace.jsonl`, `run.json`, `metrics.json`, `summary.md`, `application-seed.json` (or `seed.json`), `problem/`, and `kb.sqlite*` are blanked (empty tmpfs mounts or `/dev/null` binds; `tool_calls.log` remains writable for the shim). Agents read a per-call filtered copy of the KB (`AUTOSIM_INTERNAL_KB`) created with `VACUUM INTO` and `secure_delete` with `test*`/`ood*` metrics stripped; only `simulation note` writes are merged back.
+- **Hidden bundle paths under `bubblewrap`:** Inside the Linux agent sandbox, `attempts/`, `rollouts/`, `views/`, `analysis-content/`, `trace.jsonl`, `run.json`, `metrics.json`, `summary.md`, `application-seed.json` (or `seed.json`), `problem/`, and `kb.sqlite*` are blanked (empty tmpfs mounts or `/dev/null` binds; `tool_calls.log` remains writable for the shim). Agents read a per-call filtered copy of the KB (`AUTOSIM_INTERNAL_KB`) created with `VACUUM INTO` and `secure_delete` with `test*`/`ood*` metrics stripped; only `simulation note` writes are merged back.

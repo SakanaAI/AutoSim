@@ -1,5 +1,5 @@
 // The analysis-content generation against a wrapper-shaped fake agent: a process that reads the
-// prompt on stdin, writes `reply.md`, and prints a token line, as the adapters in `adapters/` do. The toy run in `fixtures/toy-run/` is a minimal run directory (trace,
+// prompt on stdin, writes `reply.md`, and prints a token line, as the adapters in `adapters/` do. The wave run in `fixtures/wave-run/` is a minimal run directory (trace,
 // candidates, the agent replies, and the expected `analysis-content/`); the notebook package opens
 // the same directory and checks the same expected files with its own readers.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -13,30 +13,31 @@ import { checkStoredMapping, type Mapping, type Tracking } from "./format.js";
 import { DISCOVERIES_EVERY_ADMITTED, analysisContentUsage, generateAnalysisContent, recordedNumber, trackedParameters } from "./generate.js";
 import type { VersionFacts } from "./facts.js";
 import type { WriteupMappingOutcome } from "./writeup.js";
+import { AgentFailureError } from "../agents/failure.js";
 
-const FIXTURE = new URL("./fixtures/toy-run/", import.meta.url).pathname;
+const FIXTURE = new URL("./fixtures/wave-run/", import.meta.url).pathname;
 const source = (id: string): string => readFileSync(join(FIXTURE, "candidates", `${id}.py`), "utf8");
 
 let dir: string;
 let bin: string;
 
-/** A bundle with the toy KB and its trace: s001 (fixed factor), s002 (fitted factor, child of
- *  s001), and one rejected attempt from s001. `testRmse` is in the KB metrics so that the tests can
+/** A bundle with the wave KB and its trace: V1 (fixed factor), V2 (fitted factor, child of
+ *  V1), and one rejected attempt from V1. `testRmse` is in the KB metrics so that the tests can
  *  check it never reaches a prompt. */
-function makeRun(datasetId = "toy"): string {
+function makeRun(datasetId = "wave"): string {
   const bundle = join(dir, "run");
   rmSync(bundle, { recursive: true, force: true });
   cpSync(FIXTURE, join(dir, "fixture"), { recursive: true });
   const kb = new KB(join(dataDir(bundle), "kb.sqlite"));
   kb.addDataset({ id: datasetId, description: "A decaying scalar field on a grid.", fieldNames: ["x"] });
-  kb.addSimulation({ id: `${datasetId}-s001`, datasetId, runCode: source("toy-s001"), language: "python",
+  kb.addSimulation({ id: `${datasetId}-v1`, datasetId, runCode: source("wave-v1"), language: "python",
     metrics: { valRmse: 0.9, trainRmse: 0.95, testRmse: 0.123456 }, notes: "Fixed decay.", createdAt: "2026-11-15T01:00:00Z" });
-  kb.addSimulation({ id: `${datasetId}-s002`, datasetId, runCode: source("toy-s002"), language: "python",
+  kb.addSimulation({ id: `${datasetId}-v2`, datasetId, runCode: source("wave-v2"), language: "python",
     metrics: { valRmse: 0.4, trainRmse: 0.45 }, notes: "Fitted decay.", createdAt: "2026-11-15T02:00:00Z" });
-  kb.addLineage({ childId: `${datasetId}-s002`, parentId: `${datasetId}-s001` });
+  kb.addLineage({ childId: `${datasetId}-v2`, parentId: `${datasetId}-v1` });
   kb.close();
   // The fixture's trace, with the dataset id of this run.
-  const trace = readFileSync(join(FIXTURE, "trace.jsonl"), "utf8").replaceAll("toy", datasetId);
+  const trace = readFileSync(join(FIXTURE, "trace.jsonl"), "utf8").replaceAll("wave", datasetId);
   writeFileSync(join(bundle, "trace.jsonl"), trace);
   return bundle;
 }
@@ -88,26 +89,26 @@ afterEach(() => {
 const fixed = () => new Date("2026-11-15T03:00:00Z");
 
 describe.skipIf(process.platform === "win32")("analysis content against a wrapper-shaped agent", () => {
-  it("writes the mappings, the tracking and the discoveries of the toy run as the fixture holds them", async () => {
+  it("writes the mappings, the tracking and the discoveries of the wave run as the fixture holds them", async () => {
     const bundle = makeRun();
     const replies = join(dir, "fixture", "replies");
     const kb = new KB(join(bundle, "kb.sqlite"));
-    const report = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: caller(fakeAgent("fake-ok", replies)), now: fixed });
+    const report = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: caller(fakeAgent("fake-ok", replies)), now: fixed });
     kb.close();
-    expect(report.mapped).toEqual(["toy-s001", "toy-s002"]);
+    expect(report.mapped).toEqual(["wave-v1", "wave-v2"]);
     expect(report.failed).toEqual([]);
     expect(report.discoveries).toBe("written");
-    // s002's first reply had a range after the last line and an unknown category: one repair round.
+    // V2's first reply had a range after the last line and an unknown category: one repair round.
     expect(readFileSync(join(dir, "fixture", "calls.log"), "utf8").trim().split("\n"))
-      .toEqual(["s001", "s002", "s002 repair", "discoveries"]);
+      .toEqual(["V1", "V2", "V2 repair", "discoveries"]);
     const content = join(bundle, "analysis-content");
     // `UPDATE_ANALYSIS_FIXTURE=1` rewrites the expected files from this run (review the diff).
     if (process.env.UPDATE_ANALYSIS_FIXTURE === "1") {
-      for (const name of ["mappings", "parameters.json", "discoveries.md", "provenance.json"]) {
+      for (const name of ["mappings", "parameters.json", "discoveries.md", "plain-summary.md", "provenance.json"]) {
         cpSync(join(content, name), join(FIXTURE, "analysis-content", name), { recursive: true });
       }
     }
-    for (const id of ["toy-s001", "toy-s002"]) {
+    for (const id of ["wave-v1", "wave-v2"]) {
       const written = JSON.parse(readFileSync(join(content, "mappings", `${id}.json`), "utf8")) as Mapping;
       const expected = JSON.parse(readFileSync(join(FIXTURE, "analysis-content", "mappings", `${id}.json`), "utf8")) as Mapping;
       expect(written).toEqual(expected);
@@ -118,15 +119,20 @@ describe.skipIf(process.platform === "win32")("analysis content against a wrappe
     // The fitted value is the run's record (0.85), not the agent's reading of the source (0.9).
     expect(tracking.versions[1]!.parameters.gain).toMatchObject({ value: 0.85, fitted: true, valueKind: "recorded" });
     expect(readFileSync(join(content, "discoveries.md"), "utf8")).toBe(readFileSync(join(FIXTURE, "analysis-content", "discoveries.md"), "utf8"));
+    // The plain summary comes from the same reply, after its own heading, and is a file of its own.
+    expect(report.plainSummary).toBe("written");
+    expect(readFileSync(join(content, "plain-summary.md"), "utf8")).toBe(readFileSync(join(FIXTURE, "analysis-content", "plain-summary.md"), "utf8"));
+    expect(readFileSync(join(content, "discoveries.md"), "utf8")).not.toContain("PLAIN SUMMARY");
     const provenance = JSON.parse(readFileSync(join(content, "provenance.json"), "utf8"));
     expect(provenance).toMatchObject({
-      schema: "autosim.analysis-content-provenance/v1", generatedBy: "agent", model: "fake-ok", run: "toy-run",
-      mappedVersions: ["toy-s001", "toy-s002"], trackedVersions: ["toy-s001", "toy-s002"],
+      schema: "autosim.analysis-content-provenance/v1", generatedBy: "agent", model: "fake-ok", run: "wave-run",
+      mappedVersions: ["wave-v1", "wave-v2"], trackedVersions: ["wave-v1", "wave-v2"],
       discoveries: { file: "discoveries.md", generatedBy: "agent", model: "fake-ok" },
+      plainSummary: { file: "plain-summary.md", generatedBy: "agent", model: "fake-ok" },
     });
     // The child's call is given the parent's mapping; no prompt carries a test-split value.
     const prompts = readFileSync(join(dir, "fixture", "prompts.log"), "utf8");
-    expect(prompts).toContain("## The mapping of the parent `s001`");
+    expect(prompts).toContain("## The mapping of the parent `V1`");
     expect(prompts).not.toContain("0.123");
     expect(prompts).not.toContain("testRmse");
     // Tokens and time per call are recorded apart from the search's calls.
@@ -138,43 +144,44 @@ describe.skipIf(process.platform === "win32")("analysis content against a wrappe
     const replies = join(dir, "fixture", "replies");
     const kb = new KB(join(bundle, "kb.sqlite"));
     const agent = caller(fakeAgent("fake-ok", replies));
-    await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: agent, versions: ["toy-s001"], discoveries: false, now: fixed });
-    const again = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: agent, now: fixed });
-    expect(again.kept).toEqual(["toy-s001"]);
-    expect(again.mapped).toEqual(["toy-s002"]);
-    const third = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: agent, now: fixed });
+    await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: agent, versions: ["wave-v1"], discoveries: false, now: fixed });
+    const again = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: agent, now: fixed });
+    expect(again.kept).toEqual(["wave-v1"]);
+    expect(again.mapped).toEqual(["wave-v2"]);
+    const third = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: agent, now: fixed });
     kb.close();
     expect(third).toMatchObject({ mapped: [], calls: 0, discoveries: "unchanged" });
-    expect(third.kept).toEqual(["toy-s001", "toy-s002"]);
+    expect(third.kept).toEqual(["wave-v1", "wave-v2"]);
   });
 
   it("records an invalid reply, writes nothing for it, and does not retry it until asked", async () => {
     const bundle = makeRun();
     const replies = join(dir, "fixture", "replies");
-    writeFileSync(join(replies, "s002.json"), "not json");
+    writeFileSync(join(replies, "V2.json"), "not json");
     const kb = new KB(join(bundle, "kb.sqlite"));
     const agent = caller(fakeAgent("fake-bad", replies));
-    const first = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: agent, now: fixed });
-    expect(first.mapped).toEqual(["toy-s001"]);
-    expect(first.failed.map((f) => f.versionId)).toEqual(["toy-s002"]);
-    expect(existsSync(join(bundle, "analysis-content", "mappings", "toy-s002.json"))).toBe(false);
+    const first = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: agent, now: fixed });
+    expect(first.mapped).toEqual(["wave-v1"]);
+    expect(first.failed.map((f) => f.versionId)).toEqual(["wave-v2"]);
+    expect(existsSync(join(bundle, "analysis-content", "mappings", "wave-v2.json"))).toBe(false);
     const lines = readFileSync(join(bundle, "analysis-content", "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(lines.find((l) => l.versionId === "toy-s002")).toMatchObject({ ok: false, attempts: 2 });
-    const second = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: agent, discoveries: false, now: fixed });
-    expect(second).toMatchObject({ calls: 0, skipped: ["toy-s002"] });
-    const retried = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: agent, retryFailed: true, discoveries: false, now: fixed });
+    expect(lines.find((l) => l.versionId === "wave-v2")).toMatchObject({ ok: false, attempts: 2 });
+    const second = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: agent, discoveries: false, now: fixed });
+    expect(second).toMatchObject({ calls: 0, skipped: ["wave-v2"] });
+    const retried = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: agent, retryFailed: true, discoveries: false, now: fixed });
     kb.close();
     expect(retried.calls).toBe(1);
   });
 
-  it("returns normally when the agent command fails", async () => {
+  it("stops at an agent command that cannot run, with the cause and the fix", async () => {
     const bundle = makeRun();
     const kb = new KB(join(bundle, "kb.sqlite"));
-    const report = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: caller("no-such-agent-command"), now: fixed });
+    const stop = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: caller("no-such-agent-command"), now: fixed })
+      .catch((e: unknown) => e);
     kb.close();
-    expect(report.mapped).toEqual([]);
-    expect(report.failed).toHaveLength(2);
-    expect(report.discoveries).toBe("failed");
+    expect(stop).toBeInstanceOf(AgentFailureError);
+    expect((stop as AgentFailureError).failure).toMatchObject({ kind: "agentCli" });
+    expect((stop as AgentFailureError).message).toMatch(/spawn no-such-agent-command ENOENT \(fix: check that the agent command/);
   });
 });
 
@@ -187,15 +194,15 @@ describe.skipIf(process.platform === "win32")("mappings from the write-up reply"
     const bundle = makeRun();
     const replies = join(dir, "fixture", "replies");
     const kb = new KB(join(bundle, "kb.sqlite"));
-    const fromWriteup = new Map([handed("toy-s001", fenced(join(replies, "s001.json"))), handed("toy-s002", fenced(join(replies, "s002.json")))]);
-    const report = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: caller(fakeAgent("fake-ok", replies)), fromWriteup, now: fixed });
+    const fromWriteup = new Map([handed("wave-v1", fenced(join(replies, "V1.json"))), handed("wave-v2", fenced(join(replies, "V2.json")))]);
+    const report = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: caller(fakeAgent("fake-ok", replies)), fromWriteup, now: fixed });
     kb.close();
-    expect(report).toMatchObject({ mapped: ["toy-s001", "toy-s002"], fromWriteup: ["toy-s001", "toy-s002"], failed: [], calls: 1, discoveries: "written" });
+    expect(report).toMatchObject({ mapped: ["wave-v1", "wave-v2"], fromWriteup: ["wave-v1", "wave-v2"], failed: [], calls: 1, discoveries: "written" });
     // Only the discoveries call ran.
     expect(readFileSync(join(dir, "fixture", "calls.log"), "utf8").trim().split("\n")).toEqual(["discoveries"]);
     const content = join(bundle, "analysis-content");
     // The same mapping and tracking files as the separate calls write for the same replies.
-    for (const id of ["toy-s001", "toy-s002"]) {
+    for (const id of ["wave-v1", "wave-v2"]) {
       expect(JSON.parse(readFileSync(join(content, "mappings", `${id}.json`), "utf8")))
         .toEqual(JSON.parse(readFileSync(join(FIXTURE, "analysis-content", "mappings", `${id}.json`), "utf8")));
     }
@@ -204,13 +211,13 @@ describe.skipIf(process.platform === "win32")("mappings from the write-up reply"
     // The call record marks the origin; the tokens are the write-up's, so none are counted here.
     const lines = readFileSync(join(content, "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(lines.filter((l) => l.origin === "writeup")).toEqual([
-      expect.objectContaining({ kind: "mapping", versionId: "toy-s001", ok: true, origin: "writeup", attemptId: "attempt-toy-s001", inputTokens: null, replySource: "writeup" }),
-      expect.objectContaining({ kind: "mapping", versionId: "toy-s002", ok: true, origin: "writeup" }),
+      expect.objectContaining({ kind: "mapping", versionId: "wave-v1", ok: true, origin: "writeup", attemptId: "attempt-wave-v1", inputTokens: null, replySource: "writeup" }),
+      expect.objectContaining({ kind: "mapping", versionId: "wave-v2", ok: true, origin: "writeup" }),
     ]);
-    expect(readFileSync(join(content, "calls", "0001-mapping-toy-s001.prompt.md"), "utf8")).toContain("# Write the summary for");
+    expect(readFileSync(join(content, "calls", "0001-mapping-wave-v1.prompt.md"), "utf8")).toContain("# Write the summary for");
     expect(analysisContentUsage(bundle)).toMatchObject({ calls: 1, mappingCalls: 0, discoveriesCalls: 1, fromWriteup: { mapped: 2, failed: 0 } });
     const provenance = JSON.parse(readFileSync(join(content, "provenance.json"), "utf8"));
-    expect(provenance.versions["toy-s001"]).toMatchObject({ generatedBy: "agent", model: "fake-ok", origin: "writeup" });
+    expect(provenance.versions["wave-v1"]).toMatchObject({ generatedBy: "agent", model: "fake-ok", origin: "writeup" });
     expect(provenance.methodWriteup).toContain("origin writeup");
   });
 
@@ -219,20 +226,20 @@ describe.skipIf(process.platform === "win32")("mappings from the write-up reply"
     const replies = join(dir, "fixture", "replies");
     const kb = new KB(join(bundle, "kb.sqlite"));
     const fromWriteup = new Map([
-      handed("toy-s001", "```json\n{\"overview\": \"x\", \"entries\": [{\"term\": \"t\", \"category\": \"magic\", \"equation\": \"u\", \"description\": \"d\", \"lines\": [[1, 999]]}]}\n```"),
-      handed("toy-s002", null, { failure: "the write-up reply had no mapping section" }),
+      handed("wave-v1", "```json\n{\"overview\": \"x\", \"entries\": [{\"term\": \"t\", \"category\": \"magic\", \"equation\": \"u\", \"description\": \"d\", \"lines\": [[1, 999]]}]}\n```"),
+      handed("wave-v2", null, { failure: "the write-up reply had no mapping section" }),
     ]);
-    const report = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: caller(fakeAgent("fake-ok", replies)), fromWriteup, now: fixed });
+    const report = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: caller(fakeAgent("fake-ok", replies)), fromWriteup, now: fixed });
     kb.close();
-    expect(report).toMatchObject({ mapped: ["toy-s001", "toy-s002"], failed: [] });
+    expect(report).toMatchObject({ mapped: ["wave-v1", "wave-v2"], failed: [] });
     expect(report).not.toHaveProperty("fromWriteup");
-    expect(readFileSync(join(dir, "fixture", "calls.log"), "utf8").trim().split("\n")).toEqual(["s001", "s002", "s002 repair", "discoveries"]);
+    expect(readFileSync(join(dir, "fixture", "calls.log"), "utf8").trim().split("\n")).toEqual(["V1", "V2", "V2 repair", "discoveries"]);
     const lines = readFileSync(join(bundle, "analysis-content", "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     const fromReply = lines.filter((l) => l.origin === "writeup");
-    expect(fromReply.map((l) => [l.versionId, l.ok])).toEqual([["toy-s001", false], ["toy-s002", false]]);
+    expect(fromReply.map((l) => [l.versionId, l.ok])).toEqual([["wave-v1", false], ["wave-v2", false]]);
     expect(fromReply[0].problems.join("; ")).toMatch(/category "magic"/);
     expect(fromReply[1].failure).toBe("the write-up reply had no mapping section");
-    for (const id of ["toy-s001", "toy-s002"]) {
+    for (const id of ["wave-v1", "wave-v2"]) {
       expect(JSON.parse(readFileSync(join(bundle, "analysis-content", "mappings", `${id}.json`), "utf8")))
         .toEqual(JSON.parse(readFileSync(join(FIXTURE, "analysis-content", "mappings", `${id}.json`), "utf8")));
     }
@@ -243,10 +250,10 @@ describe.skipIf(process.platform === "win32")("mappings from the write-up reply"
 
 describe("the discoveries rewrite schedule", () => {
   const add = (kb: KB, n: number, valRmse: number): void => {
-    const id = `toy-s00${n}`;
-    kb.addSimulation({ id, datasetId: "toy", runCode: source("toy-s001"), language: "python", metrics: { valRmse, trainRmse: valRmse },
+    const id = `wave-v${n}`;
+    kb.addSimulation({ id, datasetId: "wave", runCode: source("wave-v1"), language: "python", metrics: { valRmse, trainRmse: valRmse },
       notes: "", createdAt: `2026-11-15T0${n}:00:00Z` });
-    kb.addLineage({ childId: id, parentId: "toy-s002" });
+    kb.addLineage({ childId: id, parentId: "wave-v2" });
   };
 
   it("best-change: when the best version changes, after every third new version, and at the end of a dataset", async () => {
@@ -255,7 +262,7 @@ describe("the discoveries rewrite schedule", () => {
     const kb = new KB(join(bundle, "kb.sqlite"));
     const caller = new StubContentCaller();
     const pass = async (iteration: number, final = false) => (await generateAnalysisContent({
-      kb, bundleDir: bundle, runKey: "toy-run", caller, iteration, discoveriesWhen: "best-change", ...(final ? { final } : {}), now: fixed,
+      kb, bundleDir: bundle, runKey: "wave-run", caller, iteration, discoveriesWhen: "best-change", ...(final ? { final } : {}), now: fixed,
     })).discoveries;
     const outcomes: string[] = [];
     outcomes.push(await pass(0));               // first text
@@ -269,8 +276,9 @@ describe("the discoveries rewrite schedule", () => {
     kb.close();
     expect(outcomes).toEqual(["written", "deferred", "deferred", "written", "written", "deferred", "written", "unchanged"]);
     const text = readFileSync(join(bundle, "analysis-content", "discoveries.md"), "utf8");
-    expect(text).toContain("**s006**");
-    expect(text.trimEnd().endsWith("_Written after iteration 5 of the run._")).toBe(true);
+    expect(text).toContain("**V6**");
+    // The file counts iterations from 1, the provenance from 0 (as the trace).
+    expect(text.trimEnd().endsWith("_Written after iteration 6 of the run._")).toBe(true);
     const provenance = JSON.parse(readFileSync(join(bundle, "analysis-content", "provenance.json"), "utf8"));
     expect(provenance.discoveries).toMatchObject({ when: "best-change", iteration: 5 });
     const prompts = readdirSync(join(bundle, "analysis-content", "calls")).filter((f) => f.endsWith("-discoveries.prompt.md")).sort();
@@ -283,7 +291,7 @@ describe("the discoveries rewrite schedule", () => {
     const bundle = makeRun();
     const kb = new KB(join(bundle, "kb.sqlite"));
     const caller = new StubContentCaller();
-    const pass = async (iteration: number) => (await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller, iteration, now: fixed })).discoveries;
+    const pass = async (iteration: number) => (await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller, iteration, now: fixed })).discoveries;
     const outcomes = [await pass(0)];
     add(kb, 3, 0.6); outcomes.push(await pass(1));
     outcomes.push(await pass(1));
@@ -300,16 +308,16 @@ describe("stub content", () => {
   it("writes valid files without a model", async () => {
     const bundle = makeRun();
     const kb = new KB(join(bundle, "kb.sqlite"));
-    const report = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "toy-run", caller: new StubContentCaller(), now: fixed });
+    const report = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: new StubContentCaller(), now: fixed });
     kb.close();
-    expect(report).toMatchObject({ mapped: ["toy-s001", "toy-s002"], failed: [], discoveries: "written" });
-    expect(readdirSync(join(bundle, "analysis-content", "mappings")).sort()).toEqual(["toy-s001.json", "toy-s002.json"]);
+    expect(report).toMatchObject({ mapped: ["wave-v1", "wave-v2"], failed: [], discoveries: "written" });
+    expect(readdirSync(join(bundle, "analysis-content", "mappings")).sort()).toEqual(["wave-v1.json", "wave-v2.json"]);
   });
 });
 
 describe("tracked parameters", () => {
   const version = (fit: VersionFacts["fit"]): VersionFacts => ({
-    id: "d-s003", label: "s003", datasetId: "d", language: "julia", source: "", parentId: null, parentLabel: null,
+    id: "d-v3", label: "V3", datasetId: "d", language: "julia", source: "", parentId: null, parentLabel: null,
     createdAt: "", status: "active", iteration: null, attemptId: null, metrics: {}, objective: null,
     summary: "", change: "", hypothesis: "", fit,
   });

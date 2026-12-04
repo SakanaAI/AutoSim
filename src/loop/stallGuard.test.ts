@@ -88,7 +88,9 @@ describe("runDiscovery under a repeated identical rejection", () => {
     expect(result.status).toBe(STALLED_SEARCH_STATUS);
     expect(result.iterations).toHaveLength(5);
     expect(result.statusDetail).toContain("5 consecutive iterations");
-    expect(result.statusDetail).toContain(result.iterations[0]!.simulationId);
+    // The detail names the version as people read it (`V1`), from the stored id (`d1-v1`).
+    expect(result.iterations[0]!.simulationId).toBe("d1-v1");
+    expect(result.statusDetail).toContain("rejected V1 without evaluation");
     kb.close();
   });
 

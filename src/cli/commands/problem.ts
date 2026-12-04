@@ -6,7 +6,8 @@
 // options through and prints the plan, the checks and the next command.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 
 import { evalPython as python, pyDir as dataPlaneDir } from "../../util/pythonPlane.js";
@@ -88,6 +89,20 @@ export function generateSeed(appDir: string, seedPath: string, simulationLang?: 
     throw new Error(`seed generation for ${appDir} failed: ${(out.stderr ?? "").trim().slice(-800)}`);
   }
   writeFileSync(seedPath, out.stdout);
+}
+
+/** The dataset ids that the application directories `appDirs` define (not the built-in `rotation`),
+ *  read from the seed they generate. */
+export function applicationDatasetIds(appDirs: string[]): string[] {
+  const dir = mkdtempSync(join(tmpdir(), "autosim-datasets-"));
+  try {
+    const seedPath = join(dir, "seed.json");
+    generateSeed(appDirs.map((d) => resolve(d)).join(delimiter), seedPath);
+    const seed = JSON.parse(readFileSync(seedPath, "utf8")) as { applications?: { datasets?: string[] }[] };
+    return (seed.applications ?? []).flatMap((a) => a.datasets ?? []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** Generate the seed of the application directories `appDirs` into the run directory of `kbPath`

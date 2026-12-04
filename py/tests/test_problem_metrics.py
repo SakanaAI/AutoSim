@@ -330,3 +330,28 @@ def test_rmse_only_problem_still_switches_penalties(tmp_path, registry):
     metric_hooks.apply_to_response(resp, {"objective": "rmse"}, profile, reading, {"val": split(movie())})
     assert resp["valVariancePenalty"] is None and resp["valDynamicsPenalty"] == 0.9
     assert resp["valForecastSkill"] is None and resp["valRmse"] == 0.3
+
+
+def test_the_default_metric_falls_back_from_the_declared_one_to_the_objective_to_rmse(tmp_path):
+    app = make_app(tmp_path)
+    assert problem_metrics.default_metric(str(app), "drop", "droplet_ds") == {"metric": "valRmse", "source": "valRmse"}
+    (app / "metrics" / "drop.py").write_text(METRICS + "\ndef objective(values):\n    return None, 'n/a'\n")
+    assert problem_metrics.default_metric(str(app), "drop", "droplet_ds") == {"metric": "objectiveScore", "source": "objective"}
+    for name in ("valDropletTrackError", "valRmse", "objectiveScore"):
+        (app / "metrics" / "drop.json").write_text(json.dumps({**DISPLAY, "defaultMetric": name}))
+        assert problem_metrics.default_metric(str(app), "drop", "droplet_ds") == {"metric": name, "source": "declared"}
+    assert problem_metrics.default_metric("", "", "rotation") == {"metric": "valRmse", "source": "valRmse"}
+
+
+def test_a_default_metric_may_name_a_goal_metric_and_nothing_else(tmp_path):
+    app = make_app(tmp_path, display={**DISPLAY, "defaultMetric": "valGoalSpread"})
+    with pytest.raises(ValueError, match=r"drop.json: defaultMetric 'valGoalSpread' is not a metric of dataset droplet_ds "
+                                         r"\(its metrics: objectiveScore, valDropletDiameterError, valDropletTrackError, valRmse\)"):
+        problem_metrics.default_metric(str(app), "drop", "droplet_ds")
+    goal = app / "goals" / "droplet_ds" / "metrics"
+    goal.mkdir(parents=True)
+    (goal / "goal.json").write_text(json.dumps({"metrics": [{"name": "valGoalSpread", "function": "spread"}]}))
+    assert problem_metrics.default_metric(str(app), "drop", "droplet_ds")["metric"] == "valGoalSpread"
+    (app / "metrics" / "drop.json").write_text(json.dumps({**DISPLAY, "defaultMetric": 3}))
+    with pytest.raises(ValueError, match="'defaultMetric' is one metric name"):
+        problem_metrics.default_metric(str(app), "drop", "droplet_ds")

@@ -16,7 +16,7 @@ Predicted channels, in order: re, im. Language: python.
 
 One entry per line, oldest first: why each parent was chosen (`selection`) and what each rejected attempt tried (`tried`). Entries are never rewritten.
 
-- [iteration 1 selection, parent rotation-s001] Build on the newest version.
+- [iteration 1 selection, parent rotation-v1] Build on the newest version.
 
 ## Recent diagnoses
 - rotation-a001: release-agent proposed a simulation
@@ -26,8 +26,8 @@ One entry per line, oldest first: why each parent was chosen (`selection`) and w
 
 Each line is `id ← parents [tags] {failure mode} operator-judged=<what the framework's own diagnosis called for> — measurements`. The `operator-judged` field is a recorded reading, not an instruction: weigh it like any other measurement.
 
-- rotation-s001 (root) [agent, release-agent, confirmed] — valRMSE 0.5547
-- rotation-s002 ← rotation-s001 [agent, release-agent, confirmed] — valRMSE 0.7534
+- rotation-v1 (root) [agent, release-agent, confirmed] — valRMSE 0.5868
+- rotation-v2 ← rotation-v1 [agent, release-agent, confirmed] — valRMSE 0.6550
 
 ### Read before you choose — the `autosim` tools are available to you now
 
@@ -45,7 +45,7 @@ Run them. Reading the code of the two or three candidates you are actually weigh
 
 ⚠️ These are NOT a score to maximise, and there is no scalar objective in this search. They tell you where the current work stands on several independent axes, which is information; treating any one of them as the target is how a search ends up with a program that scores well and simulates nothing. A lower error on a frozen field is not progress.
 
-- best valRmse: rotation-s001 at 0.5547
+- best valRmse: rotation-v1 at 0.5868
 - trivial baselines (these do NOT simulate anything): repeating the last input frame scores valRMSE 0.5725; a spatially uniform field scores 0.8435. A candidate that does not clearly beat both has not resolved the dynamics, whatever else its numbers say.
 
 ## What to produce
@@ -69,7 +69,7 @@ Choose it on judgement, not on rank. Some things worth weighing:
 - Variety has value. If every recent node is a variation on one idea, the log above will say so — that is a reason to pick a parent from a different part of the tree.
 - Read the failure modes. A node marked as frozen or diverged is telling you what its whole family will keep doing.
 
-Selectable ids: rotation-s001, rotation-s002.
+Selectable ids: rotation-v1, rotation-v2.
 
 ---
 

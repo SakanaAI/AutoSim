@@ -1,15 +1,21 @@
 // The head of a run's result: for each dataset, the reported version with the paths of its program
 // and write-up in the bundle, its validation and test RMSE beside the persistence control (per scored
-// channel when the dataset has more than one), the values its `fit()` found, the first lines of its
-// write-up and of the newest dataset description, and why the dataset's iterations ended.
-// `summary.md` starts with it and `autosim run` prints it at the end of the run.
+// channel when the dataset has more than one), the problem's own metrics with their labels, units,
+// better directions and persistence values, the selection score when the metric hook's objective
+// sets it, the values its `fit()` found, the first lines of its write-up and of the newest dataset
+// description, and why the dataset's iterations ended. `summary.md` starts with it and `autosim run`
+// prints it at the end of the run.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { KB } from "../kb/store.js";
+import { applicationDisplays, type MetricDisplay } from "../config/application.js";
+import { forecastSkillDisplayFor } from "../analysis/forecastSkill.js";
 import { formatHeldOutTest, readHeldOutTest, type HeldOutTestStatus } from "./heldOutTest.js";
 import type { DiscoveryResult, IterationLog } from "./types.js";
+import { versionLabel } from "../util/versionIds.js";
+import { runErrorMarkdown } from "./runError.js";
 
 /** What the head says about one dataset. Paths are relative to the run directory. */
 export interface DatasetHead {
@@ -27,6 +33,12 @@ export interface DatasetHead {
   /** Validation RMSE per scored channel of the reported version, and of the persistence control.
    *  Empty when the dataset has one scored channel (the pooled value is then the channel's). */
   valRmsePerChannel: Array<{ channel: string; valRmse: number; persistence: number | null }>;
+  /** The problem's own metrics of the reported version (`metrics/<kind>.json`), in display order.
+   *  Empty or absent when the dataset defines none. */
+  metrics?: MetricRow[];
+  /** The selection score of the reported version when the metric hook's `objective` set it (it
+   *  differs from the validation RMSE); null or absent otherwise. */
+  objectiveScore?: number | null;
   /** The attempt record of the reported version (`attempts/<id>/event.json`), which holds the whole
    *  fitted value. */
   event: string | null;
@@ -38,6 +50,20 @@ export interface DatasetHead {
   iterationsUsed: number;
   iterationsBudget: number;
   solved: boolean;
+}
+
+/** One of the problem's own metrics with its reader's label, from the application's display file. */
+export interface MetricRow {
+  key: string;
+  /** The short label: the title, else the key. */
+  label: string;
+  description: string;
+  unit: string;
+  /** The better end; null when the display file does not declare one. */
+  direction: "lower" | "higher" | null;
+  value: number | null;
+  /** The persistence control's value, when the run recorded it. */
+  persistence: number | null;
 }
 
 /** The fitted values of a version, as one text, and where the whole value is recorded. */
@@ -114,9 +140,89 @@ export function iterationRmseText(l: Pick<IterationLog,
   return rows.length ? `${pooled}; per channel: ${perChannelText(rows)}` : pooled;
 }
 
+/** The problem's own metrics of a metrics map, labelled from the display file whose keys the map
+ *  carries (`metrics/<kind>.json`): title (else description, else key), unit, better direction, and
+ *  the persistence control's value. Empty without a matching display or when a display file cannot
+ *  be read (the prompts report that error). */
+export function metricRows(
+  values: Record<string, unknown> | null | undefined, persistence?: Record<string, unknown> | null,
+  displays?: readonly MetricDisplay[],
+): MetricRow[] {
+  if (!values) return [];
+  let all: readonly MetricDisplay[];
+  try { all = displays ?? applicationDisplays(); } catch { return []; }
+  const d = forecastSkillDisplayFor(values, all);
+  if (!d) return [];
+  const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  return d.keys.map((key) => {
+    const def = d.metrics.find((m) => m.name === key && !m.builtin);
+    const value = values[key];
+    const p = persistence?.[key];
+    return {
+      key,
+      label: def ? def.title || key : d.labels[key] ?? key,
+      description: def?.description ?? "",
+      unit: def?.unit ?? "",
+      direction: def && def.direction !== "none" ? def.direction : null,
+      value: finite(value) ? value : null,
+      persistence: finite(p) ? p : null,
+    };
+  });
+}
+
+/** The unit as printed after a value: none for a dimensionless metric (`1`). */
+const unitText = (unit: string): string => (unit && unit !== "1" ? ` ${unit}` : "");
+
+/** One metric as text: `track error 2.31 px (lower is better; persistence 5.2 px)`. */
+export function metricRowText(r: MetricRow): string {
+  const unit = unitText(r.unit);
+  const notes = [
+    ...(r.direction ? [`${r.direction} is better`] : []),
+    ...(r.persistence !== null ? [`persistence ${num(r.persistence)}${unit}`] : []),
+  ];
+  return `${r.label} ${num(r.value)}${r.value !== null ? unit : ""}${notes.length ? ` (${notes.join("; ")})` : ""}`;
+}
+
+/** The selection score when the metric hook's `objective` set it (it differs from the validation
+ *  RMSE, which is the selection score otherwise); null otherwise. */
+export function hookObjectiveScore(objectiveScore: unknown, valRmse: unknown): number | null {
+  if (typeof objectiveScore !== "number" || !Number.isFinite(objectiveScore)) return null;
+  return objectiveScore === valRmse ? null : objectiveScore;
+}
+
+/** The selection score as text, or empty when it is the validation RMSE. */
+function objectiveText(score: number | null | undefined): string {
+  return typeof score === "number" ? `selection score ${num(score)} (the metric hook's objective; lower is better)` : "";
+}
+
+/** The problem's own metrics as a Markdown table for `summary.md`: key, value, persistence value,
+ *  better direction, unit and description. */
+export function metricTable(rows: readonly MetricRow[]): string[] {
+  const cell = (t: string): string => t.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim() || "-";
+  return [
+    "| metric | value | persistence | better | unit | description |",
+    "|---|---|---|---|---|---|",
+    ...rows.map((r) => `| ${cell(r.label === r.key ? r.key : `${r.key} (${r.label})`)} | ${num(r.value)} | ` +
+      `${r.persistence === null ? "-" : num(r.persistence)} | ${r.direction ?? "-"} | ${cell(r.unit)} | ${cell(r.description)} |`),
+  ];
+}
+
+/** The problem-metric part of a progress line: each metric with its label, unit, direction and
+ *  persistence value, then the selection score when the metric hook's objective set it. Empty when
+ *  the iteration reported neither. */
+export function iterationMetricsText(
+  l: Pick<IterationLog, "valRmse" | "valMetrics" | "persistenceValMetrics" | "objectiveScore">,
+  displays?: readonly MetricDisplay[],
+): string {
+  const rows = metricRows(l.valMetrics, l.persistenceValMetrics, displays).filter((r) => r.value !== null);
+  const score = objectiveText(hookObjectiveScore(l.objectiveScore, l.valRmse));
+  return [...(rows.length ? [`metrics: ${rows.map(metricRowText).join(", ")}`] : []), ...(score ? [score] : [])].join("; ");
+}
+
 interface DatasetTraceFacts {
   persistence?: number;
   persistencePerChannel?: Record<string, number>;
+  persistenceMetrics?: Record<string, unknown>;
   attemptOf: Map<string, string>;
   fittedOf: Map<string, Fitted>;
 }
@@ -134,6 +240,7 @@ function traceFacts(dir: string): Map<string, DatasetTraceFacts> {
       datasetId?: unknown; simulationId?: unknown; attemptId?: unknown;
       eval?: {
         controlPersistenceValRmse?: unknown; controlPersistenceValRmsePerChannel?: unknown;
+        controlPersistenceValMetrics?: unknown;
         fitParameters?: unknown; fitReturn?: unknown;
       };
       decision?: { admitted?: unknown };
@@ -146,6 +253,8 @@ function traceFacts(dir: string): Map<string, DatasetTraceFacts> {
     if (typeof p === "number" && Number.isFinite(p)) f.persistence = p;
     const pc = e.eval?.controlPersistenceValRmsePerChannel;
     if (pc && typeof pc === "object") f.persistencePerChannel = pc as Record<string, number>;
+    const pm = e.eval?.controlPersistenceValMetrics;
+    if (pm && typeof pm === "object") f.persistenceMetrics = pm as Record<string, unknown>;
     if (e.decision?.admitted === true && typeof e.simulationId === "string" && typeof e.attemptId === "string") {
       f.attemptOf.set(e.simulationId, e.attemptId);
       const fitted = fittedOf(e.eval);
@@ -207,6 +316,8 @@ export function datasetHeads(
       testFitFallback: heldOut.fitFallback,
       persistenceValRmse: f?.persistence ?? null,
       valRmsePerChannel: perChannel(metricsPerChannel(best?.metrics), f?.persistencePerChannel),
+      metrics: metricRows(best?.metrics, f?.persistenceMetrics),
+      objectiveScore: hookObjectiveScore(best?.metrics.objectiveScore, best?.metrics.valRmse),
       event,
       fitted: best ? f?.fittedOf.get(best.id) ?? null : null,
       description: latestDescription(dir, kb, d.id),
@@ -225,10 +336,12 @@ function num(v: number | null): string {
   return String(Number(v.toPrecision(4)));
 }
 
-/** Why the run ended, in one line. */
-export function stopLine(result: Pick<DiscoveryResult, "status" | "statusDetail">): string {
+/** Why the run ended, in one line. A stop with a run error gives its status and exit code only: the
+ *  error's report (the `[error]` lines, the section "Why the run stopped") holds the cause and the fix. */
+export function stopLine(result: Pick<DiscoveryResult, "status" | "statusDetail" | "error">): string {
   const status = result.status ?? "ok";
   if (status === "ok") return "completed";
+  if (result.error) return `stopped (${status}, exit code ${result.error.exitCode})`;
   return `stopped (${status})${result.statusDetail ? `: ${result.statusDetail}` : ""}`;
 }
 
@@ -250,7 +363,9 @@ function headTestText(h: DatasetHead): string {
 
 /** The head as Markdown, the first section of `summary.md`. */
 export function headMarkdown(runId: string, result: DiscoveryResult, heads: readonly DatasetHead[]): string[] {
-  const lines = [`# Run ${runId}`, "", `Result: ${stopLine(result)}.`, "",
+  const lines = [`# Run ${runId}`, "",
+    `Result: ${stopLine(result)}${result.error ? "; the cause and the fix are in the section \"Why the run stopped\"" : ""}.`, "",
+    ...(result.error ? runErrorMarkdown(result.error) : []),
     "Iterations are counted from 1 within each dataset, here and in the run log; `trace.jsonl` and the " +
     "KB count from 0.", ""];
   for (const h of heads) {
@@ -260,15 +375,17 @@ export function headMarkdown(runId: string, result: DiscoveryResult, heads: read
       lines.push("- reported version: none (no version was admitted)", "");
       continue;
     }
-    lines.push(`- reported version: ${h.simulationId}`);
+    lines.push(`- reported version: ${versionLabel(h.simulationId)} (\`${h.simulationId}\`)`);
     lines.push(`- val RMSE ${num(h.valRmse)} (persistence ${num(h.persistenceValRmse)}), test RMSE ${headTestText(h)}`);
     if (h.valRmsePerChannel.length) lines.push(`- val RMSE per channel: ${perChannelText(h.valRmsePerChannel)}`);
+    if (typeof h.objectiveScore === "number") lines.push(`- ${objectiveText(h.objectiveScore)}`);
     if (h.fitted) {
       lines.push(`- fitted values (${h.fitted.source}): ${h.fitted.text}` + (h.fitted.cut && h.event
         ? ` (whole value: \`eval.${h.fitted.source === "fit() return" ? "fitReturn" : "fitParameters"}\` in [${h.event}](${h.event}))` : ""));
     }
     if (h.program) lines.push(`- program: [${h.program}](${h.program})`);
     if (h.writeup) lines.push(`- write-up: [${h.writeup}](${h.writeup})`);
+    if (h.metrics?.length) lines.push("", "Problem metrics of the reported version (validation):", "", ...metricTable(h.metrics));
     if (h.writeupText) lines.push("", ...h.writeupText.split("\n").map((l) => `> ${l}`.trimEnd()));
     if (h.description) {
       lines.push("", `Latest dataset description, written by the selection call of iteration ${h.description.iteration}` +
@@ -282,16 +399,18 @@ export function headMarkdown(runId: string, result: DiscoveryResult, heads: read
 
 /** The head as plain text, printed by `autosim run` at the end of the run. */
 export function headText(dir: string, result: DiscoveryResult, heads: readonly DatasetHead[]): string {
-  const lines = [`run ${stopLine(result)}; bundle ${dir}`];
+  const lines = [`run ${stopLine(result)}${result.error ? "; the cause and the fix are in the [error] lines above" : ""}; bundle ${dir}`];
   for (const h of heads) {
     lines.push(`${h.datasetId}: ${datasetEnd(h)}`);
     if (!h.simulationId) {
       lines.push("  reported version: none (no version was admitted)");
       continue;
     }
-    lines.push(`  reported version: ${h.simulationId}, val RMSE ${num(h.valRmse)} (persistence ` +
+    lines.push(`  reported version: ${versionLabel(h.simulationId)} (${h.simulationId}), val RMSE ${num(h.valRmse)} (persistence ` +
       `${num(h.persistenceValRmse)}), test RMSE ${headTestText(h)}`);
     if (h.valRmsePerChannel.length) lines.push(`  val RMSE per channel: ${perChannelText(h.valRmsePerChannel)}`);
+    if (typeof h.objectiveScore === "number") lines.push(`  ${objectiveText(h.objectiveScore)}`);
+    if (h.metrics?.length) lines.push(`  problem metrics (validation): ${h.metrics.map(metricRowText).join(", ")}`);
     if (h.fitted) lines.push(`  fitted values (${h.fitted.source}): ${h.fitted.text}`);
     if (h.program) lines.push(`  program:  ${join(dir, h.program)}`);
     if (h.writeup) lines.push(`  write-up: ${join(dir, h.writeup)}`);

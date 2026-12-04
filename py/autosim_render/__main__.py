@@ -5,11 +5,13 @@ Commands:
   animate    read a JSON request on stdin, render an mp4 (+ JSON metadata) to disk
   frames     read a JSON request on stdin, render 2-panel GT|sim PNGs at selected steps
   candidate  replay an exact scored-rollout artifact into a bounded candidate residual PNG
+  views      check or run the views an application defines for a dataset (views.py)
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 
@@ -54,7 +56,23 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write("\n")
         return 0 if resp.get("ok") else 1
 
-    sys.stderr.write(f"autosim_render: unknown command {cmd!r} (rollout|animate|frames|candidate)\n")
+    if cmd == "views":
+        from .views import main as views_main
+
+        req = _read_req()
+        # Application code runs here: anything it prints goes to stderr, so stdout carries only the
+        # JSON response.
+        sys.stdout.flush()
+        out = os.fdopen(os.dup(1), "w")
+        os.dup2(2, 1)
+        resp = views_main(req)
+        sys.stdout.flush()
+        out.write(json.dumps(resp))
+        out.write("\n")
+        out.flush()
+        return 0 if resp.get("ok") else 1
+
+    sys.stderr.write(f"autosim_render: unknown command {cmd!r} (rollout|animate|frames|candidate|views)\n")
     return 2
 
 

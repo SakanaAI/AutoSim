@@ -158,11 +158,13 @@ describe("the failed-call stop", () => {
       await runCommand(opts(join(root, "run", "kb.sqlite"), { iterations: 2, quiet: false }));
     } finally { spy.mockRestore(); }
     const lines = out.join("").split("\n");
-    // One line when each agent call starts, then one line per iteration with its outcome.
-    expect(lines).toContain("[1/2] rotation <flakyagent> generation call");
+    // One line when each step starts and ends, with the cause of a failed call, then one line per
+    // iteration with its outcome.
+    expect(lines).toContain("[1/2] rotation: writing the candidate model (generation call, flakyagent)");
+    expect(lines.some((l) => /^\[1\/2\] rotation: writing the candidate model: failed after \d+s: flakyagent produced no candidate/.test(l))).toBe(true);
     const progress = lines.filter((l) => /^\[\d+\/\d+\] rotation /.test(l) && !/ call$/.test(l));
     expect(progress[0]).toMatch(/^\[1\/2\] rotation <flakyagent> - no candidate; /);
     expect(progress[0]).not.toMatch(/admitted|\(none\)/);
-    expect(progress[1]).toMatch(/<flakyagent> rotation-s001 admitted /);
+    expect(progress[1]).toMatch(/<flakyagent> V1 admitted /);
   }, 120_000);
 });

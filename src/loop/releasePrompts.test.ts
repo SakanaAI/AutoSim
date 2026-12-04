@@ -50,7 +50,7 @@ function installAgent(bin: string): void {
     'kind="${AUTOSIM_INTERNAL_AGENT_CALL:-generation}"',
     'case "$kind" in',
     "  selection)",
-    '    parent=$(grep -oE "[a-z0-9_]+-s[0-9]{3}" PROMPT.md | sort -u | tail -n 1)',
+    '    parent=$(grep -oE "[a-z0-9_]+-[sv][0-9]+" PROMPT.md | sort -V -u | tail -n 1)',
     "    printf '### DESCRIPTION\\nA field rotated by a fixed angle per step.\\n\\n### SELECTION\\nBuild on the newest version.\\n\\n### PARENT\\n%s\\n' \"${parent:-none}\" > reply.md; cat reply.md ;;",
     "  summary) printf 'The program repeats the last frame.\\n' > reply.md; cat reply.md ;;",
     "  *)",

@@ -74,11 +74,11 @@ describe("the library-adoption hatch: the spent-lineage set the loop computes", 
     // Iteration 0 is a root with no parent: nothing declared, nothing spent.
     expect([...(method.seen[0]!.adoptionSpentParents ?? [])]).toEqual([]);
     expect([...(method.seen[1]!.adoptionSpentParents ?? [])]).toEqual([]);
-    // ds-s002 adopted at iteration 1…
-    expect([...(method.seen[2]!.adoptionSpentParents ?? [])].sort()).toEqual(["ds-s002"]);
-    // …and ds-s003, which declared NOTHING, is spent through its ancestor. ds-s001 (the root, which
+    // ds-v2 adopted at iteration 1…
+    expect([...(method.seen[2]!.adoptionSpentParents ?? [])].sort()).toEqual(["ds-v2"]);
+    // …and ds-v3, which declared NOTHING, is spent through its ancestor. ds-v1 (the root, which
     // predates the adoption) is NOT spent — the walk goes up the lineage, not across the dataset.
-    expect([...(method.seen[3]!.adoptionSpentParents ?? [])].sort()).toEqual(["ds-s002", "ds-s003"]);
+    expect([...(method.seen[3]!.adoptionSpentParents ?? [])].sort()).toEqual(["ds-v2", "ds-v3"]);
   });
 
   it("a lineage that never adopts never becomes spent", async () => {

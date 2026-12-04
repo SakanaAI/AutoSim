@@ -124,7 +124,7 @@ function referenceAgent(root: string): string {
  *  the goal record and, unless `metrics` is false, its metric file and module. */
 function goalApp(root: string, o: { metrics?: { file: unknown; module: string } | false } = {}): string {
   const app = join(root, "app");
-  cpSync(resolve(REPO, "examples/application-template/autosim"), app, { recursive: true });
+  cpSync(resolve(REPO, "examples/damped-wave/autosim"), app, { recursive: true });
   const dir = join(app, "goals", "rotation");
   mkdirSync(join(dir, "metrics"), { recursive: true });
   writeFileSync(join(dir, "goal.json"), JSON.stringify(GOAL));
@@ -203,7 +203,7 @@ describe.skipIf(!available)("a run with the user's goal", { timeout: 60_000 }, (
     // metrics.json and summary.md list the goal and the goal metrics of the reported version.
     const metrics = JSON.parse(readFileSync(join(root, "run", "metrics.json"), "utf8")) as { goals: Record<string, { reportedSimulationId: string; valRmse: number; metrics: { name: string; value: number }[] }> };
     const g = metrics.goals.rotation!;
-    expect(g.reportedSimulationId).toMatch(/^rotation-s/);
+    expect(g.reportedSimulationId).toMatch(/^rotation-v\d+$/);
     expect(typeof g.valRmse).toBe("number");
     expect(g.metrics.map((m) => [m.name, typeof m.value])).toEqual([["valGoalStepChangeError", "number"], ["valGoalFinalChangeError", "number"]]);
     const summary = readFileSync(join(root, "run", "summary.md"), "utf8");

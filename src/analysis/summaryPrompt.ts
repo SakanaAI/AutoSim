@@ -21,7 +21,7 @@
 import { goalSectionLines, type GoalPromptView } from "../goal/prompt.js";
 import { lineCount, numberedSource } from "../analysisContent/format.js";
 import {
-  WRITEUP_DISCOVERIES_HEADING, WRITEUP_MAPPING_HEADING,
+  PLAIN_SUMMARY_HEADING, WRITEUP_DISCOVERIES_HEADING, WRITEUP_MAPPING_HEADING,
   writeupDiscoveriesLines, writeupMappingLines, type WriteupMappingTask,
 } from "../analysisContent/prompts.js";
 import type { WriteupDiscoveriesTask } from "../analysisContent/writeup.js";
@@ -70,7 +70,8 @@ export interface SummaryPromptContext {
    *  mapping as a `### MATH-TO-CODE MAPPING` section of the reply. */
   mapping?: WriteupMappingTask;
   /** Analysis content (default on): when due, asks for the run discoveries narrative as a
-   *  `### DISCOVERIES OF THE RUN` section of the reply. */
+   *  `### DISCOVERIES OF THE RUN` section of the reply, followed by the plain summary of the search
+   *  as a `### PLAIN SUMMARY OF THE SEARCH` section. */
   discoveries?: WriteupDiscoveriesTask;
 }
 
@@ -116,8 +117,11 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
   const withDiscoveries = ctx.discoveries !== undefined;
   const extraSections = [
     ...(withMapping ? [`\`${WRITEUP_MAPPING_HEADING}\``] : []),
-    ...(withDiscoveries ? [`\`${WRITEUP_DISCOVERIES_HEADING}\``] : []),
+    ...(withDiscoveries ? [`\`${WRITEUP_DISCOVERIES_HEADING}\``, `\`${PLAIN_SUMMARY_HEADING}\``] : []),
   ];
+  const sectionList = extraSections.length > 2
+    ? `${extraSections.slice(0, -1).join(", ")} and ${extraSections[extraSections.length - 1]}`
+    : extraSections.join(" and ");
   lines.push("");
   if (withMapping) lines.push(`The candidate source (${lineCount(ctx.runCode)} lines, numbered from 1):`, "");
   lines.push(`\`\`\`${ctx.language}`);
@@ -171,7 +175,7 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
     lines.push(
       `Its contents: a markdown summary of this simulation, **at most ${SUMMARY_MAX_CHARS} characters**. ` +
       (extraSections.length
-        ? `No preamble, no heading and no code fence around the summary; follow it with ${extraSections.join(" and ")} below (the character limit covers the summary alone).`
+        ? `No preamble, no heading and no code fence around the summary; follow it with ${sectionList} below (the character limit covers the summary alone).`
         : "The summary and nothing else — no preamble, no heading, no code fence around the whole thing."),
     );
     lines.push("");
@@ -216,7 +220,7 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
       "This candidate was not kept, so there is no record of it anywhere except what you write now. " +
       `Its contents: ONE short entry for the problem's development log — **at most 400 characters** ` +
       (extraSections.length
-        ? `— so the next iteration does not repeat it, followed by ${extraSections.join(" and ")} below (the character limit covers the log entry alone).`
+        ? `— so the next iteration does not repeat it, followed by ${sectionList} below (the character limit covers the log entry alone).`
         : "— so the next iteration does not repeat it. The entry and nothing else."),
     );
     if (ctx.datasetNotes && ctx.datasetNotes.trim()) {

@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { KB } from "../kb/store.js";
+import { versionLabel } from "../util/versionIds.js";
 
 /** One fitted value from a run's fit record (`parameters()` output of the program). */
 export interface FitValue {
@@ -23,13 +24,13 @@ export interface FitValue {
 
 export interface VersionFacts {
   id: string;
-  /** `s009` for `<dataset>-s009` on a run with one dataset; the full id otherwise. */
+  /** `V9` for `<dataset>-v9` on a run with one dataset; `<dataset> V9` otherwise. */
   label: string;
   datasetId: string;
   language: string;
   source: string;
   parentId: string | null;
-  /** The parent's label (`s004`), null without a parent. */
+  /** The parent's label (`V4`), null without a parent. */
   parentLabel: string | null;
   createdAt: string;
   status: string;
@@ -153,8 +154,10 @@ export function readTrace(bundleDir: string): TraceRow[] {
   return rows;
 }
 
-export function shortLabel(id: string, datasetId: string, singleDataset: boolean): string {
-  return singleDataset && id.startsWith(`${datasetId}-`) ? id.slice(datasetId.length + 1) : id;
+/** The name of a version in the analysis content: `V<n>` on a run with one dataset, and
+ *  `<dataset> V<n>` on a run with several (`versionLabel`). */
+export function shortLabel(id: string, singleDataset: boolean): string {
+  return versionLabel(id, { datasetPrefix: !singleDataset });
 }
 
 /** Collect the facts of every admitted version of the KB. */
@@ -190,7 +193,7 @@ export function collectRunFacts(
       .map((c) => c.findings).filter(Boolean).join("\n");
     return {
       id: s.id,
-      label: shortLabel(s.id, s.datasetId, single),
+      label: shortLabel(s.id, single),
       datasetId: s.datasetId,
       language: s.language,
       source: s.runCode,
@@ -213,7 +216,7 @@ export function collectRunFacts(
   });
   const labels = new Map(versions.map((v) => [v.id, v.label]));
   for (const v of versions) {
-    if (v.parentId) v.parentLabel = labels.get(v.parentId) ?? shortLabel(v.parentId, v.datasetId, single);
+    if (v.parentId) v.parentLabel = labels.get(v.parentId) ?? shortLabel(v.parentId, single);
   }
   const rejected: RejectedFacts[] = trace
     .filter((row) => row.decision?.admitted === false && row.simulationId)
@@ -221,7 +224,7 @@ export function collectRunFacts(
       const datasetId = row.datasetId ?? "";
       return {
         simulationId: row.simulationId!,
-        label: shortLabel(row.simulationId!, datasetId, single),
+        label: shortLabel(row.simulationId!, single),
         datasetId,
         iteration: typeof row.iteration === "number" ? row.iteration : null,
         parentIds: row.proposal?.parentSimulationIds ?? row.declaredParents ?? [],

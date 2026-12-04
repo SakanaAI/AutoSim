@@ -62,7 +62,7 @@ describe("a fatal run error terminates the process", () => {
     expect(stderr).toMatch(/mkdtemp/);      // and it died at the failing call
   }, 60_000);
 
-  it("refuses a directory that already holds a run in one line, without a stack trace", async () => {
+  it("refuses a directory that already holds a run with the next commands, without a stack trace", async () => {
     const kbDir = join(root, "used");
     mkdirSync(kbDir, { recursive: true });
     writeFileSync(join(kbDir, "run.json"), "{}\n");
@@ -77,10 +77,14 @@ describe("a fatal run error terminates the process", () => {
     const code = await new Promise<number | null>((res) => child.on("exit", (c) => res(c)));
     expect(code).toBe(1);
     const errors = stderr.split("\n").filter((l) => l.startsWith("error:"));
-    expect(errors).toEqual([
-      `error: ${kbDir} already holds a run (run.json). Pass --kb in a new directory, or start from this ` +
-      `run with --previous-kb ${join(kbDir, "kb.sqlite")}`,
-    ]);
+    expect(errors).toEqual([`error: ${kbDir} already holds a run (run.json); AutoSim never overwrites a run. Next, one of:`]);
+    // The user's arguments again, with a new --kb. That run has no KB with a version of d, so no
+    // continuation is offered.
+    const same = "run --datasets=d --agent=fatal-exit-agent --iterations=1";
+    expect(stderr).not.toContain("continue from that run");
+    expect(stderr).toContain(`  run again in a new directory:  autosim ${same} --kb ${kbDir}-2/kb.sqlite --eval stub --quiet\n`);
+    expect(stderr).toContain(`  remove that run first:         rm -r ${kbDir}\n`);
+    expect(stderr).toContain("that run holds no version of d, so it cannot be continued\n");
     expect(stderr).not.toMatch(/^\s+at /m);
   }, 60_000);
 

@@ -3,7 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { datasetHeads, fittedOf, headMarkdown, headText, iterationRmseText, stopLine, type DatasetHead } from "./runSummary.js";
+import {
+  datasetHeads, fittedOf, headMarkdown, headText, iterationMetricsText, iterationRmseText, metricRows, stopLine, type DatasetHead,
+} from "./runSummary.js";
+import { MetricDisplay } from "../config/application.js";
 import { RunBundle } from "./bundle.js";
 import { KB } from "../kb/store.js";
 import type { DiscoveryResult } from "./types.js";
@@ -12,7 +15,7 @@ const result = (over: Partial<DiscoveryResult> = {}): DiscoveryResult =>
   ({ runId: "r", iterations: [], admitted: 0, rejected: 0, ...over }) as DiscoveryResult;
 
 const head = (over: Partial<DatasetHead> = {}): DatasetHead => ({
-  datasetId: "toy", simulationId: "toy-s002",
+  datasetId: "wave", simulationId: "wave-s002",
   program: "attempts/11111111-2222-3333-4444-555555555555/candidate.py",
   writeup: "attempts/11111111-2222-3333-4444-555555555555/reply_summary.md",
   writeupText: "Exact advection with damping.", valRmse: 2.4e-7, testRmse: 3.1e-7, persistenceValRmse: 0.0812,
@@ -31,9 +34,25 @@ describe("the run head", () => {
     expect(md).toContain("> Exact advection with damping.");
   });
 
+  it("keeps the result line of a stop short: status and exit code, the cause and fix in the error's section", () => {
+    const error = {
+      kind: "agentAuthentication" as const, message: "API Error: 401 OAuth token has expired", fix: "log in again with `claude auth login`",
+      where: { step: "generation", datasetId: "wave", iteration: 1 }, at: "2026-12-04T00:00:00.000Z", resumable: true, exitCode: 26,
+    };
+    const stopped = result({ status: "agentFailure", statusDetail: "agent authentication failed at the generation call: API Error: 401 OAuth token has expired", error });
+    const md = headMarkdown("r", stopped, [head({ simulationId: null, solved: false })]);
+    expect(md[2]).toBe("Result: stopped (agentFailure, exit code 26); the cause and the fix are in the section \"Why the run stopped\".");
+    expect(md.join("\n").match(/OAuth token has expired/g)).toHaveLength(1);
+    expect(md).toContain("Fix: log in again with `claude auth login`");
+    expect(headText("/runs/a", stopped, []).split("\n")[0])
+      .toBe("run stopped (agentFailure, exit code 26); the cause and the fix are in the [error] lines above; bundle /runs/a");
+    // A stop without a run error keeps its detail on the line.
+    expect(stopLine({ status: "stalledSearch", statusDetail: "5 rejections" })).toBe("stopped (stalledSearch): 5 rejections");
+  });
+
   it("names a dataset without an admitted version", () => {
     const text = headText("/runs/a", result(), [head({ simulationId: null, program: null, writeup: null, solved: false })]);
-    expect(text).toContain("toy: 1 of 2 iterations");
+    expect(text).toContain("wave: 1 of 2 iterations");
     expect(text).toContain("reported version: none (no version was admitted)");
     expect(text).toContain("summary: /runs/a/summary.md");
   });
@@ -68,21 +87,21 @@ describe("the run head", () => {
   it("reads the fitted values, the per-channel values and the description from the bundle and the KB", () => {
     const dir = mkdtempSync(join(tmpdir(), "autosim-head-"));
     const kb = new KB(join(dir, "kb.sqlite"));
-    kb.addDataset({ id: "toy" });
-    kb.addSimulation({ id: "toy-s001", datasetId: "toy", runCode: "x",
+    kb.addDataset({ id: "wave" });
+    kb.addSimulation({ id: "wave-s001", datasetId: "wave", runCode: "x",
       metrics: { valRmse: 0.5, "valRmsePerChannel::u": 0.1, "valRmsePerChannel::v": 0.7 } });
-    kb.addJournalEntry({ datasetId: "toy", iteration: 1, datasetIteration: 1, kind: "selection", attemptId: "a2",
+    kb.addJournalEntry({ datasetId: "wave", iteration: 1, datasetIteration: 1, kind: "selection", attemptId: "a2",
       text: "next: refine", description: "A wave moving right. ".repeat(40) });
     for (const a of ["a1", "a2"]) mkdirSync(join(dir, "attempts", a), { recursive: true });
     writeFileSync(join(dir, "attempts", "a1", "event.json"), "{}");
     writeFileSync(join(dir, "attempts", "a2", "reply_selection.md"), "### DESCRIPTION\n");
     writeFileSync(join(dir, "trace.jsonl"), JSON.stringify({
-      datasetId: "toy", simulationId: "toy-s001", attemptId: "a1", decision: { admitted: true },
+      datasetId: "wave", simulationId: "wave-s001", attemptId: "a1", decision: { admitted: true },
       eval: { controlPersistenceValRmse: 0.9, controlPersistenceValRmsePerChannel: { u: 0.8, v: 1.0 },
         fitReturn: "c=1.0018", fitParameters: null },
     }) + "\n");
     try {
-      const [h] = datasetHeads(dir, kb, result({ iterations: [{ datasetId: "toy" }] } as never), new Set(), 2);
+      const [h] = datasetHeads(dir, kb, result({ iterations: [{ datasetId: "wave" }] } as never), new Set(), 2);
       expect(h!.fitted).toEqual({ source: "fit() return", text: "c=1.0018", cut: false });
       expect(h!.event).toBe("attempts/a1/event.json");
       expect(h!.valRmsePerChannel).toEqual([
@@ -131,26 +150,26 @@ describe("the solved stop on the run's log", () => {
     const lines: string[] = [];
     const spy = vi.spyOn(process.stderr, "write").mockImplementation((c) => { lines.push(String(c)); return true; });
     try {
-      new RunBundle(join(dir, "kb.sqlite")).recordSolved("toy", {
+      new RunBundle(join(dir, "kb.sqlite")).recordSolved("wave", {
         solved: true, criterion: "per-channel", threshold: 1e-4, pooledValRmse: 1e-6, perChannel: { u: 1e-6 }, breaching: [],
       }, { iteration: 1, of: 2 });
     } finally { spy.mockRestore(); }
-    expect(lines[0]).toBe("[solved] toy: stopped early: solved at iteration 1 of 2 (every scored channel at or below val RMSE 0.0001)\n");
+    expect(lines[0]).toBe("[solved] wave: stopped early: solved at iteration 1 of 2 (every scored channel at or below val RMSE 0.0001)\n");
   });
 
   it("puts the solved line into summary.md", () => {
     const dir = mkdtempSync(join(tmpdir(), "autosim-solved-summary-"));
     const kbPath = join(dir, "kb.sqlite");
     const kb = new KB(kbPath);
-    kb.addDataset({ id: "toy" });
+    kb.addDataset({ id: "wave" });
     const bundle = new RunBundle(kbPath);
     const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
-      bundle.adoptSpec({ id: "r", datasets: [{ id: "toy" }], agent: "a", iterations: 3 } as never);
-      bundle.recordSolved("toy", {
+      bundle.adoptSpec({ id: "r", datasets: [{ id: "wave" }], agent: "a", iterations: 3 } as never);
+      bundle.recordSolved("wave", {
         solved: true, criterion: "per-channel", threshold: 1e-4, pooledValRmse: 1e-6, perChannel: {}, breaching: [],
       }, { iteration: 1, of: 3 });
-      bundle.finalize(result({ iterations: [{ iteration: 0, datasetId: "toy", agent: "a", simulationId: "toy-s001",
+      bundle.finalize(result({ iterations: [{ iteration: 0, datasetId: "wave", agent: "a", simulationId: "wave-s001",
         admitted: false, ran: true, tier: "none", valRmse: null, superseded: [], analysisId: null, message: "m" }] } as never), kb);
     } finally { spy.mockRestore(); kb.close(); }
     expect(readFileSync(join(dir, "summary.md"), "utf8")).toContain("- iterations: stopped early: solved at iteration 1 of 3");
@@ -223,5 +242,53 @@ describe("progress and diagnostic lines", () => {
       verboseLog("shown\n");
     } finally { setVerbose(false); spy.mockRestore(); }
     expect(lines).toEqual(["shown\n"]);
+  });
+});
+
+describe("the problem's own metrics and the selection objective", () => {
+  const display = {
+    ...MetricDisplay.parse({
+      metrics: [
+        { name: "valTorqueError", title: "torques avg error", unit: "N m", direction: "lower", function: "torque_error" },
+        { name: "valPhaseSkill", description: "phase agreement", direction: "higher", unit: "1", function: "phase_skill" },
+        { name: "valRmse", builtin: true, direction: "lower", unit: "rad" },
+      ],
+    }),
+    kind: "arm", source: "metrics/arm.json",
+  };
+
+  it("labels each metric with its title, unit, direction and the persistence value", () => {
+    const rows = metricRows({ valTorqueError: 0.25, valPhaseSkill: 0.9, valRmse: 1 }, { valTorqueError: 2.5 }, [display]);
+    expect(rows).toEqual([
+      { key: "valTorqueError", label: "torques avg error", description: "", unit: "N m", direction: "lower", value: 0.25, persistence: 2.5 },
+      { key: "valPhaseSkill", label: "valPhaseSkill", description: "phase agreement", unit: "1", direction: "higher", value: 0.9, persistence: null },
+    ]);
+    expect(metricRows({ valOther: 1 }, null, [display])).toEqual([]);
+  });
+
+  it("adds them and the hook's selection score to the progress line", () => {
+    expect(iterationMetricsText({ valRmse: 0.4, valMetrics: { valTorqueError: 0.25, valPhaseSkill: 0.9 },
+      persistenceValMetrics: { valTorqueError: 2.5 }, objectiveScore: 0.31 }, [display]))
+      .toBe("metrics: torques avg error 0.25 N m (lower is better; persistence 2.5 N m), valPhaseSkill 0.9 (higher is better); " +
+        "selection score 0.31 (the metric hook's objective; lower is better)");
+    // Without a hook objective the selection score is the validation RMSE, which the line already shows.
+    expect(iterationMetricsText({ valRmse: 0.4, objectiveScore: 0.4 }, [display])).toBe("");
+  });
+
+  it("puts them in summary.md and in the end-of-run text", () => {
+    const h = head({
+      metrics: metricRows({ valTorqueError: 0.25, valPhaseSkill: 0.9 }, { valTorqueError: 2.5 }, [display]),
+      objectiveScore: 0.31,
+    });
+    const md = headMarkdown("r", result(), [h]).join("\n");
+    expect(md).toContain("- selection score 0.31 (the metric hook's objective; lower is better)");
+    expect(md).toContain("Problem metrics of the reported version (validation):\n\n" +
+      "| metric | value | persistence | better | unit | description |\n|---|---|---|---|---|---|\n" +
+      "| valTorqueError (torques avg error) | 0.25 | 2.5 | lower | N m | - |\n" +
+      "| valPhaseSkill | 0.9 | - | higher | 1 | phase agreement |");
+    const text = headText("/runs/r", result(), [h]);
+    expect(text).toContain("  problem metrics (validation): torques avg error 0.25 N m (lower is better; persistence 2.5 N m), " +
+      "valPhaseSkill 0.9 (higher is better)");
+    expect(text).toContain("  selection score 0.31 (the metric hook's objective; lower is better)");
   });
 });

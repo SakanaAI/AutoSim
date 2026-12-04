@@ -45,9 +45,10 @@ Optional checks without an LLM:
 ```sh
 # Scripted persistence search (checks evaluator, gate, and bundle end-to-end)
 autosim run --app autosim --datasets turbulent_radiative_layer_2D --agent ./agents/persistence-agent.cjs \
-  --iterations 2 --kb ../runs/check/kb.sqlite
+  --iterations 2 --kb ../runs/trl2d-check/kb.sqlite
 
-# Application contract tests (needs pytest: autosim setup --extras well,test)
+# Application contract tests (needs pytest: autosim setup --extras well,test); the first line sets AUTOSIM_EVAL_PYTHON
+eval "$(autosim setup --show)"
 "$AUTOSIM_EVAL_PYTHON" -m pytest autosim/tests -q
 ```
 

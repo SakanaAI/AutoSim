@@ -28,6 +28,7 @@ import {
 import type { BuiltAgentPrompt, PromptOptions } from "./promptCommon.js";
 import { forecastSkillLines } from "./forecastSkill.js";
 import { goalMetricLines, goalSectionLines } from "../goal/prompt.js";
+import { compareVersionIds } from "../util/versionIds.js";
 
 // The public surface callers outside this module already depend on.
 export { SOLUTION_FILE };
@@ -359,7 +360,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     // Which lineages have already spent it. Rendered from the spent set the loop computed, so the
     // agent is not left to infer availability from the archive listing. Empty set => no line
     // (nothing has adopted yet, and the sentence above already covers the general rule).
-    const spent = [...(ctx.adoptionSpentParents ?? [])].sort();
+    const spent = [...(ctx.adoptionSpentParents ?? [])].sort((a, b) => compareVersionIds(a, b));
     if (spent.length > 0) {
       lines.push("");
       lines.push(

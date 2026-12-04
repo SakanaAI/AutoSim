@@ -14,7 +14,9 @@ const fs = require("fs");
 
 const prompt = fs.readFileSync(0, "utf8");
 const first = prompt.trim().split("\n")[0] || "";
-const ids = [...new Set(prompt.match(/\b[a-z0-9_]+-s\d{3}\b/g) || [])].sort();
+// Version ids are `<dataset>-v<n>` (`<dataset>-s<nnn>` in runs made before that form), in numeric order.
+const versionNumber = (id) => Number(/-[sv](\d+)$/.exec(id)[1]);
+const ids = [...new Set(prompt.match(/\b[a-z0-9_]+-[sv]\d+\b/g) || [])].sort((a, b) => versionNumber(a) - versionNumber(b));
 
 function mappingJson(text) {
   const m = /\((\d+) lines, numbered from 1\)/.exec(text);
@@ -35,7 +37,7 @@ function mappingJson(text) {
 
 function discoveriesBody(text) {
   const bestMatch = /Best versions? by the run's selection:\s*`([^`]+)`/.exec(text);
-  const best = bestMatch ? bestMatch[1] : (ids[ids.length - 1] || "s001");
+  const best = bestMatch ? bestMatch[1] : "V1";
   return (
     `The best admitted version so far is **${best}**, which repeats the final input frame across the forecast horizon. ` +
     `Every evaluated attempt from this scripted persistence agent applies the same constant-state update rule without fitting free parameters. ` +
@@ -44,6 +46,11 @@ function discoveriesBody(text) {
   );
 }
 
+const PLAIN_SUMMARY = "The search looks for a short program that reproduces how the recorded fields change over time. " +
+  "This scripted agent always proposes the same program, which keeps the last observed state unchanged, " +
+  "so the search has found only that simple rule and no description of the underlying process. " +
+  "A coding agent in its place would propose and refine models of the mechanism behind the data.";
+
 if (first.startsWith("# Review the work so far")) {
   // Selection call: keep the description, build on the newest version.
   process.stdout.write("### DESCRIPTION\nThe dataset as described.\n\n### SELECTION\nBuild on the newest version.\n\n" +
@@ -51,7 +58,7 @@ if (first.startsWith("# Review the work so far")) {
 } else if (first.startsWith("# Math-to-code mapping of program version")) {
   fs.writeFileSync("reply.md", mappingJson(prompt) + "\n");
 } else if (first.startsWith("# What the run has found so far")) {
-  fs.writeFileSync("reply.md", `### What the run found\n\n${discoveriesBody(prompt)}\n`);
+  fs.writeFileSync("reply.md", `### What the run found\n\n${discoveriesBody(prompt)}\n\n### PLAIN SUMMARY OF THE SEARCH\n\n${PLAIN_SUMMARY}\n`);
 } else if (first.startsWith("# Write the summary for") || first.startsWith("# Record what was tried")) {
   // Write-up call (plus optional analysis-content sections when requested).
   const parts = [
@@ -64,6 +71,9 @@ if (first.startsWith("# Review the work so far")) {
   }
   if (prompt.includes("### DISCOVERIES OF THE RUN")) {
     parts.push("### DISCOVERIES OF THE RUN\n\n" + discoveriesBody(prompt));
+  }
+  if (prompt.includes("### PLAIN SUMMARY OF THE SEARCH")) {
+    parts.push("### PLAIN SUMMARY OF THE SEARCH\n\n" + PLAIN_SUMMARY);
   }
   fs.writeFileSync("reply.md", parts.join("\n\n") + "\n");
 } else {

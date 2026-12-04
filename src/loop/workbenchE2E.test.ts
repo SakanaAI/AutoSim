@@ -12,7 +12,7 @@ describe("closed-loop workbench", () => {
     const kb = new KB(":memory:");
     kb.addDataset({ id: "d1", description: "controlled dynamics" });
     kb.addSimulation({
-      id: "d1-s001",
+      id: "d1-v1",
       datasetId: "d1",
       tags: ["seed"],
       runCode: "def rollout(d, s, dt, n):\n    return d",
@@ -21,7 +21,7 @@ describe("closed-loop workbench", () => {
     kb.addObservation({
       id: "d1-o-seed",
       datasetId: "d1",
-      simulationId: "d1-s001",
+      simulationId: "d1-v1",
       toolName: "seed_profile",
       toolVersion: "seed-profile/1",
       scope: "val_sanitized",
@@ -47,21 +47,21 @@ describe("closed-loop workbench", () => {
             tags: ["numerical"],
             language: "python",
             runCode:
-              "# PARENT: d1-s001\n" +
+              "# PARENT: d1-v1\n" +
               "# OPERATOR: tune\n" +
               "def rollout(d, s, dt, n):\n" +
               "    return d\n",
             proposal: {
-              parentSimulationIds: ["d1-s001"],
+              parentSimulationIds: ["d1-v1"],
               observationIds: [citedObservationId],
               hypothesis: "Reducing the update magnitude should lower validation error.",
               change: "Reduce the update magnitude for the next rollout.",
               expectedChanges: { valRmse: "decrease" },
             },
           },
-          comparedSimulationIds: ["d1-s001"],
+          comparedSimulationIds: ["d1-v1"],
           findings: "Tested a signed error-reduction hypothesis.",
-          parents: [{ id: "d1-s001" }],
+          parents: [{ id: "d1-v1" }],
         };
       },
     };
@@ -94,7 +94,7 @@ describe("closed-loop workbench", () => {
 
     const rejected = await runIteration({ kb, evalClient, method }, { ...base, iteration: 0 });
     expect(rejected).toMatchObject({ admitted: false, analysisId: "d1-a001" });
-    expect(kb.getSimulation("d1-s002")).toBeNull();
+    expect(kb.getSimulation("d1-v2")).toBeNull();
     expect(kb.getAnalysis("d1-a001")).toMatchObject({
       producedSimulationId: null,
       observationIds: ["d1-o-seed"],
@@ -108,7 +108,7 @@ describe("closed-loop workbench", () => {
     expect(rejectedDelta).toMatchObject({
       simulationId: null,
       status: "complete",
-      provenance: { candidateSimulationId: "d1-s002", admitted: false },
+      provenance: { candidateSimulationId: "d1-v2", admitted: false },
     });
     expect(traces[0]?.decision.analysisId).toBe("d1-a001");
 
@@ -116,7 +116,7 @@ describe("closed-loop workbench", () => {
     expect(admitted).toMatchObject({ admitted: true, analysisId: "d1-a002" });
     expect(surfacedByCall[1]).toContain(rejectedDelta!.id);
     expect(kb.getAnalysis("d1-a002")).toMatchObject({
-      producedSimulationId: "d1-s002",
+      producedSimulationId: "d1-v2",
       observationIds: [rejectedDelta!.id],
       predictionResults: {
         valRmse: { parent: 1, child: 0.5, delta: -0.5, status: "supported" },

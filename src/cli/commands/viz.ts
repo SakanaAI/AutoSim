@@ -11,6 +11,7 @@ import { renderAnimation, cachedAnimations } from "../../viz/animate.js";
 import { renderFrames } from "../../viz/frames.js";
 import { exportRunView, writeRunViewAtomic, withIsolatedKb } from "../../viz/export.js";
 import { resolveStagedRollout } from "../../loop/rolloutStaging.js";
+import { rerunViews } from "../../viz/views.js";
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -256,6 +257,24 @@ export async function vizFrames(
   });
   process.stdout.write(JSON.stringify({ simulation: opts.simulation, datasetId, outDir, ...res }, null, 2) + "\n");
   if (!res.ok) process.exitCode = 1;
+}
+
+/** Run the application's views (`<app dir>/views/<dataset>.py`) again on a finished run, for every
+ *  stored version or the one named, into `<experiment>/views/` (docs/views.md). Prints the version
+ *  records as JSON; exits 1 when a view failed. */
+export async function vizViews(pathArg: string, opts: { simulation?: string }): Promise<void> {
+  const exp = resolveExperiment(pathArg);
+  loadRunApplications(exp);
+  // The stored versions, read through a cold copy of the KB (a pulled bundle stays unchanged).
+  const sims = withIsolatedKb(exp.kbPath, (kb) =>
+    (opts.simulation ? [kb.getSimulation(opts.simulation)] : kb.listSimulations())
+      .filter((sim) => sim != null)
+      .map((sim) => ({ id: sim.id, datasetId: sim.datasetId, metrics: sim.metrics ?? {} })));
+  if (opts.simulation && sims.length === 0) throw new Error(`simulation '${opts.simulation}' not found in ${exp.kbPath}`);
+  const { versions, skipped } = await rerunViews(exp.dir, sims);
+  for (const id of skipped) process.stderr.write(`note: dataset ${id} has no view module (views/${id}.py) in the loaded applications\n`);
+  process.stdout.write(JSON.stringify({ viewsDir: join(exp.dir, "views"), versions }, null, 2) + "\n");
+  if (versions.some((v) => v.error || v.views.some((view) => view.error))) process.exitCode = 1;
 }
 
 export function vizExport(pathArg: string, opts: { output: string; omitCode?: boolean }): void {

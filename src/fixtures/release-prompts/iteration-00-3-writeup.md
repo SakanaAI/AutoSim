@@ -1,4 +1,4 @@
-# Write the summary for `rotation-s001`
+# Write the summary for `rotation-v1`
 
 You are the write-up step of an automated search for simulation code. A candidate program has just been generated and evaluated. You do not change it and you do not propose a new one — you explain it, for the people and the later steps that will read this instead of the source.
 
@@ -20,7 +20,7 @@ The candidate source (4 lines, numbered from 1):
 
 ## How it scored
 
-- val RMSE: 0.5547
+- val RMSE: 0.5868
 - temporal amplitude ratio (1.0 = matches the truth): —
 - phase tracking (worst initial condition): —
 
@@ -28,7 +28,7 @@ The candidate source (4 lines, numbered from 1):
 
 **Write your answer into a file called `reply.md` in your working directory.** That file is the ONLY thing the framework reads from this turn — not your final message, not your tool output. Do NOT write, edit or emit a simulation program: this turn produces `reply.md` and nothing else, and a program in the reply would be stored as if it were the write-up.
 
-Its contents: a markdown summary of this simulation, **at most 600 characters**. No preamble, no heading and no code fence around the summary; follow it with `### MATH-TO-CODE MAPPING` and `### DISCOVERIES OF THE RUN` below (the character limit covers the summary alone).
+Its contents: a markdown summary of this simulation, **at most 600 characters**. No preamble, no heading and no code fence around the summary; follow it with `### MATH-TO-CODE MAPPING`, `### DISCOVERIES OF THE RUN` and `### PLAIN SUMMARY OF THE SEARCH` below (the character limit covers the summary alone).
 
 Cover, in this order and as compactly as you can:
 
@@ -134,9 +134,9 @@ Also write the short description of the discoveries of this search, for a scient
 
 | version | parent | valRmse | trainRmse | recorded change |
 |---|---|---|---|---|
-| `s001` | none | 0.555 | 0.499 | Repeat the last observed frame. |
+| `V1` | none | 0.587 | 0.528 | Repeat the last observed frame. |
 
-Best version by the run's selection: `s001`.
+Best version by the run's selection: `V1`.
 
 ### Rejected attempts
 
@@ -152,8 +152,12 @@ The run recorded no rejected attempt.
 Write this section after the write-up and the mapping: the heading `### DISCOVERIES OF THE RUN`, then 150 to 250 words of Markdown prose and lists (never more than 300), with no heading inside the section, in this order:
 
 1. The best version, its score, and what distinguishes it from its parent.
-2. The changes that moved the score, with the values before and after (a short list).
+2. The changes that moved the score, each against its parent, with the parent's value and the new value (a short list).
 3. What was tried without improvement: rejected attempts, and versions that scored worse than their parent.
 4. Limits.
 
-Rules: every statement names the version ids it rests on, written as in the table (for example `s004`), in bold. Copy numbers from the table with three significant digits. State only what the table, the recorded changes and the equations support; do not explain why a change worked unless a recorded text says so. No code blocks, no file paths, no provider names. Plain technical English.
+Rules: every statement names the version ids it rests on, written as in the table (for example `V4`), in bold. Compare a version only with its parent. Copy numbers from the table with three significant digits. State only what the table, the recorded changes and the equations support; do not explain why a change worked unless a recorded text says so. No code blocks, no file paths, no provider names. Plain technical English.
+
+### PLAIN SUMMARY OF THE SEARCH
+
+Write this section last: the heading `### PLAIN SUMMARY OF THE SEARCH`, then one paragraph of 60 to 120 words for a reader who is not a specialist: what the search looks for, in the words of the problem, and what it has found so far. Plain sentences only: no mathematics, no numbers, no variable or parameter names, no version names, no Markdown and no list.

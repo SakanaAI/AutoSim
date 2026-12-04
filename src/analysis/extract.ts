@@ -2,6 +2,8 @@
 // agent may write a fenced code block to stdout, or (preferred) a solution file
 // the framework reads. Both paths funnel through this.
 
+import { parseVersionId } from "../util/versionIds.js";
+
 // Any fenced block, with its info tag captured separately. The tag is ADVISORY — the actual
 // discriminator is the definition token below — because agents mistag routinely and a mistag must not
 // destroy the attempt (see `extractRollout`).
@@ -88,8 +90,8 @@ export function parseParentDeclarations(code: string): ParentDeclarations {
     const header = line.trimStart();
     if (header === "") continue;
     if (!header.startsWith("#")) break;
-    const m = /^# PARENT: (.+-s\d+)$/.exec(header);
-    if (m) {
+    const m = /^# PARENT: (.+)$/.exec(header);
+    if (m && parseVersionId(m[1]!)) {
       ids.push(m[1]!);
     } else if (/^#\s*parent\b/i.test(header)) {
       malformed.push(line);

@@ -1,7 +1,7 @@
 // Staged rollouts: naming + resolution for `rollouts/<simId>@<attempt8>.npz`.
 //
 // A simulation id is NOT a unique key for an EVALUATION. `discovery.ts` allocates
-// `<datasetId>-s<admittedCount+1>` BEFORE the eval, so every candidate evaluated between two
+// `<datasetId>-v<n>` (the next version number) BEFORE the eval, so every candidate evaluated between two
 // admissions claims the SAME id and therefore the same staging path. In the serial loop the earlier
 // claimant is unlinked at its own gate, so nothing is clobbered today — but the path is shared by
 // construction, which (a) makes a staged npz unaddressable by iteration (attribution would need each
@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from
 import { basename, join } from "node:path";
 
 /** Separates the simulation id from the per-evaluation discriminator in a staged filename. Must not
- *  occur in a dataset id or a simulation id (`<datasetId>-s###`), so the split is unambiguous. */
+ *  occur in a dataset id or a simulation id (`<datasetId>-v<n>`), so the split is unambiguous. */
 const STAGE_SEP = "@";
 
 /** Discriminator length. The attempt id is a UUID; its first 8 hex chars are ample within one run. */

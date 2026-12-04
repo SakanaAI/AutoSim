@@ -13,6 +13,7 @@ import {
   parseExecFailed, PRECHECK_MARKER, RETAINED_TEXT_CAP,
 } from "./agent.js";
 import { buildAgentPromptDetailed } from "./prompt.js";
+import { AgentFailureError } from "../agents/failure.js";
 import { renderAgentSkill } from "./skill.js";
 import type { AnalysisContext } from "./method.js";
 import { KB } from "../kb/store.js";
@@ -107,9 +108,12 @@ describe.skipIf(process.platform === "win32")("AgentAnalysis (fake agent on PATH
 
   });
 
-  it("reports a clear failure when the agent is not on PATH", async () => {
-    const r = await new AgentAnalysis(opts()).run(ctx("no-such-agent"));
-    expect(r.candidate.runCode).toBe("");
+  it("stops the run with an agent CLI failure when the agent is not on PATH", async () => {
+    const stop = await new AgentAnalysis(opts()).run(ctx("no-such-agent")).catch((e: unknown) => e);
+    expect(stop).toBeInstanceOf(AgentFailureError);
+    expect((stop as AgentFailureError).failure).toMatchObject({ kind: "agentCli" });
+    expect((stop as AgentFailureError).failure.message).toContain("spawn no-such-agent ENOENT");
+    expect((stop as AgentFailureError).failure.fix).toContain("check that the agent command 'no-such-agent' exists");
   });
 
   it("never admits code or stdout from a nonzero agent process", async () => {
@@ -483,10 +487,12 @@ describe.skipIf(process.platform === "win32")("AgentAnalysis (fake agent on PATH
     // Rejects — it must NOT come back as a polite empty candidate, which is what the loop would
     // shrug off and repeat for the rest of the run.
     await expect(new AgentAnalysis(opts()).run(ctx("no-credential"))).rejects.toThrow(
-      /cannot authenticate.*EXAMPLE_API_KEY.*not set/s);
+      /agent authentication failed.*EXAMPLE_API_KEY.*not set/s);
     // The error is actionable: it names the provider, the profile, and where to fix the forwarding.
-    await expect(new AgentAnalysis(opts()).run(ctx("no-credential"))).rejects.toThrow(
-      /provider 'example' \(profile 'large'\).*SECRET_ENV/s);
+    const stop = await new AgentAnalysis(opts()).run(ctx("no-credential")).catch((e: unknown) => e);
+    expect(stop).toBeInstanceOf(AgentFailureError);
+    expect((stop as AgentFailureError).failure.message).toMatch(/provider 'example' \(profile 'large'\)/);
+    expect((stop as AgentFailureError).failure.fix).toMatch(/export EXAMPLE_API_KEY.*secret_env/s);
   });
 
   it("leaves a wrapper that reports no precheck failure completely unaffected", async () => {
@@ -519,13 +525,12 @@ describe.skipIf(process.platform === "win32")("AgentAnalysis (fake agent on PATH
   // empty workbench would be reported as an ordinary candidate rejection). Three channels carry it: the
   // wrapper's stdout marker, a verified attempt manifest with outcome exec_failed, and — from a
   // wrapper predating both — attempts that are all manifest-missing with zero log bytes.
-  it("names 'provider CLI was never executed' when the wrapper prints the exec-failed marker", async () => {
+  it("stops the run with an agent CLI failure when the wrapper prints the exec-failed marker", async () => {
     installAgent("exec-fails", "cat > /dev/null\n" +
-      `printf '${EXEC_FAILED_MARKER} provider=codex attempt=1\\n'`);
-    const r = await new AgentAnalysis(opts()).run(ctx("exec-fails"));
-    expect(r.candidate.runCode).toBe("");
-    expect(r.candidate.notes).toContain("provider CLI was never executed");
-    expect(r.findings).toContain("provider CLI was never executed");
+      `printf '${EXEC_FAILED_MARKER} provider=codex attempt=1 prompt_bytes=10 spawn codex ENOENT\\n'`);
+    const stop = await new AgentAnalysis(opts()).run(ctx("exec-fails")).catch((e: unknown) => e);
+    expect(stop).toBeInstanceOf(AgentFailureError);
+    expect((stop as AgentFailureError).failure).toMatchObject({ kind: "agentCli", message: "spawn codex ENOENT" });
   });
 
   it("names it from a verified attempt manifest whose outcome is exec_failed", async () => {

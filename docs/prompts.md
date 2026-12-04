@@ -9,7 +9,7 @@ Every prompt is saved in the run bundle (paths relative to the run directory):
 | Selection | Iterations `2..N` per dataset | `attempts/<id>/prompt_selection.md` | `src/analysis/selectionPrompt.ts` | `### DESCRIPTION`, `### SELECTION`, `### PARENT` |
 | Modification | Every iteration | `attempts/<id>/prompt.md` | `src/analysis/prompt.ts` | Program file + `proposal.json` |
 | Modification repair | At most once after preflight refusal or missing program | `PROMPT_REPAIR.md` in working dir (logs under `attempts/<id>/provider_generation/`) | `src/analysis/agent.ts` | Same as modification |
-| Evaluation write-up | Every iteration (admitted or rejected) | `attempts/<id>/prompt_summary.md` | `src/analysis/summaryPrompt.ts` | Plain text write-up (plus optional `### MATH-TO-CODE MAPPING` and `### DISCOVERIES OF THE RUN` sections unless `--no-analysis-content` is set) |
+| Evaluation write-up | Every iteration (admitted or rejected) | `attempts/<id>/prompt_summary.md` | `src/analysis/summaryPrompt.ts` | Plain text write-up (plus optional `### MATH-TO-CODE MAPPING`, `### DISCOVERIES OF THE RUN` and `### PLAIN SUMMARY OF THE SEARCH` sections unless `--no-analysis-content` is set) |
 
 Each call runs in a fresh provider session; repair rounds resend the full prompt with repair instructions prepended (selection, write-up) or appended (modification).
 
@@ -83,7 +83,7 @@ Built by `buildSummaryPrompt` (`src/analysis/summaryPrompt.ts`).
 | 4 | `## How it scored` | Metrics vs parent, diagnostics, rejection message | This evaluation | always | fixed |
 | 5 | `## What to produce` | Reply instructions | | always | fixed |
 | 6 | `## Math-to-code mapping of this version` | Problem, parent mapping, fit record, and `### MATH-TO-CODE MAPPING` JSON schema | `src/analysisContent/prompts.ts` | admitted attempts unless `--no-analysis-content` | fixed + parent terms |
-| 7 | `## Discoveries of the run so far` | Run version table, best version equations, limits, and `### DISCOVERIES OF THE RUN` instructions | `src/analysisContent/prompts.ts` | when discoveries rewrite is due unless `--no-analysis-content` | 1 line per version |
+| 7 | `## Discoveries of the run so far` | Run version table, best version equations, limits, and the `### DISCOVERIES OF THE RUN` and `### PLAIN SUMMARY OF THE SEARCH` instructions | `src/analysisContent/prompts.ts` | when discoveries rewrite is due unless `--no-analysis-content` | 1 line per version |
 
 ## What the agent can access beyond the prompt
 

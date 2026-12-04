@@ -5,8 +5,8 @@
 // from a seed JSON first (each declared dataset with its description, rubric and reference
 // sources), so the loop runs against real access code, not placeholders.
 
-import { readFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
-import { copyKbFile, openReadOnlyDatabase } from "../../kb/readOnly.js";
+import { readFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { copyKbFile } from "../../kb/readOnly.js";
 import { resolve, join, dirname } from "node:path";
 
 import { KB } from "../../kb/store.js";
@@ -36,19 +36,26 @@ import {
 import { SeedFile } from "../../protocol/seed.js";
 import { applicationDirs, applyAppOption, registerSeedApplications } from "../../config/application.js";
 import { applicationAgentConfig } from "../../config/agent.js";
+import { checkApplicationCode } from "../../config/appCheck.js";
+import { runDefaultMetrics } from "../../config/defaultMetric.js";
 import { describeAgent, describeAgentLine, describeRunAgents, resolveRunAgents, type RunAgents } from "../../agents/resolve.js";
 import { seedInto } from "./seed.js";
 import { applicationSeed } from "./problem.js";
 import {
   continuationLine as continuedDatasetLine, definitionFingerprint, definitionMetaKey, definitionMetricKeys,
   goalFingerprint, previousRunSeed,
-  refreshContinuedDatasets, rescoreEarlierVersions, storedDefinition,
+  refreshContinuedDatasets, rescoreEarlierVersions, storedDefinition, continuationDatasetEvent, recordContinuation,
+  type ContinuationDatasetEvent, type ContinuationEvent,
 } from "./continuation.js";
 import { readGoalState } from "../../goal/goal.js";
-import { RunBundle, assertFreshBundleDestination, sha256 } from "../../loop/bundle.js";
-import { headText, iterationRmseText } from "../../loop/runSummary.js";
+import { BundleReuseError, RunBundle, assertFreshBundleDestination, sha256 } from "../../loop/bundle.js";
+import { headText } from "../../loop/runSummary.js";
+import { RunProgress } from "../../loop/progress.js";
+import { continuationCommand, type RunError } from "../../loop/runError.js";
+import { kbVersionCount, stoppedRunCommand } from "../runDirCollision.js";
 import { goalRunRecords, prepareRunGoals, restoreRunGoals } from "../../goal/run.js";
-import { PROVIDER_USAGE_LIMIT_STATUS, USAGE_LIMIT_EXIT_CODE, continuationLine } from "../../analysis/usageLimit.js";
+import { PROVIDER_USAGE_LIMIT_STATUS, USAGE_LIMIT_EXIT_CODE } from "../../analysis/usageLimit.js";
+import { AGENT_FAILURE_EXIT_CODE, AGENT_FAILURE_STATUS } from "../../agents/failure.js";
 import { FAILED_AGENT_CALLS_EXIT_CODE, FAILED_AGENT_CALLS_STATUS } from "../../loop/discovery.js";
 import { endLiveAgentGroups } from "../../analysis/agentProcess.js";
 import { appendCallUsage } from "../../analysis/callUsage.js";
@@ -59,6 +66,7 @@ import { computeObservationProfile } from "./observe.js";
 import { DYNAMICS_GATE_DEFAULT_TAU } from "../../selection/dynamicsGate.js";
 import { deliversStaticFields } from "../../loop/staticFields.js";
 import { analysisContentHooks } from "../../analysisContent/hook.js";
+import { viewHooks } from "../../viz/views.js";
 
 export type EvalKind = "stub" | "subprocess";
 export type AnalysisKind = "stub" | "agent";
@@ -223,7 +231,7 @@ export function namedSecretEnv(names: readonly string[] = []): NodeJS.ProcessEnv
 export class MissingDataAccessError extends Error {
   constructor(readonly datasets: string[]) {
     super(`dataset ${datasets.map((d) => `'${d}'`).join(", ")} has no data access: load its application ` +
-      "with --app <dir>, or give a seed with --seed");
+      "with --app <dir>, or give a seed with --seed (a first application to try: `autosim example copy first-run --stage`)");
     this.name = "MissingDataAccessError";
   }
 }
@@ -358,7 +366,7 @@ function resolvePreviousKbPath(ref: string): string {
 }
 
 /** A continuation (`--previous-kb`): copy a completed run's KB to be this run's starting KB. */
-export function copyPreviousKb(spec: RunSpec, dest: string): void {
+export function copyPreviousKb(spec: RunSpec, dest: string, write: (line: string) => void = writeProgress): void {
   if (!spec.previousKb) throw new Error("a continuation needs --previous-kb <kb.sqlite path or run directory>");
   const src = resolvePreviousKbPath(spec.previousKb);
   if (!existsSync(src)) throw new Error(`previous KB not found: ${src}`);
@@ -371,32 +379,21 @@ export function copyPreviousKb(spec: RunSpec, dest: string): void {
   if (n === 0) {
     throw new Error(previousKbEmptyMessage(src, ids));
   }
-  process.stderr.write(`previous_kb: copied ${src} -> ${dest} (${n} simulations for ${ids.join(", ")})\n`);
+  write(`previous_kb: copied ${src} -> ${dest} (${n} simulations for ${ids.join(", ")})\n`);
 }
 
 /** Simulations of `datasetIds` in the KB at `path` (0 when the table is missing). */
 export function previousKbSimulationCount(path: string, datasetIds: readonly string[]): number {
-  if (datasetIds.length === 0) return 0;
-  const db = openReadOnlyDatabase(path);
-  try {
-    const row = db.prepare(
-      `SELECT COUNT(*) AS n FROM simulations WHERE datasetId IN (${datasetIds.map(() => "?").join(", ")})`,
-    ).get(...datasetIds) as { n: number } | undefined;
-    return Number(row?.n ?? 0);
-  } catch {
-    return 0;
-  } finally {
-    db.close();
-  }
+  return kbVersionCount(path, datasetIds);
 }
 
 /** The refusal of `--previous-kb` when the copied KB holds no simulation of the run's datasets:
  *  a continuation from it would silently be a fresh run. */
 export function previousKbEmptyMessage(src: string, datasetIds: readonly string[]): string {
   return `previous_kb: ${src} holds no simulation for ${datasetIds.join(", ")} (the copy includes ` +
-    "records still in its -wal file). A continuation from it would start a fresh run at iteration 0, so " +
-    "the run stops here. Check --previous-kb (a kb.sqlite path or run directory), or start a new run " +
-    "without --previous-kb.";
+    "records still in its -wal file). A continuation from it would start a fresh run without an earlier " +
+    "version, so the run stops here. Check --previous-kb (a kb.sqlite path or run directory), or start a " +
+    "new run without --previous-kb.";
 }
 
 /** KB meta keys of a run executed in steps (`autosim init`, then `autosim iter`). The knowledge base
@@ -418,7 +415,9 @@ export const RUN_COMPLETE_EXIT_CODE = 3;
  *  (`autosim init`: seed, run.json, metric battery, in-band controls, no iteration), or one
  *  iteration of a prepared run (`autosim iter`). */
 export type RunStep =
-  | { kind: "run" }
+  // `args`: the arguments after `autosim` as typed, which the command a stop prints repeats (absent:
+  // the command is described in words).
+  | { kind: "run"; args?: readonly string[] }
   | { kind: "init" }
   | { kind: "iter"; spec: RunSpec; cursor: RunCursor; logs: IterationLog[]; carry?: LoopCarry; environment?: AgentEnvironment };
 
@@ -493,8 +492,54 @@ function storedOptions(opts: RunCmdOpts): StepState["options"] {
   return rest;
 }
 
+/** Refuse a run directory that already holds a run (`assertFreshBundleDestination`), and one whose KB
+ *  file exists without `run.json`: a start that failed left it, and a run there would build on a KB
+ *  it did not write. */
+function assertFreshRunDirectory(kbPath: string): void {
+  assertFreshBundleDestination(kbPath);
+  if (existsSync(kbPath)) throw new BundleReuseError(kbPath);
+}
+
+/** Remove what a start that failed before `run.json` wrote into the run directory `dir`: the entries
+ *  that were not there before it (`before`, null when the directory did not exist), and the
+ *  directory itself when the start created it and nothing else is left. */
+function removeFailedStart(dir: string, before: ReadonlySet<string> | null): void {
+  let created: string[];
+  try { created = readdirSync(dir).filter((name) => !before?.has(name)).sort(); } catch { return; }
+  for (const name of created) {
+    try { rmSync(join(dir, name), { recursive: true, force: true }); } catch { /* a file that stays is listed below */ }
+  }
+  if (!before) {
+    try { if (readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true }); } catch { /* the directory stays */ }
+  }
+  if (created.length) writeProgress(`[start] the run did not start; removed what the start wrote in ${dir}: ${created.join(", ")}\n`);
+}
+
+/** `autosim run`, and the steps `autosim init` and `autosim iter`. A start of `run` or `init` that
+ *  fails before `run.json` is written (a refused continuation, a failed check of the application
+ *  code, an unknown dataset) removes what it wrote into the run directory: the same command, once
+ *  corrected, then runs there, and no later run builds on a KB that no run wrote. */
 export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "run" }): Promise<void> {
+  if (step.kind === "iter") return runSteps(rawOpts, step);
+  const dir = dirname(resolve(rawOpts.kb));
+  let before: Set<string> | null = null;
+  try { before = new Set(readdirSync(dir)); } catch { before = null; }
+  try {
+    await runSteps(rawOpts, step);
+  } catch (error) {
+    if (!existsSync(join(dir, "run.json"))) removeFailedStart(dir, before);
+    throw error;
+  }
+}
+
+async function runSteps(rawOpts: RunCmdOpts, step: RunStep): Promise<void> {
   const opts = rawOpts;
+  // The lines printed before the run's progress (and its status.json) exist, kept for `recentLines`.
+  const startLines: string[] = [];
+  const say = (text: string): void => {
+    startLines.push(...text.split("\n").filter((line) => line.trim()));
+    writeProgress(text);
+  };
   // `--app` is applied first, so the evaluator and every other subprocess load the same directories.
   const appDirs = opts.app?.length ? applyAppOption(opts.app) : [];
   // The run's agent (docs/coding-agents.md): the option, the application's agent.yaml, else the coding agent
@@ -504,15 +549,15 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
   const agents: RunAgents | undefined = step.kind === "iter" ? undefined : resolveRunAgents({
     agent: opts.agent, needAgent: opts.analysis === "agent", placeholder: opts.analysis,
   });
-  if (agents && opts.analysis === "agent") for (const line of describeRunAgents(agents)) writeProgress(`${line}\n`);
+  if (agents && opts.analysis === "agent") for (const line of describeRunAgents(agents)) say(`${line}\n`);
   // `iter` prints the agent its iteration uses, as `run` and `init` do before the first one.
   if (step.kind === "iter" && opts.analysis === "agent") {
-    writeProgress(`${describeAgentLine("calls", describeAgent(step.spec.agent, "run-spec", process.env, {}, false))}\n`);
+    say(`${describeAgentLine("calls", describeAgent(step.spec.agent, "run-spec", process.env, {}, false))}\n`);
   }
   // An application run without `--seed` seeds from its directories, as `autosim init --problem`
   // does: the seed is generated into the run directory, after the check that the run is new.
   if (appDirs.length && !opts.seed && step.kind !== "iter") {
-    assertFreshBundleDestination(opts.kb);
+    assertFreshRunDirectory(opts.kb);
     opts.seed = applicationSeed(appDirs, opts.kb, opts.modelLang);
   }
   const builtSpec = step.kind === "iter" ? step.spec : buildRunSpec({ ...opts, agent: agents!.main.spec });
@@ -520,18 +565,20 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
   // `iter` runs on the spec `init` stored, which already carries the penalty switches.
   const spec: RunSpec = step.kind === "iter" ? withApps : applyProblemDefinitions(withApps, opts.seed);
   if (spec.dynamicsGateOffBy) {
-    writeProgress(`[metrics] dynamics gate off: the problem definition of ${spec.dynamicsGateOffBy.join(", ")} has no dynamics penalty (metrics file)\n`);
+    say(`[metrics] dynamics gate off: the problem definition of ${spec.dynamicsGateOffBy.join(", ")} has no dynamics penalty (metrics file)\n`);
   }
   // This must precede copy/open/migration/truncation: a stale target is rejected without mutation.
   // `iter` continues the bundle `init` created, so it is the one caller that expects evidence there.
-  if (step.kind !== "iter") assertFreshBundleDestination(opts.kb);
+  if (step.kind !== "iter") assertFreshRunDirectory(opts.kb);
   // An unknown dataset id is refused before the KB and the bundle are written, so the same run
   // directory takes the corrected command. A continuation's datasets may come from the copied KB,
   // which the check after seeding covers.
   if (opts.seed && step.kind !== "iter" && !spec.previousKb) assertDatasetsInSeed(opts.seed, spec);
+  // The application's own code (metric files, objective) runs once before anything is written.
+  if (opts.seed && step.kind !== "iter" && opts.eval === "subprocess") await checkApplicationCode(readSeedFile(opts.seed), spec, say);
   const secretEnv = namedSecretEnv(applicationAgentConfig()?.secretEnv);
   // A continuation copies the prior run's KB into place BEFORE opening it (once, at `init` for steps).
-  if (spec.previousKb && step.kind !== "iter") copyPreviousKb(spec, opts.kb);
+  if (spec.previousKb && step.kind !== "iter") copyPreviousKb(spec, opts.kb, say);
   let kb: KB | undefined;
   let splitCache: ScratchLease | null = null;
   let evalScratch: ScratchLease | null = null;
@@ -541,11 +588,33 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
   let stalledSearch = false;
   let usageLimitStopped = false;
   let failedCallsStopped = false;
+  // The terminal progress lines and the run directory's status.json (src/loop/progress.ts).
+  let progress: RunProgress | undefined;
+  let agentFailed = false;
   try {
     // The run directory holds the KB and the bundle; a new run creates it (`--app` runs create it
     // earlier, when they write the seed there).
     if (step.kind !== "iter") mkdirSync(dirname(resolve(opts.kb)), { recursive: true });
+    progress = new RunProgress({
+      dir: dirname(resolve(opts.kb)), runId: spec.id, command: step.kind,
+      datasets: spec.datasets.map((d) => d.id), totalIterations: spec.iterations, quiet: opts.quiet,
+      earlierLines: startLines,
+    });
+    progress.start();
     kb = new KB(opts.kb);
+    const runKb = kb;
+    // How the run continues after a resumable stop: the end of the error's fix and the last log line.
+    // A run continues from its KB with `--previous-kb` when the KB holds a version of its datasets;
+    // without one a continuation is refused, so the same command runs again in a new directory.
+    const continueWith = (error?: RunError | null): string => {
+      const kbPath = resolve(opts.kb);
+      if (step.kind !== "run") return continuationCommand(kbPath, true);
+      const hasVersions = spec.datasets.some((d) => runKb.listSimulations({ datasetId: d.id }).length > 0);
+      const next = stoppedRunCommand(kbPath, hasVersions, step.args ?? null);
+      // A stop after the iteration was recorded leaves out the analysis content of that iteration.
+      return error?.where.step === "content"
+        ? `${next}; \`autosim analyze --kb ${kbPath}\` writes the analysis content the stop left out` : next;
+    };
     // Dynamics-gated selection (opt-in): configure the run-scoped selector gate BEFORE any
     // iteration, so every `kb.bestSimulation` reader (parent-choice, carrier, held-out test) agrees.
     // In-memory + run-scoped; null clears it, so a KB reused by a later ungated run is unaffected.
@@ -604,7 +673,7 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
     const earlierDefinition = new Map(spec.datasets.map(({ id }) => {
       const goal = readGoalState((k) => kb!.getMeta(k), id);
       return [id, {
-        stored: storedDefinition(kb!, id), goal: goalFingerprint(goal),
+        stored: storedDefinition(kb!, id), goal: goalFingerprint(goal), goalState: goal,
         keys: definitionMetricKeys(previousSeed, goal, id),
       }];
     }));
@@ -613,8 +682,11 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
       ? { states: restoreRunGoals(kb, spec.datasets, bundleDir), notes: [] }
       : startupFailure ? { states: [], notes: [] }
       : await prepareRunGoals({ datasets: spec.datasets, kb, bundleDir, log: writeProgress });
+    // The boundary a continuation draws between the earlier versions and this run's (run.json, KB).
+    let continuation: ContinuationEvent | undefined;
     if (step.kind !== "iter" && !startupFailure) {
       const seed = opts.seed ? readSeedFile(opts.seed) : null;
+      const events: ContinuationDatasetEvent[] = [];
       for (const { id } of spec.datasets) {
         const now = definitionFingerprint(kb, seed, spec, id);
         const r = continued.find((c) => c.datasetId === id);
@@ -630,9 +702,13 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
           const rescore = !before.stored || scoring.length
             ? await rescoreEarlierVersions(kb, evalClient, spec, id, stale) : null;
           writeProgress(`${continuedDatasetLine(r, scoring, rescore)}\n`);
+          events.push(continuationDatasetEvent(kb, r, {
+            scoring, rescore, previousSeed, seed, previousGoal: before.goalState, goal: readGoalState((k) => kb!.getMeta(k), id),
+          }));
         }
         kb.setMeta(definitionMetaKey(id), JSON.stringify(now));
       }
+      if (events.length) continuation = recordContinuation(kb, spec, events);
     }
     if (step.kind === "iter") {
       // run.json is the immutable run contract written once by `init`.
@@ -648,8 +724,14 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
         ...(goalNotes.length ? { goalNotes } : {}),
         metricSandbox,
         ...(agents ? { agentResolution: agents } : {}),
+        defaultMetrics: runDefaultMetrics(opts.seed ? readSeedFile(opts.seed) : null, spec),
+        ...(continuation ? { continuation } : {}),
       });
     }
+    const viewsHook = viewHooks({
+      kb, runDir: bundleDir, rolloutDir: resolve(bundle.rolloutDir()), datasetIds: spec.datasets.map((d) => d.id),
+      evaluator: opts.eval, write: opts.quiet ? () => {} : writeProgress,
+    });
     const contentHooks = analysisContentHooks({
       kb, kbPath: opts.kb, spec, analysis: opts.analysis, secretEnv,
       write: opts.quiet ? () => {} : writeProgress,
@@ -671,6 +753,13 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
           afterIteration: contentHooks.afterIteration,
           writeupMapping: contentHooks.writeupMapping,
         } : {}),
+        // After the analysis content: the application's views of each admitted version (docs/views.md).
+        ...(viewsHook ? {
+          afterIteration: async (log: IterationLog, at: { iteration: number; of: number }) => {
+            await contentHooks?.afterIteration(log, at);
+            await viewsHook.afterIteration(log);
+          },
+        } : {}),
         // A terminal early stop records the bar it fired on and the criterion it applied, in the
         // bundle and in the job log. Never only implied by the schema default.
         onSolved: (datasetId, verdict, at) => bundle.recordSolved(datasetId, verdict, at),
@@ -682,41 +771,34 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
         // `init` prepares the first dataset and runs no iteration; `iter` runs one from the cursor.
         ...(step.kind === "init" ? { maxIterations: 0 } : {}),
         ...(step.kind === "iter" ? { cursor: step.cursor, maxIterations: 1, ...(step.carry ? { carry: step.carry } : {}) } : {}),
-        // One line when each agent call starts, so a long call is visible while it runs.
-        onCall: opts.quiet ? undefined
-          : (c) => writeProgress(`[${c.iteration}/${c.of}] ${c.datasetId} <${c.agent}> ${c.kind} call\n`),
+        // The end of the fix of a resumable stop.
+        continueWith,
+        // A line when each step starts and ends (with its time, its tokens and the cause of a
+        // failure), a heartbeat while it runs, and the outcome, time and tokens of each iteration.
         // Progress lines count iterations from 1 within each dataset ("[2/3]"), as summary.md does.
-        onIteration: opts.quiet
-          ? undefined
-          : (l, at) =>
-              // Progress logging must never crash the run. A full disk (EDQUOT)
-              // makes the SyncWriteStream throw; swallow it and keep iterating.
-              writeProgress(
-                // A failed modification call stored nothing, so it names no simulation id.
-                `[${at.iteration}/${at.of}] ${l.datasetId} <${l.agent}> ` +
-                `${l.failedCalls?.some((c) => c.kind === "generation") ? "-" : l.simulationId} ${l.message}` +
-                `${iterationRmseText(l) ? `; ${iterationRmseText(l)}` : ""}\n`,
-              ),
+        onPhase: (at, e) => progress!.phase(at, e),
+        onIteration: (l, at) => progress!.iteration(l, at),
       },
     );
     // A run that stops early leaves no agent process calling a provider.
-    if (result.status === FAILED_AGENT_CALLS_STATUS || result.status === PROVIDER_USAGE_LIMIT_STATUS) {
+    if (result.status === FAILED_AGENT_CALLS_STATUS || result.status === PROVIDER_USAGE_LIMIT_STATUS
+      || result.status === AGENT_FAILURE_STATUS) {
       const ended = endLiveAgentGroups();
       if (ended > 0) writeProgress(`[stop] ended ${ended} agent process group(s) still running\n`);
     }
-    if (result.status === FAILED_AGENT_CALLS_STATUS) {
-      failedCallsStopped = true;
-      writeProgress(continuationLine(resolve(opts.kb), step.kind !== "run", "calls"));
-    }
-    if (result.status === PROVIDER_USAGE_LIMIT_STATUS) {
-      usageLimitStopped = true;
+    failedCallsStopped = result.status === FAILED_AGENT_CALLS_STATUS;
+    agentFailed = result.status === AGENT_FAILURE_STATUS;
+    usageLimitStopped = result.status === PROVIDER_USAGE_LIMIT_STATUS;
+    if (usageLimitStopped) {
       // The generation call's usage line (the auxiliary calls wrote theirs).
       const stop = result.stopped?.reason === "provider usage limit" ? result.stopped : undefined;
       if (stop?.callKind === "generation" && stop.usage) {
         appendCallUsage(bundleDir, stop.usage, { datasetId: stop.datasetId });
       }
-      writeProgress(continuationLine(resolve(opts.kb), step.kind !== "run"));
     }
+    // The command that continues a resumable stop, on the last log line and as the fix in status.json.
+    const resume = failedCallsStopped || agentFailed || usageLimitStopped ? continueWith(result.error) : null;
+    if (resume) writeProgress(`[${failedCallsStopped ? "calls" : agentFailed ? "agent" : "limit"}] ${resume}\n`);
     if (step.kind === "run") {
       // The run's result for a person: per dataset the reported version, its program and write-up,
       // and why its iterations ended. Scripts read metrics.json.
@@ -744,6 +826,7 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
         // metrics.json and summary.md describe every iteration of the run, as after `autosim run`.
         const summary = summarizeIterations(result.runId, logs, result.status, result.statusDetail, result.cursor);
         if (result.stopped) summary.stopped = result.stopped;
+        if (result.error) summary.error = result.error;
         const heads = bundle.finalize(summary, kb);
         // The last iteration of the run ends it: the result for a person on stderr, the step record
         // on stdout.
@@ -756,7 +839,13 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
     }
     infraFailure = result.status === INFRASTRUCTURE_FAILURE_STATUS;
     stalledSearch = result.status === STALLED_SEARCH_STATUS;
+    // The continuation command is the fix of a resumable stop.
+    progress.finish(result, result.error ?? null, resume);
+  } catch (error) {
+    progress?.fail(error);
+    throw error;
   } finally {
+    progress?.close();
     kb?.close();
     // Every exit path of a run — clean finish, thrown error, or a failure deep in the loop — gives
     // the node-local scratch back. (Signals are handled inside the leases; a SIGKILL leaves the
@@ -772,6 +861,8 @@ export async function runCommand(rawOpts: RunCmdOpts, step: RunStep = { kind: "r
   if (usageLimitStopped) process.exitCode = USAGE_LIMIT_EXIT_CODE;
   // Iterations in a row ended with failed agent calls (the failed-call stop).
   else if (failedCallsStopped) process.exitCode = FAILED_AGENT_CALLS_EXIT_CODE;
+  // The agent could not run (authentication, a missing or crashing agent CLI); resumable.
+  else if (agentFailed) process.exitCode = AGENT_FAILURE_EXIT_CODE;
   else if (infraFailure) process.exitCode = INFRASTRUCTURE_FAILURE_EXIT_CODE;
   // Same contract for a stalled search, with its own code: the two conditions are different facts
   // (a broken eval environment vs deterministic candidate delivery failure), and the exit code is

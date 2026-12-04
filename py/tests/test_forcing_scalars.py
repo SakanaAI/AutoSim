@@ -27,7 +27,7 @@ import seed_kb  # noqa: E402
 
 h5py = pytest.importorskip("h5py")
 
-NAME = "forcing_toy"
+NAME = "forcing_wave"
 N_IN, HORIZON, N_SUB = 3, 4, 7
 VARS = ["wave_height", "water_level"]
 NY, NX = 4, 6
@@ -292,9 +292,9 @@ def test_observation_statistics_stop_before_the_forcing_block(monkeypatch):
     obs = pytest.importorskip("autosim_eval.observation")
     monkeypatch.setitem(reg.BUILTIN, NAME, _spec())
     assert obs._registry_forcing_lead_count(NAME) == 2
-    monkeypatch.setitem(reg.BUILTIN, "plain_toy", _spec(problem_id="plain_toy", forcing_scalar_names=[],
+    monkeypatch.setitem(reg.BUILTIN, "plain_wave", _spec(problem_id="plain_wave", forcing_scalar_names=[],
                                                         forcing_scalar_units=[]))
-    assert obs._registry_forcing_lead_count("plain_toy") is None
+    assert obs._registry_forcing_lead_count("plain_wave") is None
 
 
 # --- 6. the parent/child boundary -------------------------------------------------------------

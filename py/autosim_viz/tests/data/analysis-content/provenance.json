@@ -3,15 +3,15 @@
  "generatedBy": "test fixture",
  "model": "none",
  "date": "2026-11-14",
- "run": "toy-run",
+ "run": "wave-run",
  "mappedVersions": [
-  "toy-s001",
-  "toy-s002"
+  "wave-s001",
+  "wave-s002"
  ],
  "trackedVersions": [
-  "toy-s001",
-  "toy-s002",
-  "toy-s003"
+  "wave-s001",
+  "wave-s002",
+  "wave-s003"
  ],
  "method": "written by hand for the tests",
  "checks": "line numbers against fixtures.source_of",
@@ -21,9 +21,9 @@
   "model": "none",
   "date": "2026-11-14",
   "inputs": [
-   "toy-s001",
-   "toy-s002",
-   "toy-s003"
+   "wave-s001",
+   "wave-s002",
+   "wave-s003"
   ],
   "checks": "numbers from fixtures.ATTEMPTS",
   "words": 57

@@ -6,7 +6,7 @@
   "private": true,
   "type": "module",
   "bin": {
-    "autosim": "dist/cli/index.js"
+    "autosim": "dist/cli/main.js"
   },
   "files": [
     "dist/**/*.js",
@@ -18,7 +18,7 @@
     "py/autosim_render/",
     "py/autosim_viz/",
     "adapters/",
-    "examples/application-template/",
+    "examples/damped-wave/",
     "examples/plankton-patches/",
     "examples/turbulent-radiative-layer-2d/",
     "examples/agents/",
@@ -34,7 +34,7 @@
     "build": "tsc -p .",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "prepack": "npm run clean && npm run build",
-    "autosim": "tsx src/cli/index.ts",
+    "autosim": "tsx src/cli/main.ts",
     "test": "vitest run",
     "typecheck": "tsc -p . --noEmit"
   },

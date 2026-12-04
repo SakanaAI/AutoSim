@@ -31,11 +31,20 @@
 # `--- final message ---`, the message, the usage JSON. A running attempt is stopped once the
 # artifact set exists and has not changed for DECLGRACE seconds, after IDLEMAX seconds without
 # output, or at HARDMAX seconds (constants below); AUTOSIM_AGENT_BUDGET_SECONDS bounds the call.
-# An attempt that produced nothing is retried with a nudge, a fast empty exit after a backoff. A
-# program or reply that the agent returned only in its final message is salvaged from that message.
+# A budget above the default 660 s raises HARDMAX by the difference and IDLEMAX in proportion, so
+# one attempt may run longer. An attempt that produced nothing is retried with a nudge, a fast empty
+# exit after a backoff. A program or reply that the agent returned only in its final message is
+# salvaged from that message.
 # A usage-limit refusal ends the call with exit 75 and the last stdout line
-# `AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT <UTC time> <message>` (also in usage_limit.txt). Portable: POSIX sh, no
-# setsid, flock or GNU timeout required; `node` reads the usage JSON.
+# `AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT <UTC time> <message>` (also in usage_limit.txt). An
+# authentication or authorization refusal (HTTP 401 or 403, an expired login, an invalid API key)
+# ends the call with exit 77 and the last stdout line `AUTOSIM_INTERNAL_AGENT_AUTH_FAILED <UTC time>
+# <message>`, without a retry; it is read from the error events of the provider and the agent CLI
+# and from their stderr lines, never from the agent's own text. An agent CLI that could not be executed gives the stdout line
+# `AUTOSIM_INTERNAL_AGENT_EXEC_FAILED provider=... attempt=N prompt_bytes=N <message>`; one that
+# exited non-zero on every attempt gives `AUTOSIM_INTERNAL_AGENT_CRASHED provider=... attempts=N
+# exit=N <message>`. Each message is the agent's own error text. Portable: POSIX sh, no setsid,
+# flock or GNU timeout required; `node` reads the usage JSON and the error messages.
 
 set -u
 AD_HARNESS="${AUTOSIM_INTERNAL_AGENT_HARNESS:-}"
@@ -52,6 +61,11 @@ case "$TOTAL" in ''|*[!0-9]*) TOTAL=660 ;; esac
 # largest backoff, the poll interval, and the settle time of the declaration files.
 HARDMAX=540
 IDLEMAX=240
+DEFAULT_TOTAL=660
+if [ "$TOTAL" -gt "$DEFAULT_TOTAL" ]; then
+  HARDMAX=$(( HARDMAX + TOTAL - DEFAULT_TOTAL ))
+  IDLEMAX=$(( IDLEMAX * TOTAL / DEFAULT_TOTAL ))
+fi
 if [ "$IDLEMAX" -ge "$TOTAL" ]; then
   IDLEMAX=$(( TOTAL - 1 ))
   [ "$IDLEMAX" -lt 10 ] && IDLEMAX=10
@@ -68,6 +82,10 @@ EXEC_FAILED_MARKER="AUTOSIM_INTERNAL_AGENT_EXEC_FAILED"
 USAGE_LIMIT_MARKER="AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT"
 USAGE_LIMIT_FILE="usage_limit.txt"
 LIMIT_LINE=""
+AUTH_FAILED_MARKER="AUTOSIM_INTERNAL_AGENT_AUTH_FAILED"
+CRASHED_MARKER="AUTOSIM_INTERNAL_AGENT_CRASHED"
+AUTH_LINE=""
+CRASHES=0
 ARG_LIMIT=120000
 
 ad_fail() { echo "$AD_NAME: $1" >&2; exit 78; }
@@ -219,6 +237,71 @@ pi_usage() {
   ' "$1" "$2" 2>/dev/null || true
 }
 
+# The agent's own error message in an attempt log ($1), on one line, at most 400 characters. Mode
+# ($2) `auth`: the first error text that reads as an authentication or authorization refusal; empty
+# when there is none. Error texts are the error fields of the events that the provider or the agent
+# CLI raised as errors (Claude Code and Cursor `is_error` and `api_error_status`, Codex `error`,
+# `turn.failed` and error items, Gemini CLI `status: error`, OpenCode and ACP `error`, Pi `stopReason: error`) and the
+# plain lines before the final message (headless and agent stderr). The agent's own text (assistant
+# messages, a result that is no error, the final message) is never read in this mode, so an agent
+# that writes "the page returned 403 Forbidden" is not refused. Mode `last`: the last text that reads
+# as an error, else the last plain line, from the string values of every event and every plain line.
+# In both modes the events of the agent's tools (its shell output, the files it read) are skipped,
+# so a file that mentions a 401 cannot match.
+AUTH_PATTERN='failed to authenticate|authentication[ _](error|failed|required)|invalid[ _-]?(api[ _-]?key|x-api-key|bearer|access[ _-]?token|credential)|incorrect api key|api key (is )?(invalid|not valid|expired|missing|not set|not found)|no api key|missing api key|providerautherror|(oauth|access|refresh) token (has )?(expired|was revoked|could not be refreshed)|re-?authenticate|not logged in|please (run )?/?log ?in|log ?in required|auth method|(api error|status|http)[: ]+40[13]\b|"api_error_status"[ ]*:[ ]*40[13]\b|\b40[13] (unauthorized|forbidden)\b|permission_error'
+agent_error() {
+  node -e '
+    const fs = require("fs");
+    const [file, mode, pattern] = process.argv.slice(1);
+    const auth = new RegExp(pattern, "i");
+    const errorish = /error|fail|denied|refused|overloaded|unavailable|exception|not found|enoent|invalid|exceeded|expired|timed? ?out/i;
+    const tool = /"type"\s*:\s*"(tool_result|tool_use|response_item|user|function_call|function_call_output)"|"(command_execution|aggregated_output)"/;
+    const leaves = (v, out) => {
+      if (typeof v === "string") out.push(v);
+      else if (Array.isArray(v)) v.forEach((x) => leaves(x, out));
+      else if (v && typeof v === "object") Object.values(v).forEach((x) => leaves(x, out));
+      return out;
+    };
+    const filled = (v) => v === true || (typeof v === "string" && v !== "") || (v && typeof v === "object" && Object.keys(v).length > 0);
+    const errorTexts = (e) => {
+      if (!e || typeof e !== "object" || Array.isArray(e)) return [];
+      const m = e.message && typeof e.message === "object" ? e.message : {};
+      const item = e.item && typeof e.item === "object" ? e.item : {};
+      const raised = e.is_error === true || e.isError === true || e.api_error_status != null ||
+        /error|fail/i.test(typeof e.type === "string" ? e.type : "") || e.status === "error" || filled(e.error) ||
+        m.stopReason === "error" || filled(m.errorMessage) || item.type === "error";
+      return raised ? leaves([e.result, e.message, e.errorMessage, e.error, item.type === "error" ? item : null], []) : [];
+    };
+    let text;
+    try { text = fs.readFileSync(file, "utf8"); } catch { process.exit(0); }
+    const texts = [];
+    let final = false;
+    for (const line of text.split("\n")) {
+      const t = line.trim();
+      if (t === "--- final message ---") { final = true; continue; }
+      if (t.startsWith("{\"usage\":")) { final = false; continue; }
+      if (!t || tool.test(t) || (mode === "auth" && final)) continue;
+      if (t.startsWith("{")) {
+        try {
+          const e = JSON.parse(t);
+          (mode === "auth" ? errorTexts(e) : leaves(e, [])).forEach((s) => texts.push(s));
+          continue;
+        } catch {}
+        // An event line cut off when the attempt was stopped: in auth mode only when it is an error event.
+        if (mode === "auth" && !/"is_error"\s*:\s*true|"api_error_status"|"type"\s*:\s*"[^"]*(error|fail)|"error"\s*:\s*["{]/i.test(t)) continue;
+      }
+      texts.push(t);
+    }
+    const one = (s) => s.replace(/\s+/g, " ").trim().slice(0, 400);
+    if (mode === "auth") {
+      const hit = texts.find((s) => auth.test(s));
+      if (hit) process.stdout.write(one(hit));
+    } else {
+      const hit = [...texts].reverse().find((s) => errorish.test(s) && s.length > 3) ?? texts.at(-1);
+      if (hit) process.stdout.write(one(hit));
+    }' "$1" "$2" "$AUTH_PATTERN" 2>/dev/null || true
+}
+
 # Codex writes its reasoning to the session file under $CODEX_HOME/sessions, not to its `exec --json`
 # stdout, so a turn that reasons for minutes grows only that file. The stall clock counts its growth
 # too; the file is found by the thread id the log names first, and copied per attempt as
@@ -307,8 +390,19 @@ $PROMPT"
       LIMIT_LINE="$USAGE_LIMIT_MARKER $(date -u +%Y-%m-%dT%H:%M:%SZ) $_msg"
     fi
   fi
-  [ "$USAGE_LIMITED" -eq 1 ] || have_output || salvage
+  # An attempt that ended by itself without output and whose log reads as an authentication or
+  # authorization refusal: the next attempt would be refused the same way.
+  AUTH_FAILED=0
+  if [ "$USAGE_LIMITED" -eq 0 ] && [ "$STALLED" -eq 0 ] && [ "$TIMEDOUT" -eq 0 ] && ! have_output && [ -f "$attempt_stem.log" ]; then
+    _auth_msg=$(agent_error "$attempt_stem.log" auth)
+    if [ -n "$_auth_msg" ]; then
+      AUTH_FAILED=1
+      AUTH_LINE="$AUTH_FAILED_MARKER $(date -u +%Y-%m-%dT%H:%M:%SZ) $_auth_msg"
+    fi
+  fi
+  [ "$USAGE_LIMITED" -eq 1 ] || [ "$AUTH_FAILED" -eq 1 ] || have_output || salvage
   if [ "$USAGE_LIMITED" -eq 1 ]; then outcome=usage_limit
+  elif [ "$AUTH_FAILED" -eq 1 ]; then outcome=auth_failed
   elif have_output; then outcome=solution
   elif [ ! -f "$attempt_stem.log" ] || [ "$RC" -eq 126 ] || [ "$RC" -eq 127 ]; then
     outcome=exec_failed; [ -f "$attempt_stem.log" ] || true >"$attempt_stem.log" 2>/dev/null || true
@@ -316,6 +410,7 @@ $PROMPT"
   elif [ "$TIMEDOUT" -eq 1 ]; then outcome=timeout
   elif [ "$RC" -ne 0 ]; then outcome=exit_nonzero
   else outcome=no_candidate; fi
+  [ "$outcome" = exit_nonzero ] && CRASHES=$(( CRASHES + 1 ))
   [ "$STALLED" -eq 1 ] && _sj=true || _sj=false
   [ "$TIMEDOUT" -eq 1 ] && _tj=true || _tj=false
   printf '{"schemaVersion":1,"attemptId":"%s","retry":%s,"startedAtEpoch":%s,"endedAtEpoch":%s,"durationSeconds":%s,"timeoutSeconds":%s,"timedOut":%s,"stalled":%s,"exitCode":%s,"outcome":"%s","resumeRequested":false,"resumed":false,"accountNamespace":"unknown","runtime":{"providerBinary":"%s","providerHome":"","configPath":"","profileConfigPath":"","commonScriptPath":"","profile":"%s","model":"%s"}}\n' \
@@ -334,10 +429,12 @@ while : ; do
   cap="$HARDMAX"; [ "$remain" -lt "$cap" ] && cap="$remain"
   run_attempt "$cap"
   [ "$outcome" = usage_limit ] && break
+  [ "$outcome" = auth_failed ] && break
   have_output && break
   if [ "$outcome" = exec_failed ]; then
     _pbytes=$(wc -c <"$attempt_stem.prompt.md" 2>/dev/null | tr -d '[:space:]')
-    printf '%s provider=%s attempt=%s prompt_bytes=%s\n' "$EXEC_FAILED_MARKER" "$AD_NAME" "$ATTEMPT" "${_pbytes:-unknown}"
+    printf '%s provider=%s attempt=%s prompt_bytes=%s %s\n' "$EXEC_FAILED_MARKER" "$AD_NAME" "$ATTEMPT" "${_pbytes:-unknown}" \
+      "$(agent_error "$attempt_stem.log" last)"
     break
   fi
   if [ "$STALLED" -eq 1 ]; then NUDGE="$EMPTY_NUDGE"; continue; fi
@@ -358,6 +455,15 @@ if [ -n "$LIMIT_LINE" ]; then
   printf '%s\n' "$LIMIT_LINE" > "$USAGE_LIMIT_FILE"
   printf '%s\n' "$LIMIT_LINE"
   exit 75
+fi
+if [ -n "$AUTH_LINE" ]; then
+  echo "$AD_NAME: authentication failed: ${AUTH_LINE#* * }" >&2
+  printf '%s\n' "$AUTH_LINE"
+  exit 77
+fi
+if ! have_output && [ "$CRASHES" -eq "$ATTEMPT" ]; then
+  printf '%s provider=%s attempts=%s exit=%s %s\n' "$CRASHED_MARKER" "$AD_NAME" "$ATTEMPT" "$RC" \
+    "$(agent_error "$attempt_stem.log" last)"
 fi
 if reply_mode; then
   [ -s "$REPLY_FILE" ] && cat "$REPLY_FILE"

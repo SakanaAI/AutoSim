@@ -82,6 +82,13 @@ export const SeedApplication = z.object({
   displayNames: z.record(z.string(), z.string()).default({}),
   /** Problem-defined metrics of its datasets, by dataset id. Absent when none defines any. */
   metricDefinitions: z.record(z.string(), SeedMetricDefinitions).optional(),
+  /** The metric a viewer shows by default, by dataset id (`src/config/defaultMetric.ts`): present for a
+   *  dataset whose metric display file declares `defaultMetric` or whose metric module defines
+   *  `objective(values)`; a dataset without an entry shows `valRmse`. No prompt reads it. */
+  defaultMetrics: z.record(z.string(), z.object({
+    metric: z.string(),
+    source: z.enum(["declared", "objective", "valRmse"]),
+  })).optional(),
 });
 export type SeedApplication = z.infer<typeof SeedApplication>;
 

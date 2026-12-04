@@ -8,10 +8,10 @@ import { join } from "node:path";
 import { buildSummaryPrompt, buildSummaryPromptDetailed, type SummaryPromptContext } from "../analysis/summaryPrompt.js";
 import { AgentSummary, StubSummary } from "../analysis/iterationCalls.js";
 import { checkMapping, extractJsonObject, numberedSource, type Mapping } from "./format.js";
-import { buildMappingPrompt, writeupMappingLines, type WriteupMappingTask } from "./prompts.js";
+import { PLAIN_SUMMARY_HEADING, buildMappingPrompt, writeupMappingLines, type WriteupMappingTask } from "./prompts.js";
 import {
   WRITEUP_DISCOVERIES_HEADING, WRITEUP_MAPPING_HEADING, factsWithAttempt, splitContentSections, splitDiscoveriesSection,
-  splitMappingSection, WriteupMappings, type CurrentAttempt,
+  splitMappingSection, splitPlainSummarySection, WriteupMappings, type CurrentAttempt,
 } from "./writeup.js";
 import type { RunFacts } from "./facts.js";
 import { KB } from "../kb/store.js";
@@ -19,21 +19,21 @@ import { KB } from "../kb/store.js";
 const SOURCE = "import numpy as np\n\n\ndef rollout(initial_window, scalars, dt, n_steps):\n    w = np.asarray(initial_window)\n    return np.stack([w[-1]] * n_steps)\n";
 
 const PARENT_MAPPING: Mapping = {
-  schema: "autosim.math-code-mapping/v1", versionId: "d-s001", language: "python", sourceSha256: "0", overview: "Persistence.",
+  schema: "autosim.math-code-mapping/v1", versionId: "d-v1", language: "python", sourceSha256: "0", overview: "Persistence.",
   entries: [{ term: "persistence", category: "numerical scheme", equation: "u_{n+1} = u_n", description: "Repeats the last frame.", lines: [[4, 6]] }],
 };
 
 const TASK: WriteupMappingTask = {
-  versionLabel: "s002", language: "python",
+  versionLabel: "V2", language: "python",
   dataset: { description: "A field rotated by a fixed angle per step.", fieldNames: ["u", "v"] },
-  parent: { label: "d-s001", mapping: PARENT_MAPPING },
+  parent: { label: "d-v1", mapping: PARENT_MAPPING },
   change: "",
   fit: { parameters: { k: { value: 0.25, unit: "1" } }, text: "k fitted" },
 };
 
 const context = (extra: Partial<SummaryPromptContext> = {}): SummaryPromptContext => ({
-  datasetId: "d", simulationId: "d-s002", admitted: true, tier: "execution", runCode: SOURCE, language: "python",
-  parentId: "d-s001", metrics: [{ label: "val RMSE", value: 0.5 }], ...extra,
+  datasetId: "d", simulationId: "d-v2", admitted: true, tier: "execution", runCode: SOURCE, language: "python",
+  parentId: "d-v1", metrics: [{ label: "val RMSE", value: 0.5 }], ...extra,
 });
 
 const MAPPING_JSON = JSON.stringify({
@@ -84,7 +84,7 @@ describe("the write-up prompt with a mapping task", () => {
     expect(text).not.toContain("```python\nimport numpy");
     expect(text).toContain("## Math-to-code mapping of this version");
     expect(text).toContain("## The problem\n\nA field rotated by a fixed angle per step.");
-    expect(text).toContain("## The mapping of the parent `d-s001`");
+    expect(text).toContain("## The mapping of the parent `d-v1`");
     expect(text).toContain("\"equation\": \"u_{n+1} = u_n\"");
     expect(text).toContain(WRITEUP_MAPPING_HEADING);
     expect(text).toContain("of the numbered listing in `## The candidate`, between 1 and 6.");
@@ -94,7 +94,7 @@ describe("the write-up prompt with a mapping task", () => {
     const separate = buildMappingPrompt({
       facts: { runKey: "r", datasets: [], versions: [], rejected: [], objectiveKey: "valRmse" },
       version: {
-        id: "d-s002", label: "s002", datasetId: "d", language: "python", source: SOURCE, parentId: null, parentLabel: null,
+        id: "d-v2", label: "V2", datasetId: "d", language: "python", source: SOURCE, parentId: null, parentLabel: null,
         createdAt: "", status: "active", iteration: 1, attemptId: null, metrics: {}, objective: null, summary: "", change: "",
         hypothesis: "", fit: { parameters: {}, text: "" },
       },
@@ -107,7 +107,7 @@ describe("the write-up prompt with a mapping task", () => {
   it("states a root and a parent without a mapping", () => {
     const root = writeupMappingLines({ ...TASK, parent: null }, { lines: 6 }).join("\n");
     expect(root).toContain("This version has no parent: it is the first version of its line.");
-    const unmapped = writeupMappingLines({ ...TASK, parent: { label: "d-s001", mapping: null } }, { lines: 6 }).join("\n");
+    const unmapped = writeupMappingLines({ ...TASK, parent: { label: "d-v1", mapping: null } }, { lines: 6 }).join("\n");
     expect(unmapped).toContain("No mapping of the parent exists yet");
   });
 });
@@ -137,7 +137,7 @@ console.log('{"input_tokens": 100, "output_tokens": 20}');
     const out = await new AgentSummary(opts()).summarize(input(agent("map-ok",
       `A persistence model: $u_{n+1} = u_n$.\n\n${WRITEUP_MAPPING_HEADING}\n\n\`\`\`json\n${MAPPING_JSON}\n\`\`\`\n`)));
     expect(out.summary).toBe("A persistence model: $u_{n+1} = u_n$.");
-    expect(checkMapping(extractJsonObject(out.mapping!), { versionId: "d-s002", language: "python", source: SOURCE }).problems).toEqual([]);
+    expect(checkMapping(extractJsonObject(out.mapping!), { versionId: "d-v2", language: "python", source: SOURCE }).problems).toEqual([]);
     expect(out.call.reply).toContain(WRITEUP_MAPPING_HEADING);
     expect(out.call.attempts).toBe(1);
   });
@@ -156,10 +156,10 @@ console.log('{"input_tokens": 100, "output_tokens": 20}');
 
   it("the stub write-up gives the stub mapping", async () => {
     const out = await new StubSummary().summarize(input("stub"));
-    expect(out.summary).toBe("stub summary for d-s002");
-    const result = checkMapping(extractJsonObject(out.mapping!), { versionId: "d-s002", language: "python", source: SOURCE });
+    expect(out.summary).toBe("stub summary for d-v2");
+    const result = checkMapping(extractJsonObject(out.mapping!), { versionId: "d-v2", language: "python", source: SOURCE });
     expect(result.problems).toEqual([]);
-    expect(result.mapping!.overview).toBe("The program s002 advances the state with one update per step.");
+    expect(result.mapping!.overview).toBe("The program V2 advances the state with one update per step.");
   });
 });
 
@@ -168,48 +168,65 @@ describe("the discoveries section of the write-up call", () => {
     runKey: "r", objectiveKey: "valRmse",
     datasets: [{ id: "d", description: "A field rotated by a fixed angle per step.", fieldNames: ["u"], deadEnds: [] }],
     versions: [{
-      id: "d-s001", label: "s001", datasetId: "d", language: "python", source: SOURCE, parentId: null, parentLabel: null,
+      id: "d-v1", label: "V1", datasetId: "d", language: "python", source: SOURCE, parentId: null, parentLabel: null,
       createdAt: "", status: "active", iteration: 0, attemptId: "a0", metrics: { valRmse: 0.5 }, objective: 0.5,
       summary: "Persistence.", change: "", hypothesis: "", fit: { parameters: {}, text: "" },
     }],
     rejected: [],
   };
   const attempt = (over: Partial<CurrentAttempt> = {}): CurrentAttempt => ({
-    simulationId: "d-s002", attemptId: "a1", datasetId: "d", iteration: 1, admitted: true, tier: "execution", message: "",
-    parentId: "d-s001", language: "python", source: SOURCE, metrics: { valRmse: 0.25, testRmse: 0.1 }, change: "Damp the frame.",
+    simulationId: "d-v2", attemptId: "a1", datasetId: "d", iteration: 1, admitted: true, tier: "execution", message: "",
+    parentId: "d-v1", language: "python", source: SOURCE, metrics: { valRmse: 0.25, testRmse: 0.1 }, change: "Damp the frame.",
     hypothesis: "", fitParameters: { k: 0.5 }, fitText: "", ...over,
   });
 
   it("splits the section off with the mapping, and keeps the closing lines", () => {
-    const reply = `Summary.\n\n${WRITEUP_MAPPING_HEADING}\n\`\`\`json\n${MAPPING_JSON}\n\`\`\`\n\n${WRITEUP_DISCOVERIES_HEADING}\nThe best version is **s002**.\n\n- a list item\n\nBEHAVIOR: holds the last frame\n`;
+    const reply = `Summary.\n\n${WRITEUP_MAPPING_HEADING}\n\`\`\`json\n${MAPPING_JSON}\n\`\`\`\n\n${WRITEUP_DISCOVERIES_HEADING}\nThe best version is **V2**.\n\n- a list item\n\nBEHAVIOR: holds the last frame\n`;
     const split = splitContentSections(reply);
     expect(split.rest).toBe("Summary.\n\nBEHAVIOR: holds the last frame");
     expect(split.mapping).toContain("\"persistence\"");
-    expect(split.discoveries).toBe("The best version is **s002**.\n\n- a list item");
+    expect(split.discoveries).toBe("The best version is **V2**.\n\n- a list item");
     expect(splitDiscoveriesSection("Summary.\n")).toEqual({ rest: "Summary.\n", discoveries: null });
+    expect(split.plainSummary).toBeNull();
     expect(splitDiscoveriesSection(`S.\n\n${WRITEUP_DISCOVERIES_HEADING}\nText.\nDIRECTION: followed - it does\nBEHAVIOR: holds`))
       .toEqual({ rest: "S.\n\nDIRECTION: followed - it does\nBEHAVIOR: holds", discoveries: "Text." });
   });
 
+  it("splits the plain summary off after the discoveries, with or without a closing line", () => {
+    const plain = "The search looks for a program that follows the recorded pattern.";
+    const reply = `Summary.\n\n${WRITEUP_DISCOVERIES_HEADING}\nThe best version is **V2**.\n\n${PLAIN_SUMMARY_HEADING}\n${plain}\n\nBEHAVIOR: holds the last frame\n`;
+    const split = splitContentSections(reply);
+    expect(split.rest).toBe("Summary.\n\nBEHAVIOR: holds the last frame");
+    expect(split.discoveries).toBe("The best version is **V2**.");
+    expect(split.plainSummary).toBe(plain);
+    // A heading written without the hashes, and a section that ends the reply.
+    expect(splitPlainSummarySection(`Text.\n\nPLAIN SUMMARY OF THE SEARCH:\n${plain}\n`)).toEqual({ rest: "Text.", plainSummary: plain });
+    expect(splitPlainSummarySection("Text.\n")).toEqual({ rest: "Text.\n", plainSummary: null });
+  });
+
   it("adds the current attempt to the facts: an admitted one as a version without test metrics, a rejected one as an attempt", () => {
     const admitted = factsWithAttempt(FACTS, attempt());
-    expect(admitted.versions.map((v) => v.label)).toEqual(["s001", "s002"]);
-    expect(admitted.versions[1]).toMatchObject({ parentLabel: "s001", objective: 0.25, metrics: { valRmse: 0.25 }, change: "Damp the frame." });
+    expect(admitted.versions.map((v) => v.label)).toEqual(["V1", "V2"]);
+    expect(admitted.versions[1]).toMatchObject({ parentLabel: "V1", objective: 0.25, metrics: { valRmse: 0.25 }, change: "Damp the frame." });
     expect(admitted.versions[1]!.fit.parameters).toEqual({ k: { value: 0.5 } });
     const rejected = factsWithAttempt(FACTS, attempt({ admitted: false, tier: "none", message: "non-finite" }));
     expect(rejected.versions).toHaveLength(1);
-    expect(rejected.rejected).toEqual([expect.objectContaining({ label: "s002", parentIds: ["d-s001"], tier: "none", message: "non-finite" })]);
+    expect(rejected.rejected).toEqual([expect.objectContaining({ label: "V2", parentIds: ["d-v1"], tier: "none", message: "non-finite" })]);
   });
 
   it("asks for the section on both outcomes, shows the problem once beside the mapping, and is absent without the task", () => {
-    const task = { facts: factsWithAttempt(FACTS, attempt()), bestIds: ["d-s002"], mappings: new Map(), limits: ["No test score."] };
+    const task = { facts: factsWithAttempt(FACTS, attempt()), bestIds: ["d-v2"], mappings: new Map(), limits: ["No test score."] };
     const both = buildSummaryPrompt(context({ mapping: TASK, discoveries: task }));
     expect(both).toContain(WRITEUP_DISCOVERIES_HEADING);
-    expect(both).toContain(`follow it with \`${WRITEUP_MAPPING_HEADING}\` and \`${WRITEUP_DISCOVERIES_HEADING}\` below`);
+    expect(both).toContain(`follow it with \`${WRITEUP_MAPPING_HEADING}\`, \`${WRITEUP_DISCOVERIES_HEADING}\` and \`${PLAIN_SUMMARY_HEADING}\` below`);
+    // The plain summary is asked for last, in the same reply, with no number and no version name.
+    expect(both.lastIndexOf(PLAIN_SUMMARY_HEADING)).toBeGreaterThan(both.indexOf("Best version by the run's selection"));
+    expect(both).toContain("no numbers, no variable or parameter names, no version names");
+    expect(both).toContain("Compare a version only with its parent.");
     expect(both.split("A field rotated by a fixed angle per step.").length - 1).toBe(1);
-    expect(both).toContain("Best version by the run's selection: `s002`.");
+    expect(both).toContain("Best version by the run's selection: `V2`.");
     const rejected = buildSummaryPrompt(context({ admitted: false, simulationId: undefined, discoveries: task }));
-    expect(rejected).toContain(`followed by \`${WRITEUP_DISCOVERIES_HEADING}\` below`);
+    expect(rejected).toContain(`followed by \`${WRITEUP_DISCOVERIES_HEADING}\` and \`${PLAIN_SUMMARY_HEADING}\` below`);
     expect(rejected).toContain("### The problem");
     expect(buildSummaryPrompt(context())).not.toContain("DISCOVERIES");
   });
@@ -219,12 +236,13 @@ describe("the discoveries section of the write-up call", () => {
     try {
       writeFileSync(join(bin, "nodisc"), `#!${process.execPath}\nrequire("fs").readFileSync(0, "utf8");\nrequire("fs").writeFileSync("reply.md", "A persistence model.\\n");\n`);
       chmodSync(join(bin, "nodisc"), 0o755);
-      const task = { facts: factsWithAttempt(FACTS, attempt()), bestIds: ["d-s002"], mappings: new Map(), limits: [] };
+      const task = { facts: factsWithAttempt(FACTS, attempt()), bestIds: ["d-v2"], mappings: new Map(), limits: [] };
       const out = await new AgentSummary({ sandbox: false, env: { PATH: `${bin}:${process.env.PATH ?? ""}` } })
         .summarize({ ...context({ mapping: TASK, discoveries: task }), agent: "nodisc", attemptId: "a1" });
       expect(out.summary).toBe("A persistence model.");
       expect(out.mapping).toBeNull();
       expect(out.discoveries).toBeNull();
+      expect(out.plainSummary).toBeNull();
       expect(out.call.attempts).toBe(1);
     } finally { rmSync(bin, { recursive: true, force: true }); }
   });
@@ -241,13 +259,13 @@ describe("merged write-up mode: the best version named to the discoveries task",
   const bestFor = (stored: Record<string, number>, attempt: { valRmse: number; finite?: boolean }): string[] => {
     const kb = new KB(":memory:");
     kb.addDataset({ id: "d", description: "A field.", fieldNames: ["u"] });
-    kb.addSimulation({ id: "d-s001", datasetId: "d", runCode: SOURCE, metrics: stored });
+    kb.addSimulation({ id: "d-v1", datasetId: "d", runCode: SOURCE, metrics: stored });
     const store = new WriteupMappings(kb, dir, true, {
       runKey: "r", discoveriesWhen: "every", readState: () => ({}), limits: () => [], everyAdmitted: 3,
     });
     const attemptRecord: CurrentAttempt = {
-      simulationId: "d-s002", attemptId: "a2", datasetId: "d", iteration: 1, admitted: true, tier: "execution",
-      message: "", parentId: "d-s001", language: "python", source: SOURCE, metrics: { valRmse: attempt.valRmse },
+      simulationId: "d-v2", attemptId: "a2", datasetId: "d", iteration: 1, admitted: true, tier: "execution",
+      message: "", parentId: "d-v1", language: "python", source: SOURCE, metrics: { valRmse: attempt.valRmse },
       ...(attempt.finite === undefined ? {} : { finite: attempt.finite }), change: "", hypothesis: "", fitParameters: null, fitText: "",
     };
     const task = store.discoveriesTask!(attemptRecord, { final: true });
@@ -256,16 +274,16 @@ describe("merged write-up mode: the best version named to the discoveries task",
   };
 
   it("keeps the finite stored best over a lower non-finite attempt", () => {
-    expect(bestFor({ valRmse: 9.5, valNScoredIc: 8, valNTotalIc: 8 }, { valRmse: 7.2, finite: false })).toEqual(["d-s001"]);
+    expect(bestFor({ valRmse: 9.5, valNScoredIc: 8, valNTotalIc: 8 }, { valRmse: 7.2, finite: false })).toEqual(["d-v1"]);
   });
 
   it("names a finite attempt over a lower non-finite stored best", () => {
-    expect(bestFor({ valRmse: 7.2, valNScoredIc: 0, valNTotalIc: 8 }, { valRmse: 9.5, finite: true })).toEqual(["d-s002"]);
+    expect(bestFor({ valRmse: 7.2, valNScoredIc: 0, valNTotalIc: 8 }, { valRmse: 9.5, finite: true })).toEqual(["d-v2"]);
   });
 
   it("ranks by the objective when both are finite, or when the attempt carries no flag", () => {
-    expect(bestFor({ valRmse: 9.5, valNScoredIc: 8, valNTotalIc: 8 }, { valRmse: 7.2, finite: true })).toEqual(["d-s002"]);
-    expect(bestFor({ valRmse: 9.5 }, { valRmse: 7.2 })).toEqual(["d-s002"]);
-    expect(bestFor({ valRmse: 7.2 }, { valRmse: 9.5 })).toEqual(["d-s001"]);
+    expect(bestFor({ valRmse: 9.5, valNScoredIc: 8, valNTotalIc: 8 }, { valRmse: 7.2, finite: true })).toEqual(["d-v2"]);
+    expect(bestFor({ valRmse: 9.5 }, { valRmse: 7.2 })).toEqual(["d-v2"]);
+    expect(bestFor({ valRmse: 7.2 }, { valRmse: 9.5 })).toEqual(["d-v1"]);
   });
 });

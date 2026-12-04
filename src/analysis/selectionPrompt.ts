@@ -397,7 +397,7 @@ export function parseSelection(text: string, selectableIds: readonly string[]): 
   if (parentBody) {
     // The id must be one that was actually OFFERED. A free-invented or hallucinated id is not a
     // choice the framework can honour, and silently accepting one would put a dangling parent in
-    // the lineage. Longest-first so `ds-s001` cannot match inside `ds-s0012`.
+    // the lineage. Longest-first so `ds-v1` cannot match inside `ds-v12`.
     const byLength = [...selectableIds].sort((a, b) => b.length - a.length);
     parentId = byLength.find((id) =>
       new RegExp(`(?<![A-Za-z0-9_-])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_-])`)

@@ -22,10 +22,12 @@ import {
 import type { TokenUsage } from "./tokens.js";
 import type { CallUsage } from "./callUsage.js";
 import { ProviderUsageLimitError } from "./usageLimit.js";
+import { AgentFailureError } from "../agents/failure.js";
 import {
   WRITEUP_DISCOVERIES_HEADING, WRITEUP_MAPPING_HEADING, splitContentSections,
 } from "../analysisContent/writeup.js";
-import { stubDiscoveriesBody, stubMappingText } from "../analysisContent/caller.js";
+import { PLAIN_SUMMARY_HEADING } from "../analysisContent/prompts.js";
+import { STUB_PLAIN_SUMMARY, stubDiscoveriesBody, stubMappingText } from "../analysisContent/caller.js";
 
 /** What every auxiliary call reports back about itself, for the trace and the bundle. */
 export interface AuxCallRecord {
@@ -114,6 +116,9 @@ export interface SummaryOutput {
   /** When the call was given the discoveries task: the body of the reply's `### DISCOVERIES OF THE
    *  RUN` section (unchecked), null when the reply had none. Absent when not requested. */
   discoveries?: string | null;
+  /** With the discoveries task: the body of the reply's `### PLAIN SUMMARY OF THE SEARCH` section
+   *  (unchecked), null when the reply had none. Absent when not requested. */
+  plainSummary?: string | null;
   call: AuxCallRecord;
 }
 
@@ -186,7 +191,7 @@ export class AgentSelection implements SelectionMethod {
         repairPrompt: buildSelectionRepairPrompt(prompt, "no DESCRIPTION / SELECTION / PARENT section"),
       });
     } catch (error) {
-      if (error instanceof ProviderUsageLimitError) throw error;
+      if (error instanceof ProviderUsageLimitError || error instanceof AgentFailureError) throw error;
       // A control-plane refusal (a credential in the prompt) must not take the iteration with it —
       // the generation call is next and is the one that matters.
       return {
@@ -233,11 +238,12 @@ export class AgentSummary implements SummaryMethod {
         repairPrompt: buildSummaryRepairPrompt(prompt, "the reply was a program, not a write-up"),
       });
     } catch (error) {
-      if (error instanceof ProviderUsageLimitError) throw error;
+      if (error instanceof ProviderUsageLimitError || error instanceof AgentFailureError) throw error;
       return { summary: null, call: emptyRecord(prompt, `summary call failed: ${(error as Error).message}`) };
     }
     if (result.failure) return { summary: null, call: record(result) };
-    const split = withContent ? splitContentSections(result.text) : { rest: result.text, mapping: null, discoveries: null };
+    const split = withContent
+      ? splitContentSections(result.text) : { rest: result.text, mapping: null, discoveries: null, plainSummary: null };
     const body = split.rest;
     // Refuse a reply that is nothing but a fenced program even after the repair round. Storing it
     // would put a copy of the candidate's source in `simulations.notes` and every later prompt that
@@ -255,7 +261,7 @@ export class AgentSummary implements SummaryMethod {
     return {
       summary: summary.length > 0 ? summary : null,
       ...(withMapping ? { mapping: split.mapping } : {}),
-      ...(withDiscoveries ? { discoveries: split.discoveries } : {}),
+      ...(withDiscoveries ? { discoveries: split.discoveries, plainSummary: split.plainSummary } : {}),
       call: record(result),
     };
   }
@@ -303,15 +309,17 @@ export class StubSummary implements SummaryMethod {
     const discoveries = input.discoveries
       ? stubDiscoveriesBody(input.discoveries.facts, input.discoveries.bestIds)
       : undefined;
+    const plainSummary = discoveries !== undefined ? STUB_PLAIN_SUMMARY : undefined;
     const reply = [
       summary,
       ...(mapping ? ["", WRITEUP_MAPPING_HEADING, "```json", mapping, "```"] : []),
       ...(discoveries ? ["", WRITEUP_DISCOVERIES_HEADING, "", discoveries] : []),
+      ...(plainSummary ? ["", PLAIN_SUMMARY_HEADING, "", plainSummary] : []),
     ].join("\n");
     return {
       summary,
       ...(mapping !== undefined ? { mapping } : {}),
-      ...(discoveries !== undefined ? { discoveries } : {}),
+      ...(discoveries !== undefined ? { discoveries, plainSummary } : {}),
       call: stubRecord(buildSummaryPrompt(input), reply),
     };
   }

@@ -20,18 +20,11 @@ The model that generated the data combines several mechanisms. The agent receive
 ## Setup and run
 
 ```sh
-autosim example copy plankton --example plankton-patches && cd plankton
-git init
-eval "$(autosim setup --show)"
+# 1. Copy the application, then generate and stage the data into autosim/data/ (Git-ignored, hidden from agents and candidates)
+autosim example copy plankton --example plankton-patches --stage && cd plankton
 
-# 1. Generate and stage the data into autosim/data/ (Git-ignored, hidden from agents and candidates)
-"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_plankton.py autosim/data
-
-# 2. Verify the application
-autosim doctor --app autosim
-
-# 3. Run a 5-iteration search with your coding agent
-autosim run --app autosim --datasets plankton_patches --iterations 5 --kb ../runs/plankton-1/kb.sqlite
+# 2. Run a 5-iteration search with your coding agent
+autosim run --app autosim --datasets plankton_patches --agent claude --iterations 5 --kb ../runs/plankton-1/kb.sqlite
 ```
 
 Set `PLANKTON_DATA_ROOT` to stage the data in a different directory, and export it for every command.
@@ -39,14 +32,15 @@ Set `PLANKTON_DATA_ROOT` to stage the data in a different directory, and export 
 Optional checks without an LLM:
 
 ```sh
-# Score the generating model (val RMSE about 3e-9, the floor of this dataset)
+# Score the generating model (prints JSON; its "valRmse" key reads about 3e-9, the floor of this dataset)
 autosim evaluate --app autosim --datasets plankton_patches --program autosim/tools/reference_plankton.py
 
 # Scripted persistence search (checks evaluator, gate, and bundle end-to-end)
 autosim run --app autosim --datasets plankton_patches --agent ./agents/persistence-agent.cjs \
-  --iterations 2 --kb ../runs/check/kb.sqlite
+  --iterations 2 --kb ../runs/plankton-check/kb.sqlite
 
-# Application contract tests (needs pytest: autosim setup --extras test)
+# Application contract tests (needs pytest: autosim setup --extras test); the first line sets AUTOSIM_EVAL_PYTHON
+eval "$(autosim setup --show)"
 "$AUTOSIM_EVAL_PYTHON" -m pytest autosim/tests -q
 ```
 

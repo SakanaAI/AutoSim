@@ -12,7 +12,7 @@ import { KB } from "../kb/store.js";
 import { WRITE_PROPOSAL_SH, rotationSeed } from "../fixtures/workbenchRun.js";
 import { CALL_USAGE_FILE, readCallUsage } from "./callUsage.js";
 import {
-  IterationUndo, USAGE_LIMIT_EXIT_CODE, continuationLine, usageLimitMarker, usageLimitOf,
+  IterationUndo, USAGE_LIMIT_EXIT_CODE, usageLimitMarker, usageLimitOf,
 } from "./usageLimit.js";
 
 const roots: string[] = [];
@@ -42,8 +42,6 @@ describe("usage-limit detection", () => {
     undo.push(() => order.push(1)); undo.push(() => order.push(2));
     expect(undo.run()).toBe(2);
     expect(order).toEqual([2, 1]);
-    expect(continuationLine("/x/kb.sqlite", true)).toContain("autosim iter --kb /x/kb.sqlite");
-    expect(continuationLine("/x/kb.sqlite", false)).toContain("--previous-kb /x/kb.sqlite");
   });
 });
 

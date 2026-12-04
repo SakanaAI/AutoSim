@@ -17,6 +17,9 @@ const fs = require("fs"), path = require("path");
 const prompt = fs.readFileSync(0, "utf8");
 const log = fs.readFileSync(path.join(__dirname, ".maplog"), "utf8").trim();
 const first = (prompt.trim().split("\n")[0] || "");
+// Version ids (<dataset>-v<n>) in numeric order.
+const versionIds = () => [...new Set(prompt.match(/\b[a-z0-9_]+-v\d+\b/g) || [])].sort((a, b) => Number(/\d+$/.exec(a)[0]) - Number(/\d+$/.exec(b)[0]));
+const PLAIN = "\n### PLAIN SUMMARY OF THE SEARCH\nThe search looks for a short program that turns a recorded pattern into its next state. " + "The test agent writes this sentence to fill the paragraph. ".repeat(4) + "\n";
 const note = (k) => fs.appendFileSync(path.join(log, "calls.txt"), k + "\n");
 const maxLine = () => { const m = /between 1 and (\d+)\./.exec(prompt); return m ? Number(m[1]) : 1; };
 const mapping = () => JSON.stringify({ overview: "Repeats a damped copy of the last frame.", entries: [{ term: "frame update",
@@ -24,18 +27,19 @@ const mapping = () => JSON.stringify({ overview: "Repeats a damped copy of the l
   lines: [[1, maxLine()]] }], parameters: [] });
 if (first.startsWith("# Review the work so far")) {
   note("selection");
-  const ids = [...new Set(prompt.match(/\b[a-z0-9_]+-s\d{3}\b/g) || [])].sort();
+  const ids = versionIds();
   process.stdout.write("### DESCRIPTION\nA field rotated by a fixed angle per step.\n\n### SELECTION\nBuild on the newest version.\n\n### PARENT\n" + (ids[ids.length - 1] || "none") + "\n");
 } else if (first.startsWith("# Write the summary for") || first.startsWith("# Record what was tried")) {
   note("writeup");
   let reply = "The program repeats the last frame with a damping factor.\n";
-  const omit = /^# Write the summary for \x60[^\x60]*-s003\x60/.test(first);
+  const omit = /^# Write the summary for \x60[^\x60]*-v3\x60/.test(first);
   if (prompt.includes("### MATH-TO-CODE MAPPING") && !omit) reply += "\n### MATH-TO-CODE MAPPING\n\x60\x60\x60json\n" + mapping() + "\n\x60\x60\x60\n";
   if (prompt.includes("### DISCOVERIES OF THE RUN")) {
     note("writeup-discoveries");
     const m = /Best versions? by the run's selection: \x60([^\x60]+)\x60/.exec(prompt);
     reply += "\n### DISCOVERIES OF THE RUN\nThe best version is **" + (m ? m[1] : "none") + "**. " + "word ".repeat(60) + "\n";
   }
+  if (prompt.includes("### PLAIN SUMMARY OF THE SEARCH")) reply += PLAIN;
   fs.writeFileSync("reply.md", reply);
 } else if (first.startsWith("# Math-to-code mapping")) {
   note("mapping");
@@ -43,12 +47,12 @@ if (first.startsWith("# Review the work so far")) {
 } else if (first.startsWith("# What the run has found")) {
   note("discoveries");
   const m = /Best versions? by the run's selection: \x60([^\x60]+)\x60/.exec(prompt);
-  fs.writeFileSync("reply.md", "### What the run found\n\nThe best version is **" + (m ? m[1] : "none") + "**. " + "word ".repeat(60) + "\n");
+  fs.writeFileSync("reply.md", "### What the run found\n\nThe best version is **" + (m ? m[1] : "none") + "**. " + "word ".repeat(60) + "\n" + PLAIN);
 } else {
   note("generation");
   const n = fs.readdirSync(log).filter((f) => f.startsWith("gen-")).length + 1;
   fs.writeFileSync(path.join(log, "gen-" + n), "");
-  const ids = [...new Set(prompt.match(/\b[a-z0-9_]+-s\d{3}\b/g) || [])].sort();
+  const ids = versionIds();
   if (prompt.includes("proposal.json")) {
     fs.writeFileSync("proposal.json", JSON.stringify({
       parentSimulationIds: ids.length ? [ids[ids.length - 1]] : [],
@@ -128,11 +132,11 @@ describe.skipIf(process.platform === "win32")("default analysis-content generati
     const admitted = sims(defaultRun.bundle).length;
     const recorded = lines(defaultRun.bundle);
     expect(recorded.every((l) => l.origin === "writeup")).toBe(true);
-    expect(recorded.filter((l) => l.kind === "mapping" && !l.ok).map((l) => l.versionId)).toEqual(["rotation-s003"]);
-    expect(sims(defaultRun.bundle).find((s) => s.id === "rotation-s003")?.notes).toContain("repeats the last frame");
+    expect(recorded.filter((l) => l.kind === "mapping" && !l.ok).map((l) => l.versionId)).toEqual(["rotation-v3"]);
+    expect(sims(defaultRun.bundle).find((s) => s.id === "rotation-v3")?.notes).toContain("repeats the last frame");
     expect(readdirSync(join(defaultRun.bundle, "analysis-content", "mappings"))).toHaveLength(admitted - 1);
     for (const s of sims(defaultRun.bundle)) {
-      if (s.id === "rotation-s003") continue;
+      if (s.id === "rotation-v3") continue;
       const m = JSON.parse(readFileSync(join(defaultRun.bundle, "analysis-content", "mappings", `${s.id}.json`), "utf8"));
       expect(checkStoredMapping(m, s.runCode)).toEqual([]);
     }
@@ -147,9 +151,14 @@ describe.skipIf(process.platform === "win32")("default analysis-content generati
     expect(written).toBeLessThanOrEqual(6);
     const text = readFileSync(join(defaultRun.bundle, "analysis-content", "discoveries.md"), "utf8");
     expect(text.startsWith("### What the run found\n\nThe best version is **")).toBe(true);
-    expect(text.trimEnd().endsWith("_Written after iteration 5 of the run._")).toBe(true);
+    // Counted from 1: the sixth iteration of the run (`iteration: 5` in the trace).
+    expect(text.trimEnd().endsWith("_Written after iteration 6 of the run._")).toBe(true);
+    // The plain summary comes from the same write-up replies and is stored apart from the discoveries.
+    expect(text).not.toContain("PLAIN SUMMARY");
+    expect(readFileSync(join(defaultRun.bundle, "analysis-content", "plain-summary.md"), "utf8")).toMatch(/^The search looks for /);
+    expect(lines(defaultRun.bundle).filter((l) => l.kind === "discoveries").every((l) => (l.plainSummary as { ok: boolean }).ok)).toBe(true);
 
-    // Backfill the one failed version (`rotation-s003`) using `autosim analyze --retry-failed`.
+    // Backfill the one failed version (`rotation-v3`) using `autosim analyze --retry-failed`.
     const savedPath = process.env.PATH;
     const savedSandbox = process.env.AUTOSIM_AGENT_SANDBOX;
     process.env.PATH = `${defaultRun.bin}:${savedPath ?? ""}`;
@@ -161,6 +170,6 @@ describe.skipIf(process.platform === "win32")("default analysis-content generati
       if (savedSandbox === undefined) delete process.env.AUTOSIM_AGENT_SANDBOX;
       else process.env.AUTOSIM_AGENT_SANDBOX = savedSandbox;
     }
-    expect(existsSync(join(defaultRun.bundle, "analysis-content", "mappings", "rotation-s003.json"))).toBe(true);
+    expect(existsSync(join(defaultRun.bundle, "analysis-content", "mappings", "rotation-v3.json"))).toBe(true);
   }, 120_000);
 });

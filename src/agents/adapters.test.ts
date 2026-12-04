@@ -66,6 +66,8 @@ function run(f: Fixture, env: Record<string, string> = {}, prompt = "Write `simu
 }
 
 const read = (p: string): string => readFileSync(p, "utf8");
+const AUTH_TEXT = "Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue";
+const PROSE_403 = "The reference page returned HTTP 403 Forbidden, so I did not re-authenticate and wrote no program.";
 const PROGRAM = "printf 'def rollout(initial_window, scalars, dt, n_steps):\\n    return initial_window\\n' > simulation.py";
 
 /** A fake `headless <agent> --debug --usage`: records its arguments and prompt file, then acts by
@@ -79,6 +81,7 @@ const FAKE_HEADLESS = [
   '[ -n "$pf" ] && cp "$pf" "$FAKE.prompt.$n"',
   'mode="${FAKE_MODE:-file}"',
   'if [ "$mode" = stallonce ]; then if [ "$n" -eq 1 ]; then sleep 30; exit 1; fi; mode=file; fi',
+  'if [ "$mode" = slow ]; then sleep 4; mode=file; fi',
   'printf \'{"type":"system","subtype":"init","model":"m-fixture"}\\n\'',
   'msg="done"',
   'case "$mode" in',
@@ -86,6 +89,21 @@ const FAKE_HEADLESS = [
   "  message) msg='Here it is.\n```python\ndef rollout(initial_window, scalars, dt, n_steps):\n    return initial_window\n```' ;;",
   "  replymessage) msg='PARENT: s002' ;;",
   `  limit) printf '{"type":"result","is_error":true,"result":"Claude AI usage limit reached|1794733231"}\\n'; exit 1 ;;`,
+  // Claude Code on an expired login: an API-error message, an error result, the final message, exit 1.
+  `  auth) printf '{"type":"assistant","message":{"content":[{"type":"text","text":"${AUTH_TEXT}"}]},"error":"authentication_failed"}\\n'; ` +
+    `printf '{"type":"result","is_error":true,"api_error_status":401,"result":"${AUTH_TEXT}"}\\n'; ` +
+    `printf -- "--- final message ---\\n${AUTH_TEXT}\\n"; exit 1 ;;`,
+  // The agent read a file that mentions a 401 (a tool result), then wrote the program or nothing.
+  `  readsauth) printf '{"type":"user","message":{"content":[{"type":"tool_result","content":"${AUTH_TEXT}"}]}}\\n'; ${PROGRAM} ;;`,
+  `  readsauthonly) printf '{"type":"user","message":{"content":[{"type":"tool_result","content":"${AUTH_TEXT}"}]}}\\n' ;;`,
+  `  crash) printf '{"type":"result","is_error":true,"result":"API Error: 529 Overloaded"}\\n'; exit 1 ;;`,
+  // The agent's own text mentions a 403 (a reference page it fetched), with no provider error.
+  `  prose403) msg="\${PROSE_403}"; printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}\\n' "$msg"; ` +
+    `printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\\n' "$msg" ;;`,
+  // Codex CLI on a refused bearer token: a turn.failed event, exit 1.
+  `  codexauth) printf '{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized: Missing bearer authentication in header"}}\\n'; exit 1 ;;`,
+  // An agent CLI that prints the provider's refusal as a plain line, exit 1.
+  `  plainauth) printf '%s\\n' 'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired."}} · Please run /login'; exit 1 ;;`,
   "esac",
   'printf \'{"type":"result","num_turns":2,"usage":{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":100,"output_tokens":7}}\\n\'',
   'printf -- "--- final message ---\\n%s\\n" "$msg"',
@@ -270,10 +288,94 @@ describe("adapters/headless.sh", () => {
     expect(big.stderr).toMatch(/one exec argument, which Linux caps at 131072 bytes/);
   });
 
+  it("ends the call at an authentication refusal: exit 77, the provider's message last on stdout, no retry", () => {
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const r = run(f, { FAKE_MODE: "auth" });
+    expect(r.status).toBe(77);
+    const last = r.stdout.trim().split("\n").at(-1)!;
+    expect(last).toMatch(new RegExp(`^AUTOSIM_INTERNAL_AGENT_AUTH_FAILED \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ ${AUTH_TEXT.replace(/[.]/g, "\\.")}$`));
+    expect(r.stderr).toContain(`headless-claude: authentication failed: ${AUTH_TEXT}`);
+    expect(read(`${f.log}.argv`).trim().split("\n")).toHaveLength(1);
+    expect(JSON.parse(read(join(f.wd, "claude.retry-001.meta.json")))).toMatchObject({ outcome: "auth_failed", exitCode: 1 });
+  });
+
+  it("does not read a 401 in a file the agent read as a refusal", () => {
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const r = run(f, { FAKE_MODE: "readsauth" });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("def rollout");
+    const g = fixture({ headless: FAKE_HEADLESS });
+    const s = run(g, { FAKE_MODE: "readsauthonly", AUTOSIM_AGENT_BUDGET_SECONDS: "15" });
+    expect(s.status).toBe(0);
+    expect(s.stdout).not.toContain("AUTOSIM_INTERNAL_AGENT_AUTH_FAILED");
+    expect(JSON.parse(read(join(g.wd, "claude.retry-001.meta.json"))).outcome).toBe("no_candidate");
+  });
+
+  it("does not read the agent's own text as an authentication refusal", () => {
+    // A generation call that ends without simulation.py, whose text mentions a 403: no refusal, retried as empty.
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const r = run(f, { FAKE_MODE: "prose403", PROSE_403, AUTOSIM_AGENT_BUDGET_SECONDS: "15" });
+    expect(r.status).toBe(0);
+    expect(r.stdout).not.toContain("AUTOSIM_INTERNAL_AGENT_AUTH_FAILED");
+    expect(JSON.parse(read(join(f.wd, "claude.retry-001.meta.json"))).outcome).toBe("no_candidate");
+    // A call that writes text, whose reply came only in the final message and mentions a 403: salvaged.
+    const g = fixture({ headless: FAKE_HEADLESS });
+    const s = run(g, { FAKE_MODE: "prose403", PROSE_403, AUTOSIM_INTERNAL_AGENT_REPLY_FILE: "reply.md" });
+    expect(s.status).toBe(0);
+    expect(read(join(g.wd, "reply.md"))).toBe(`${PROSE_403}\n`);
+    expect(s.stdout.startsWith(PROSE_403)).toBe(true);
+    expect(JSON.parse(read(join(g.wd, "claude.retry-001.meta.json"))).outcome).toBe("solution");
+  });
+
+  it("reads a refusal from a provider error event or a plain error line of the agent CLI, also in a call that writes text", () => {
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const r = run(f, { FAKE_MODE: "codexauth", AUTOSIM_INTERNAL_AGENT_HARNESS: "codex" });
+    expect(r.status).toBe(77);
+    expect(r.stdout.trim().split("\n").at(-1)).toMatch(/^AUTOSIM_INTERNAL_AGENT_AUTH_FAILED \S+ unexpected status 401 Unauthorized: Missing bearer authentication in header$/);
+    const g = fixture({ headless: FAKE_HEADLESS });
+    const s = run(g, { FAKE_MODE: "plainauth" });
+    expect(s.status).toBe(77);
+    expect(s.stdout.trim().split("\n").at(-1)).toMatch(/^AUTOSIM_INTERNAL_AGENT_AUTH_FAILED \S+ API Error: 401 .*Please run \/login$/);
+    // The final message of a refused call holds the provider's text: it is not salvaged as the reply.
+    const h = fixture({ headless: FAKE_HEADLESS });
+    const t = run(h, { FAKE_MODE: "auth", AUTOSIM_INTERNAL_AGENT_REPLY_FILE: "reply.md" });
+    expect(t.status).toBe(77);
+    expect(t.stdout.trim().split("\n").at(-1)).toContain(`Z ${AUTH_TEXT}`);
+    expect(existsSync(join(h.wd, "reply.md"))).toBe(false);
+  });
+
+  it("names an agent CLI that exited non-zero on every attempt, with its last error", () => {
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const r = run(f, { FAKE_MODE: "crash", AUTOSIM_AGENT_BUDGET_SECONDS: "15" }, undefined, { BACKOFF0: "1" });
+    expect(r.status).toBe(0);
+    const attempts = read(`${f.log}.argv`).trim().split("\n").length;
+    expect(r.stdout.trim().split("\n").at(-1)).toBe(
+      `AUTOSIM_INTERNAL_AGENT_CRASHED provider=headless-claude attempts=${attempts} exit=1 API Error: 529 Overloaded`);
+  });
+
+  it("gives one attempt the larger cap and idle limit of a larger budget", () => {
+    const cap = (budget: string): number => {
+      const f = fixture({ headless: FAKE_HEADLESS });
+      expect(run(f, { AUTOSIM_AGENT_BUDGET_SECONDS: budget }).status).toBe(0);
+      return JSON.parse(read(join(f.wd, "claude.retry-001.meta.json"))).timeoutSeconds as number;
+    };
+    expect(cap("660")).toBe(540);
+    expect(cap("1200")).toBe(1080);
+    expect(cap("300")).toBe(300);
+    // An attempt silent for 4 s: stopped at the idle limit of 3 s, kept at twice the default budget (6 s).
+    const slow = (budget: string): string => {
+      const f = fixture({ headless: FAKE_HEADLESS });
+      run(f, { FAKE_MODE: "slow", AUTOSIM_AGENT_BUDGET_SECONDS: budget }, undefined, { IDLEMAX: "3" });
+      return JSON.parse(read(join(f.wd, "claude.retry-001.meta.json"))).outcome as string;
+    };
+    expect(slow("12")).toBe("stalled");
+    expect(slow("1320")).toBe("solution");
+  }, 60_000);
+
   it("reports a headless CLI that could not be executed and does not retry it", () => {
-    const f = fixture({ headless: "exit 127" });
+    const f = fixture({ headless: "echo 'spawn claude ENOENT' >&2; exit 127" });
     const r = run(f);
-    expect(r.stdout).toMatch(/^AUTOSIM_INTERNAL_AGENT_EXEC_FAILED provider=headless-claude attempt=1 prompt_bytes=\d+$/m);
+    expect(r.stdout).toMatch(/^AUTOSIM_INTERNAL_AGENT_EXEC_FAILED provider=headless-claude attempt=1 prompt_bytes=\d+ spawn claude ENOENT$/m);
     expect(JSON.parse(read(join(f.wd, "claude.retry-001.meta.json"))).outcome).toBe("exec_failed");
     expect(existsSync(join(f.wd, "claude.retry-002.meta.json"))).toBe(false);
   });

@@ -34,6 +34,7 @@ export function describeReport(r: ContentReport): string {
     r.mapped.length ? `mapped ${r.mapped.length}${r.fromWriteup?.length ? ` (${r.fromWriteup.length} from the write-up)` : ""}` : "",
     r.failed.length ? `failed ${r.failed.map((f) => f.versionId).join(", ")}` : "",
     `discoveries ${r.discoveries}`,
+    ...(r.plainSummary !== "skipped" ? [`plain summary ${r.plainSummary}`] : []),
     `${r.calls} call${r.calls === 1 ? "" : "s"}, ${Math.round(r.durationMs / 1000)} s`,
   ].filter(Boolean);
   return parts.join("; ");
@@ -42,8 +43,9 @@ export function describeReport(r: ContentReport): string {
 /** The hooks of a run with analysis-content generation enabled (the default). */
 export interface AnalysisContentHooks {
   /** Awaited after each iteration: validates and stores the write-up call's mapping and discoveries
-   *  sections under `analysis-content/`. */
-  afterIteration: (log: { iteration: number }) => Promise<void>;
+   *  sections under `analysis-content/`. `log.iteration` counts from 0 over the run (as the trace);
+   *  `at.iteration` from 1 within the dataset, as the progress lines print it. */
+  afterIteration: (log: { iteration: number; datasetId?: string }, at?: { iteration: number; of: number }) => Promise<void>;
   /** The store that supplies mapping/discoveries tasks to the write-up call and collects its sections. */
   writeupMapping: WriteupMappings;
 }
@@ -82,8 +84,9 @@ export function analysisContentHooks(o: {
     }
   };
   return {
-    afterIteration: async (log) => {
-      await pass(`iteration ${log.iteration}`, { iteration: log.iteration });
+    afterIteration: async (log, at) => {
+      const label = at ? `[${at.iteration}/${at.of}]${log.datasetId ? ` ${log.datasetId}` : ""}` : `iteration ${log.iteration + 1}`;
+      await pass(label, { iteration: log.iteration });
     },
     writeupMapping,
   };

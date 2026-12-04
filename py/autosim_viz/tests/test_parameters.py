@@ -25,7 +25,7 @@ def run(tmp_path):
 
 def test_tracking_table(run):
     table = ap.tracking_table(run, "valRmse")
-    assert list(table["version"]) == ["toy-s001", "toy-s002", "toy-s003"]
+    assert list(table["version"]) == ["wave-s001", "wave-s002", "wave-s003"]
     assert list(table.columns)[-1] == "valRmse"
     assert list(table["d"]) == [1.0, 0.9, 0.7]
     assert math.isnan(table["gain"].iloc[0]) and table["gain"].iloc[2] == 2.0
@@ -34,7 +34,7 @@ def test_tracking_table(run):
 
 def test_parameter_influence_view_builds(run, tmp_path):
     pytest.importorskip("marimo")
-    view = aa.parameter_influence_view(run, selected_a="toy-s003")
+    view = aa.parameter_influence_view(run, selected_a="wave-s003")
     assert view is not None and "s003" in view.text
     empty = open_run(make_paper_run(tmp_path / "plain"))
     assert aa.parameter_influence_view(empty) is None

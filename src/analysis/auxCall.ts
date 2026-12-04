@@ -41,7 +41,8 @@
 // the reply exists instead of burning its whole budget; a wrapper that ignores it is merely wasteful,
 // never wrong.
 
-import { ADAPTER_IDLE_LIMIT_S, callTimeoutMs } from "../agents/budget.js";
+import { callTimeoutMs, wrapperStopReason } from "../agents/budget.js";
+import { AgentFailureError, agentFailureOf } from "../agents/failure.js";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { chmodSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -130,15 +131,7 @@ export function auxCallTokens(
   return parseAgentUsage(stdout) ?? parseAgentUsage(text);
 }
 
-/** Why the wrapper stopped the last attempt, when it stopped it (stall or attempt cap), or null. */
-export function wrapperStopReason(rounds: readonly AuxProviderRound[]): string | null {
-  const last = [...rounds].reverse().flatMap((r) => [...r.attempts].reverse())[0];
-  const w = last?.wrapper;
-  if (!w || (!w.stalled && !w.timedOut)) return null;
-  return w.stalled
-    ? `the agent wrapper stopped the attempt after ${w.durationSeconds} s: no output for the stall limit (${ADAPTER_IDLE_LIMIT_S} s), before a complete reply was written`
-    : `the agent wrapper stopped the attempt at its cap of ${w.timeoutSeconds} s, before a complete reply was written`;
-}
+export { wrapperStopReason };
 
 /** Default wall cap for an auxiliary call. Deliberately the SAME time-out the generation call gets
  *  (`callTimeoutMs`: the call's budget plus a margin): a shorter cap
@@ -373,8 +366,18 @@ export async function runAuxCall(opts: AuxCallOptions): Promise<AuxCallResult> {
     };
 
     const usable = opts.usable ?? ((text: string) => text.trim().length > 0);
+    // An agent failure (authentication refused, the agent CLI missing or crashing) ends the call and
+    // the run: no repair round (`agents/failure.ts`).
+    const stopOnAgentFailure = (a: Attempt): void => {
+      const f = agentFailureOf({
+        agent: opts.agent, stdout: a.stdout, exitCode: a.spawned.provenance.exitCode,
+        failure: a.spawned.provenance.failure, stderrTail: clean(a.spawned.stderrTail ?? ""),
+      });
+      if (f) throw new AgentFailureError(opts.label, opts.agent, { ...f, message: clean(f.message) });
+    };
     let best = await attempt(prompt);
     harvestRound(best);
+    stopOnAgentFailure(best);
     // A usage-limit refusal ends the call and the run: no repair round (`usageLimit.ts`).
     const limit = usageLimitOf({ stdout: best.stdout, exitCode: best.spawned.provenance.exitCode, rounds });
     if (limit) {
@@ -400,6 +403,7 @@ export async function runAuxCall(opts: AuxCallOptions): Promise<AuxCallResult> {
       writeFileSync(join(workdir, REPAIR_PROMPT_FILE), repairPrompt);
       const repaired = await attempt(repairPrompt);
       harvestRound(repaired);
+      stopOnAgentFailure(repaired);
       attempts = 2;
       // Keep the repair ONLY when it is an improvement. A repair round that comes back empty must
       // not destroy a first reply that was merely off-shape — the caller can still salvage a
@@ -423,7 +427,7 @@ export async function runAuxCall(opts: AuxCallOptions): Promise<AuxCallResult> {
     const auxLog = latest((a) => a.log);
     const rolloutLog = latest((a) => a.rolloutLog);
     // A call the wrapper stopped (stall or cap) and that returned no reply names that cause.
-    const stopped = wrapperStopReason(rounds);
+    const stopped = wrapperStopReason(rounds, env);
     const empty = best.text.trim().length === 0;
     const base = best.spawned.provenance.failure
       ?? (stopped && empty ? `${opts.label} call failed: ${stopped}` : null)

@@ -2,6 +2,8 @@
 // findings). Pure token-overlap scoring — the cheap, deterministic baseline
 // behind `autosim kb query`.
 
+import { compareVersionIds } from "../util/versionIds.js";
+
 const STOPWORDS = new Set([
   "the", "a", "an", "of", "to", "and", "or", "in", "on", "for", "with", "is",
   "are", "be", "by", "as", "at", "this", "that", "it", "its",
@@ -55,6 +57,6 @@ export function query(queryText: string, items: RetrievalItem[], k = 10): Scored
     scored.push({ id: item.id, score });
   }
 
-  scored.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  scored.sort((a, b) => b.score - a.score || compareVersionIds(a.id, b.id, (x, y) => x.localeCompare(y)));
   return scored.slice(0, k);
 }

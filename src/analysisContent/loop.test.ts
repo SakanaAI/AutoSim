@@ -82,6 +82,18 @@ describe("analysis-content in a run", () => {
     expect(agentBundleMounts(on).hidden).toContain(content);
   });
 
+  it("names each iteration's content line as the progress lines do, counted from 1 within the dataset", async () => {
+    const dir = tmp();
+    const lines: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true; });
+    await runCommand(OPTS(join(dir, "kb.sqlite"), { quiet: false }));
+    const content = lines.join("").split("\n").filter((l) => l.startsWith("[content]"));
+    expect(content.map((l) => l.split(":")[0])).toEqual(["[content] [1/3] d1", "[content] [2/3] d1", "[content] [3/3] d1"]);
+    // The discoveries file names the iteration after which it was written, counted from 1.
+    expect(readFileSync(join(dir, "analysis-content", "discoveries.md"), "utf8")).not.toContain("after iteration 0 ");
+  });
+
   it("runs in init + iter, and `analyze` on the finished KB makes no call", async () => {
     const root = tmp();
     quiet();

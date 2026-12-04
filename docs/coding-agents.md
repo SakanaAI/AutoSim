@@ -8,14 +8,14 @@ AutoSim runs all supported agents through [`@roberttlange/headless`](https://git
 
 | Agent | `--agent` name | Install | Log in |
 |---|---|---|---|
-| [Claude Code](https://code.claude.com/docs/en/overview) | `claude` | `npm install -g @anthropic-ai/claude-code` | Run `claude` once, or set `ANTHROPIC_API_KEY` |
+| [Claude Code](https://code.claude.com/docs/en/overview) | `claude` | `npm install -g @anthropic-ai/claude-code` | `claude auth login` (or `/login` inside `claude`), or set `ANTHROPIC_API_KEY` |
 | [Codex CLI](https://developers.openai.com/codex/cli) | `codex` | `npm install -g @openai/codex` | `codex login`, or set `OPENAI_API_KEY` |
 | [Gemini CLI](https://geminicli.com/docs/) | `gemini` | `npm install -g @google/gemini-cli` | Run `gemini` once, or set `GEMINI_API_KEY` |
 | [OpenCode](https://opencode.ai/docs/) | `opencode` | `npm install -g opencode-ai` | `opencode auth login` |
 | [Pi](https://github.com/earendil-works/pi) | `pi` | `npm install -g @earendil-works/pi-coding-agent` | Set your provider's API key (`pi --help`) |
-| [Cursor CLI](https://cursor.com/docs/cli/headless) | `cursor` | `curl https://cursor.com/install -fsS \| bash` | See Cursor CLI docs |
+| [Cursor CLI](https://cursor.com/docs/cli/headless) | `cursor` | `curl https://cursor.com/install -fsS \| bash` | `agent login`, or set `CURSOR_API_KEY` |
 
-Run `autosim doctor` (or `autosim doctor --agent <spec>`) to verify that AutoSim can find and invoke your agent.
+Check which agents are installed with `which claude codex gemini opencode pi` (Cursor CLI installs as `agent`). Run `autosim doctor --agent <spec>` to verify that AutoSim can find your agent and that the agent is logged in: doctor makes one short call through the headless CLI and prints a `fix:` line under every `fail` or `warn` line. Without a named agent (`--agent` or an application's `agent.yaml`), doctor makes no call.
 
 ## Choosing an agent, model, and effort
 
@@ -39,6 +39,15 @@ agent:
 ```
 
 The short form `agent: claude:claude-opus-5-5@high` is equivalent. Model names match the agent's own `--model` flag (including aliases such as `opus` or `sonnet` for Claude Code). Every call in a run uses the same agent, model, and effort.
+
+### Model and effort by task
+
+| Task | Examples | Model and effort |
+|---|---|---|
+| Small systems | 0D time series, ODEs, rigid-body or robot dynamics with a few fields | a fast model at effort `low` or `medium` (for example `claude:sonnet@medium`) |
+| Fields on grids | PDEs on 1D to 3D grids, several coupled fields, sub-stepped solvers | the strongest model of your agent at effort `high` or `xhigh` (for example `claude:claude-opus-5-5@high`) |
+
+A faster model takes less time and fewer tokens per iteration, and a fast model at low effort is enough to check a new setup. Measured time and tokens are in [Calls and cost](#calls-and-cost).
 
 ### Passing extra credentials
 
@@ -138,7 +147,7 @@ Add the server to Pi's `models.json` in `~/.pi/agent/` (or in `$PI_CODING_AGENT_
 }
 ```
 
-Then run with `--agent pi:vllm/qwen3-coder-30b` or `--agent pi:vllm/gpt-oss-120b@high`, and check the setup with `autosim doctor --agent <spec>` and a 1-iteration run.
+Then run with `--agent pi:vllm/qwen3-coder-30b` or `--agent pi:vllm/gpt-oss-120b@high`, and check the setup with `autosim doctor --agent <spec>` and a 1-iteration run. `openai/gpt-oss-20b` runs with the gpt-oss-120b options in 24 GB of GPU memory. [`examples/local-llm/`](../examples/local-llm/README.md) holds a launch script for these models, a check that the server parses streamed tool calls, a SLURM job, and the results of a test on eight datasets.
 
 - Coding agents stream their requests, so the server must parse tool calls in streamed responses. Qwen3-Coder often omits the opening `<tool_call>` tag when it writes text before a tool call. The streaming parsers of vLLM 0.11.0 drop such calls (the agent then writes no files), and vLLM 0.34.0 parses them. These recipes were tested with vLLM 0.34.0 and Pi 1.7.0.
 - OpenCode and Cursor CLI receive the prompt as one command-line argument. The adapter stops a call whose prompt exceeds 120,000 bytes, below the Linux limit of 131,072 bytes for one argument. Pi receives such a prompt as an `@file` argument, which it reads from the call's working directory.
@@ -155,7 +164,7 @@ Each iteration runs up to three calls per dataset (about `3N` calls for `--itera
 
 - **Measured time and tokens:** On real scientific datasets with Claude Opus 5.5 at effort `high`, one iteration used 1.3 to 1.8 M tokens (about 90% cached input) and took 10 to 15 minutes. On small 1D synthetic problems with Claude Opus 5.5 at effort `xhigh`, one iteration used ~0.85 M tokens (mostly cached input). Costs scale with archive size and program length; choose a smaller model or lower effort to reduce spend.
 - **Retries and repair:** A failed preflight check triggers at most one repair round. Stalled or empty attempts are retried within the call time budget. Exact counts appear in `call_usage.jsonl` and `metrics.json` (`tokensByCall`).
-- **Usage limits and pacing:** Subscription plans enforce weekly or rolling usage limits in addition to per-window rate limits. Check your remaining allowance before launching a run (`/usage` in Claude Code, `/status` in Codex CLI), and start with 2 or 3 iterations per run so you can inspect results and continue with `--previous-kb` as needed. If your provider refuses a call due to a quota limit, AutoSim exits immediately with code `75` and prints the exact continuation command.
+- **Usage limits and pacing:** Subscription plans enforce weekly or rolling usage limits in addition to per-window rate limits. Check your remaining allowance before launching a run (`/usage` in Claude Code, `/status` in Codex CLI), and start with 2 or 3 iterations per run so you can inspect results and continue with `--previous-kb` as needed. If your provider refuses a call due to a quota limit, AutoSim exits immediately with code `75`. If the provider refuses the agent's credentials (an expired login, an invalid API key), AutoSim exits with code `26` and prints the provider's message and the login command of the harness. In both cases, run the command the stop prints (a continuation when a version was recorded, otherwise the same command in a new directory).
 
 ## Writing your own adapter (advanced)
 
@@ -172,6 +181,7 @@ Any executable works as an agent. Pass its path to `--agent <path>` or set `comm
 
 - **Token reporting:** Print a single JSON line `{"input_tokens": N, "output_tokens": M}` on stdout.
 - **Usage-limit exit:** Print `AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT <ISO-UTC> <message>` as the last stdout line and exit with status `75`.
+- **Authentication exit:** Print `AUTOSIM_INTERNAL_AGENT_AUTH_FAILED <ISO-UTC> <message>` as the last stdout line and exit with status `77`. AutoSim stops the run with exit code `26`.
 
 ### Expected file formats for scripted adapters
 
@@ -180,4 +190,4 @@ Any executable works as an agent. Pass its path to `--agent <path>` or set `comm
 - **Selection reply:** Three sections in order: `### DESCRIPTION` (one paragraph), `### SELECTION` (up to 400 chars for the journal), and `### PARENT` (one simulation ID on its own line, or `none`, followed by one sentence).
 - **Write-up reply:** Plain text with no heading describing what was tried, what evaluation showed, and (for admitted versions) how equations map to code. By default (unless `--no-analysis-content` is set), the write-up prompt also asks admitted iterations for trailing `### MATH-TO-CODE MAPPING` (JSON) and, when due, `### DISCOVERIES OF THE RUN` sections, which AutoSim strips before storing the write-up and saves under `analysis-content/`.
 
-See `examples/agents/persistence-agent.cjs` for a working scripted adapter. The shipped adapter (`adapters/headless.sh`) adds retries, stall detection, and output salvage under a default call budget of `AUTOSIM_AGENT_BUDGET_SECONDS=660` (540 s per attempt, 240 s idle cap; AutoSim enforces budget + 60 s). Override the headless binary with `AUTOSIM_HEADLESS_BIN`.
+See `examples/agents/persistence-agent.cjs` for a working scripted adapter. The shipped adapter (`adapters/headless.sh`) adds retries, stall detection, and output salvage under a default call budget of `AUTOSIM_AGENT_BUDGET_SECONDS=660` (540 s per attempt, 240 s idle cap; AutoSim enforces budget + 60 s). A larger budget raises the attempt cap by the difference and the idle cap in proportion. Override the headless binary with `AUTOSIM_HEADLESS_BIN`.

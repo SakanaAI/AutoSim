@@ -7,16 +7,41 @@ description: Run AutoSim simulation discovery searches, inspect results in the M
 
 Guide a user through a sanity run, collaborative refinement, a full discovery run, and interactive result analysis.
 
-## 1. Confirm coding agent and safety setup
+## Rules for every step
+
+- **Ask, then act.** When the dataset, the metrics, the goal or the budget is unclear, ask the user before you prepare a launch.
+- **Stop and confirm before every launch.** Never start `autosim run`, `autosim init` or `autosim iter` (a 1-iteration smoke run and a continuation included) before the user has approved the launch summary of section 2 in this conversation. An approval covers only the run it described; a changed option needs a new summary and a new yes. `autosim analyze` also makes agent calls (for the versions without analysis content and for the discoveries): before you run it, tell the user the run directory, the agent (`--agent`, else the run's recorded agent) and the number of versions, and wait for a yes.
+- **Say before writing.** Before `autosim skills install`, show the user the directories that `autosim skills install --dry-run` prints (without a terminal: `~/.agents/skills` and the skills directory of each agent found in the home directory; with `--project`: the top level of the Git repository that holds the current directory) and wait for a yes.
+- **Errors stop the work.** When an `autosim` command exits with a non-zero status, or prints a line that says it refused, failed, stopped or halted, show the user the error text verbatim and the fix it names (a command or a step in the message), then stop. A run that stopped prints an `[error]` block: show its lines unchanged (what failed and where, `message`, `fix`, and the exit code). Do not retry, relaunch with other options, work around the error, or edit the installed AutoSim package, the application or the data, unless the user approves that step.
+- **Plain words.** Explain AutoSim terms when you use them. The glossary is `docs/glossary.md` of the AutoSim package (the `docs/` folder beside the `skills/` folder that `autosim skills list` prints).
+
+## 1. Choose the coding agent, model, and effort with the user
 
 Ask which coding agent, model, and effort to use:
-- Explicit flag: `--agent <harness>:<model>[@<effort>]` (for example `claude:claude-opus-5-5@high`, `codex:gpt-5.5`, `gemini`, `opencode`, `pi`, `cursor`), or save under `agent:` in `<app>/agent.yaml`.
-- Verify before running: `autosim doctor --app <project>/autosim --agent <spec>`.
-- Inform macOS users that AutoSim runs the coding agent with approval prompts off and no OS sandbox on macOS (full target isolation requires Linux with `bubblewrap` and data inside hidden roots).
+- List the installed agents: `which claude codex gemini opencode pi cursor`.
+- Explicit flag: `--agent <harness>:<model>[@<effort>]` (for example `claude:claude-opus-5-5@high`, `codex:gpt-5.5`, `gemini`, `opencode`, `pi`, `cursor`), or save under `agent:` in `<app>/agent.yaml`. Model names are those the agent's own `--model` flag accepts; effort is `low`, `medium`, `high` or `xhigh`.
+- Match the model to the task: a fast model at effort `low` or `medium` for small systems (0D time series, ODEs, rigid-body or robot dynamics with a few fields); the strongest model of the harness at effort `high` or `xhigh` for fields on 1D to 3D grids (PDEs, several coupled fields, sub-stepped solvers). A faster model costs less time and fewer tokens per iteration.
+- Verify before any launch: `autosim doctor --app <project>/autosim --agent <spec>`; its `agent` line shows the harness, model and effort a run will use, and its `agent live` line makes one short call to the agent (a few tokens) to check that it is logged in. Every `fail` or `warn` line has a `fix:` line under it: show the user both lines and run the fix only after the user agrees. A login command (for example `claude auth login`) runs in the user's own terminal. A `fail` line blocks the launch until it is fixed.
+- macOS: tell the user that AutoSim runs the coding agent with approval prompts off and without an OS sandbox, so the agent can read every file the user can, the validation and test data included. On Linux with `bubblewrap` the application folder, its repository and its data roots are hidden from the agent (see `docs/sandbox.md` of the AutoSim package).
 
-## 2. Run a 1-iteration sanity check
+## 2. Launch summary (before every run)
 
-Always write runs to a fresh directory outside the application repository:
+Before each `autosim run`, `autosim init` or `autosim iter`, show the user this summary in plain language and wait for an explicit yes (for example "yes", "go", "launch"). Silence, a question, or a yes to an earlier summary is not approval.
+
+1. **Dataset:** id, what one trajectory is, fields with units, number of trajectories, grid or 0D, `dt`.
+2. **Splits:** the split rule, the input and horizon frames, the window counts per split, and whether a held-out test split exists (from the `autosim problem new --check` output).
+3. **Metrics:** validation RMSE against the persistence baseline (its value), each custom metric with its direction (`lower` or `higher`) and the threshold the user called good enough, the `objective` if any, and the goal criteria. On oscillating or cyclic data, say whether a metric beyond RMSE covers the oscillation (skill `autosim-prepare-data`, section 3).
+4. **Agent:** harness, model and effort as `autosim doctor --agent` printed them.
+5. **Iterations and run folder:** the iteration count, the new `--kb` folder (outside the application repository), and whether the run continues an earlier one with `--previous-kb`.
+6. **Expected time and tokens:** iterations times the per-iteration figure. Measured figures: on real datasets with Claude Opus 5.5 at effort `high`, 10 to 15 minutes and 1.3 to 1.8 M tokens per iteration (about 90% cached input); `plankton-patches` with the same agent, 12 to 21 minutes and about 2.5 M tokens per iteration; small 1D problems at effort `xhigh`, about 0.85 M tokens per iteration. Ask the user to check their usage limit first (`/usage` in Claude Code, `/status` in Codex CLI).
+7. **Isolation:** on macOS, the note of section 1.
+8. **Command:** the exact command line.
+
+Ask whether the user wants to run the command in their own terminal or wants you to start it. If you start it and it runs in the background, follow it until it ends: read its output, or `<run dir>/status.json` (`status`, `phase`, `iteration`, `lastFailure`), which AutoSim rewrites at least every 30 seconds while the run works. When `status` is no longer `running`, report the exit status and the last lines. On `error`, `usage_limit` or `stopped`, or on a non-zero exit, show the user `lastError.message` verbatim and `lastError.fix`, and apply the error rule. When the run directory holds no `status.json` (a start that failed before the run, such as a failed application check or a refused `--previous-kb`), show the `[error]` lines of its stderr instead. Field reference: `docs/run-status.md` of the AutoSim package.
+
+## 3. Run a 1-iteration sanity check
+
+After the user approved its launch summary, write the run to a fresh directory outside the application repository:
 
 ```sh
 autosim run --app <project>/autosim --datasets <id> \
@@ -25,10 +50,10 @@ autosim run --app <project>/autosim --datasets <id> \
 
 Check that:
 - The persistence baseline and any custom metrics scored as expected.
-- The candidate `rollout(initial_window, scalars, dt, n_steps, static_fields=None)` returned `[n_steps, *spatial_shape, n_fields]`.
+- The candidate `rollout(initial_window, scalars, dt, n_steps, static_fields=None)` returned `[n_steps, *spatial_shape, n_fields]` (`[n_steps, n_fields]` for a 0D time series).
 - Held-out test status reported explicitly (`scored_fitted`, `scored_unfitted` with fallback note if `fit()` fell back, `failed`, or `not_run`).
 
-## 3. Review the smoke run with the user
+## 4. Review the smoke run with the user
 
 Summarize `runs/smoke/summary.md` and the best candidate:
 
@@ -42,11 +67,12 @@ Give the user the command to inspect rollouts, equations, and metrics interactiv
 autosim viz ui runs/smoke
 ```
 
-Pause and ask whether to refine live application files (`descriptions/<id>.md`, `goals/<id>.json`, `rubrics/<id>.json`, `metrics/<id>.py` + `.json`, `references/`) before spending iterations on a full search.
+Pause and ask whether to refine live application files (`descriptions/<id>.md`, `goals/<id>.json`, `rubrics/<id>.json`, `metrics/<id>.py` + `.json`, `references/`) before spending iterations on a full search. A flat or near-persistence prediction on oscillating data is a sign that RMSE alone ranks the versions: propose a metric for the oscillation.
 
-## 4. Launch the full search
+## 5. Launch the full search
 
-Ask how many iterations (`N`) to run (each iteration makes up to 3 agent calls: selection, modification, write-up; on real datasets with Claude Opus 5.5 at effort `high`, expect 1.3 to 1.8 M tokens, ~90% cached, and 10 to 15 minutes per iteration). Remind the user to check subscription usage limits (`/usage` in Claude Code, `/status` in Codex CLI) and recommend starting with 2 or 3 iterations per cycle, then iterating with `--previous-kb`:
+Ask how many iterations (`N`) to run. Each iteration makes up to 3 agent calls (selection, modification, write-up). While the setup and the metrics are still changing, 2 or 3 iterations per run keep each cycle short; once the user has checked the setup and the metrics on a smoke run, a longer search (10 or more iterations) is fine. Show the launch summary again for the chosen `N` and wait for a yes.
+
 - To build on the versions of `runs/smoke`, continue it with `--previous-kb` and a new `--kb`, whether or not the application files changed since:
   ```sh
   autosim run --app <project>/autosim --datasets <id> --previous-kb runs/smoke \
@@ -54,10 +80,13 @@ Ask how many iterations (`N`) to run (each iteration makes up to 3 agent calls: 
   ```
   The continuation keeps the earlier versions (code, write-ups, lineage, development log), so the agent can read them and choose one as a parent. It reads the current description, goal, rubric, references and metrics: a changed description, rubric, reference or interface contract replaces the copied one, and when the metrics, the metric code or the goal changed, every earlier version is evaluated again on the validation split under the current definition (CPU only, no agent call) before the first iteration, so earlier and new versions are compared under the same metrics and `objective`. One stderr line per dataset says what was refreshed, for example `previous_kb: refreshed definition of <id> from <project>/autosim (description, goal, metrics); 7 earlier versions re-scored`.
 - AutoSim refuses the continuation when the data of the dataset changed (data file, data location, split, input window, horizon, fields, or trajectory length): start a fresh run without `--previous-kb` then.
-- Useful flags: `--solved-rmse <val>` (default `1e-4`; `0` disables early stop), `--simulation-lang julia` (Linux with `bubblewrap` and `autosim setup --extras julia`), `--no-analysis-content` (skip mappings/discoveries during the run; backfill later with `autosim analyze --kb runs/run-1`), `--verbose`.
-- Runs stop cleanly on provider usage limits (exit 75) or two consecutive failed iterations (exit 25) and print the continuation command. For step-by-step control, use `autosim init` and `autosim iter`.
+- Useful flags: `--solved-rmse <val>` (default `1e-4`; `0` disables early stop), `--simulation-lang julia` (Linux with `bubblewrap` and `autosim setup --extras julia`), `--no-analysis-content` (skip mappings/discoveries during the run; backfill later with `autosim analyze --kb runs/run-1`, which makes agent calls and needs the user's yes), `--verbose`.
+- A run stops at the first error that every later iteration would repeat, prints an `[error]` block, and exits with: `26` the agent cannot log in or its CLI fails on every attempt; `75` a provider usage limit; `25` two iterations in a row with a failed agent call; `23` the evaluator cannot evaluate (full disk, unreadable data, broken Python environment, three failed evaluations in a row); `24` a stalled search (five rejections in a row for the same reason); `1` the application code check before the run failed, or a command or option error. A candidate that crashes or returns NaN is a search result, and the run goes on.
+- Tell the user the exit code and show the `[error]` lines. The fix is the user's step: a login command runs in the user's own terminal. After exit 25, 26 or 75 and the fix, run the command the stop prints on the last log line (a continuation when a version was recorded, otherwise the same command in a new directory; for steps, `autosim iter --kb <kb>`); after exit 1, 23 or 24, the cause must be corrected and the run started again. Either way, relaunch only after a new launch summary and a new yes.
+- When an agent call runs out of time, the message names `AUTOSIM_AGENT_BUDGET_SECONDS` (default 660 s per call). Propose a value to the user (for example 1200 for long tasks) and set it only after the user agrees.
+- For step-by-step control, use `autosim init` and `autosim iter` (each `iter` needs the same approval).
 
-## 5. Present results
+## 6. Present results
 
 Read `runs/run-1/summary.md` and `runs/run-1/metrics.json` and report:
 - Best reported version, validation RMSE beside persistence, custom metrics, and explicit held-out test status (plus any skipped lower-scoring versions).

@@ -14,7 +14,7 @@
 
 import type { EvalClient } from "../eval/client.js";
 import type { Dataset } from "../protocol/records.js";
-import { classifyEvalFailure } from "./infraFailure.js";
+import { classifyControlFailure } from "./infraFailure.js";
 
 /** The two control rollouts, as ordinary `rollout`-contract Python, run automatically on every
  *  dataset. Both accept the optional static-fields 5th argument so a
@@ -130,10 +130,17 @@ export async function evaluateInBandControls(
         nScoredFields: opts.nScoredFields,
         ...(opts.selectionHorizon !== undefined ? { rolloutHorizon: opts.selectionHorizon } : {}),
       });
+      // A control the evaluator reports as not run for an infrastructure reason (the access code
+      // could not read the data): the same signal as a failed eval call.
+      const refused = !ev.ran && ev.message ? classifyControlFailure(ev.message) : null;
+      if (refused?.class === "infrastructure") {
+        process.stderr.write(`[controls] ${id} did not run for ${dataset.id} (INFRASTRUCTURE: ${refused.reason}): ${ev.message}\n`);
+        return { ...reading(ev), error: ev.message, infrastructure: true };
+      }
       return reading(ev);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const verdict = classifyEvalFailure(message);
+      const verdict = classifyControlFailure(message);
       // Still non-fatal HERE — a missing reference metric must never fail a run, and that policy is
       // unchanged. What changed is that the reason now travels out of this function instead of dying
       // in the log, so the caller can decide whether the run has any chance of producing anything.

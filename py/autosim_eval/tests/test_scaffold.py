@@ -41,7 +41,7 @@ def _data(tmp_path, name="traj.npz"):
 
 
 def _draft(tmp_path, **over):
-    d = {"schema": "autosim-problem/1", "id": "toy_shared", "fields": {"u": {"unit": "m/s"}},
+    d = {"schema": "autosim-problem/1", "id": "wave_shared", "fields": {"u": {"unit": "m/s"}},
          "scalars": {"k": {"unit": "1/s"}}, "dt": 0.1, "description": "A decaying field.",
          "windows": {"input": 2, "horizon": 4, "stride": 6},
          "split": {"rule": "trajectory", "seed": 0, "fractions": {"val": 0.25, "test": 0.25}}}
@@ -55,7 +55,7 @@ def test_check_only_writes_nothing(tmp_path):
     out = tmp_path / "app"
     report = scaffold.run(str(_data(tmp_path)), str(_draft(tmp_path)), str(out), check_only=True)
     assert report["status"] == "planned" and not out.exists()
-    assert str(out / "access" / "toy_shared.py") in report["files"]
+    assert str(out / "access" / "wave_shared.py") in report["files"]
 
 
 def test_check_restores_the_evaluator_environment(tmp_path):
@@ -85,7 +85,7 @@ def test_in_place_data_is_hash_checked(tmp_path):
     data = _data(tmp_path)
     out = tmp_path / "app"
     report = scaffold.run(str(data), str(_draft(tmp_path)), str(out), data_root=True)
-    assert report["status"] == "written" and not (out / "data" / "toy_shared" / "trajectories.npz").exists()
+    assert report["status"] == "written" and not (out / "data" / "wave_shared" / "trajectories.npz").exists()
     assert str(tmp_path) in (out / "__init__.py").read_text()  # the data directory is the declared data root
     z = dict(np.load(data))
     z["u"] = z["u"] + 1.0
@@ -99,8 +99,18 @@ def test_goal_file_is_written(tmp_path):
     out = tmp_path / "app"
     report = scaffold.run(str(_data(tmp_path)), str(draft), str(out))
     assert report["status"] == "written", report
-    goal = json.loads((out / "goals" / "toy_shared.json").read_text())
+    goal = json.loads((out / "goals" / "wave_shared.json").read_text())
     assert "source" not in goal and goal["schema"] == "autosim-goal/1" and goal["question"] == "q?"
+
+
+def test_the_default_metric_goes_into_the_metric_display_file(tmp_path):
+    out = tmp_path / "app"
+    report = scaffold.run(str(_data(tmp_path)), str(_draft(tmp_path, defaultMetric="valRmse")), str(out))
+    assert report["status"] == "written", report
+    assert json.loads((out / "metrics" / "wave_shared.json").read_text())["defaultMetric"] == "valRmse"
+    with pytest.raises(ScaffoldError, match=r"defaultMetric 'valTypo' must be one of \['valRmse', 'objectiveScore'\]"):
+        scaffold.plan(str(_data(tmp_path)), json.loads(_draft(tmp_path, defaultMetric="valTypo").read_text()),
+                      str(tmp_path / "other"))
 
 
 def test_a_directory_of_npz_files_is_concatenated(tmp_path):

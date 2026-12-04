@@ -16,7 +16,8 @@ facets under ``penalties``::
 
 Entries may also carry ``title`` (a short display name), ``aggregate`` and, in a
 problem draft, ``definition`` (the function's source or prose, ignored here). Top-level ``schema``,
-``primary`` and ``updated`` are ignored. Each metric without ``builtin`` names a function of ``<app dir>/metrics/<kind>.py``,
+``primary`` and ``updated`` are ignored; ``defaultMetric`` (the metric a viewer shows by default) is
+read by ``default_metric``. Each metric without ``builtin`` names a function of ``<app dir>/metrics/<kind>.py``,
 ``f(pred, truth, sample, profile) -> float``, called once per validation case with float64 arrays
 ``[steps, *spatial, field]``. The evaluator aggregates the per-case values (``mean`` by default) and
 reports them beside the hook's ``skill_metrics`` values. ``builtin`` entries describe metrics the
@@ -354,3 +355,81 @@ def check(problem: ProblemMetrics, functions: dict[str, Callable[..., Any]], pro
             "ok": bool(finite and ordered and slowest <= budget_seconds),
         }
     return report
+
+
+#: The fallback of `default_metric` and the key of the selection score in a version's metrics.
+DEFAULT_METRIC_FALLBACK = "valRmse"
+OBJECTIVE_KEY = "objectiveScore"
+
+
+def _goal_metric_names(app_dir: str, dataset_id: str) -> set[str]:
+    """Names of the goal metrics of a dataset in an application directory: the `metrics` list of
+    ``goals/<id>.json`` or ``goals/<id>/goal.json`` and the entries of ``goals/<id>/metrics/goal.json``.
+    Files that do not read are skipped (the run reports them when it prepares the goal)."""
+    import json  # noqa: PLC0415
+    import os  # noqa: PLC0415
+
+    names: set[str] = set()
+    goals = os.path.join(app_dir, "goals")
+    for path, key in ((os.path.join(goals, f"{dataset_id}.json"), "goal"),
+                      (os.path.join(goals, dataset_id, "goal.json"), "goal"),
+                      (os.path.join(goals, dataset_id, "metrics", "goal.json"), "metrics")):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if key == "goal":
+            names |= {n for n in data.get("metrics") or [] if isinstance(n, str)}
+        else:
+            names |= {m["name"] for m in data.get("metrics") or [] if isinstance(m, dict) and isinstance(m.get("name"), str)}
+    return names
+
+
+def _defines_objective(path: str) -> bool:
+    """Whether the metric module defines a top-level ``objective`` function, read without importing
+    it (False when the file is absent or does not parse; the check before the run reports that)."""
+    import ast  # noqa: PLC0415
+
+    try:
+        with open(path, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read(), filename=path)
+    except (OSError, SyntaxError, ValueError):
+        return False
+    return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "objective" for n in tree.body)
+
+
+def default_metric(app_dir: str, kind: str, dataset_id: str) -> dict[str, str]:
+    """The metric a viewer shows by default for a dataset, ``{"metric", "source"}``: the display
+    file's ``defaultMetric`` (source ``declared``), else ``objectiveScore`` when the metric module
+    defines ``objective(values)`` (source ``objective``), else ``valRmse`` (source ``valRmse``).
+    No prompt and no selection reads it. Raises ValueError when ``defaultMetric`` is not a string or
+    names no metric of the dataset (``valRmse``, ``objectiveScore``, a display key, a ``metrics``
+    entry, or a goal metric)."""
+    import json  # noqa: PLC0415
+    import os  # noqa: PLC0415
+
+    if not app_dir or not kind:
+        return {"metric": DEFAULT_METRIC_FALLBACK, "source": "valRmse"}
+    js = os.path.join(app_dir, "metrics", f"{kind}.json")
+    display: Any = {}
+    if os.path.exists(js):
+        with open(js, encoding="utf-8") as fh:
+            display = json.load(fh)
+    declared = display.get("defaultMetric") if isinstance(display, dict) else None
+    if declared is not None:
+        if not isinstance(declared, str):
+            raise ValueError(f"{js}: 'defaultMetric' is one metric name (got {declared!r})")
+        names = {DEFAULT_METRIC_FALLBACK, OBJECTIVE_KEY}
+        names |= {k for k in display.get("keys") or [] if isinstance(k, str)}
+        names |= {m["name"] for m in display.get("metrics") or [] if isinstance(m, dict) and isinstance(m.get("name"), str)}
+        names |= _goal_metric_names(app_dir, dataset_id)
+        if declared not in names:
+            raise ValueError(f"{js}: defaultMetric {declared!r} is not a metric of dataset {dataset_id} "
+                             f"(its metrics: {', '.join(sorted(names))}); name one of them, or remove defaultMetric")
+        return {"metric": declared, "source": "declared"}
+    if _defines_objective(os.path.join(app_dir, "metrics", f"{kind}.py")):
+        return {"metric": OBJECTIVE_KEY, "source": "objective"}
+    return {"metric": DEFAULT_METRIC_FALLBACK, "source": "valRmse"}

@@ -72,7 +72,8 @@ describe("RunBundle — auditable run artifacts", () => {
     expect(summary).toMatch(/^Result: completed\.$/m);
     expect(summary.indexOf("## ds1")).toBeLessThan(summary.indexOf("## Run"));
     expect(summary).toMatch(/^- iterations: 2 of 2 iterations$/m);
-    expect(summary).toContain(`- reported version: ${metrics.perDataset.ds1.bestSimulationId}`);
+    expect(metrics.perDataset.ds1.bestSimulationId).toBe("ds1-v1");
+    expect(summary).toContain("- reported version: V1 (`ds1-v1`)");
     expect(summary).toMatch(/^- val RMSE \S+ \(persistence \S+\), test RMSE .+$/m);
     expect(metrics.perDataset.ds1).toMatchObject({ testStatus: "not_run", testFitFallback: false });
     expect(summary).toMatch(/^- program: \[attempts\/[0-9a-f-]{36}\/candidate\.py\]\(attempts\/[0-9a-f-]{36}\/candidate\.py\)$/m);
@@ -117,7 +118,7 @@ describe("RunBundle — auditable run artifacts", () => {
     const kb = new KB(join(dir, "kb.sqlite"));
     kb.addDataset({ id: "d1", description: "wave" });
     const log = (over: Record<string, unknown>) => ({
-      iteration: 0, datasetId: "d1", agent: "a", simulationId: "d1-s001",
+      iteration: 0, datasetId: "d1", agent: "a", simulationId: "d1-v1",
       admitted: false, ran: true, tier: "none", valRmse: 0.1, superseded: [], analysisId: null,
       preflightRepairs: 0, message: "", ...over,
     } as unknown as Parameters<RunBundle["finalize"]>[0]["iterations"][number]);
@@ -163,9 +164,9 @@ describe("RunBundle — auditable run artifacts", () => {
       ({ attemptId: `00000000-0000-4000-8000-${String(++attempt).padStart(12, "0")}`,
         simulationId: id, language, candidateCode: code, iteration: 0 } as unknown as
         Parameters<RunBundle["appendTrace"]>[0]);
-    bundle.appendTrace(ev("ds-s001", "julia", "function rollout(w,s,dt,n)\n  w\nend"));
-    bundle.appendTrace(ev("ds-s002", "python", "def rollout(w,s,dt,n):\n    return w"));
-    bundle.appendTrace(ev("ds-s003", undefined, "def rollout(w,s,dt,n):\n    return w")); // default → py
+    bundle.appendTrace(ev("ds-v1", "julia", "function rollout(w,s,dt,n)\n  w\nend"));
+    bundle.appendTrace(ev("ds-v2", "python", "def rollout(w,s,dt,n):\n    return w"));
+    bundle.appendTrace(ev("ds-v3", undefined, "def rollout(w,s,dt,n):\n    return w")); // default → py
     const files = (n: number) => readdirSync(join(dir, "attempts", `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`));
     expect(files(1)).toContain("candidate.jl");   // julia lands as .jl, NOT .py
     expect(files(1)).not.toContain("candidate.py");
@@ -196,7 +197,7 @@ describe("RunBundle — auditable run artifacts", () => {
       failure: null,
     });
     bundle.appendTrace({
-      attemptId: id, simulationId: "d-s001", iteration: 1, language: "python",
+      attemptId: id, simulationId: "d-v1", iteration: 1, language: "python",
       candidateCode: "def rollout(w, s, dt, n):\n    return w\n",
       auxCalls: { selection: aux("selection"), summary: aux("summary") },
     } as unknown as Parameters<RunBundle["appendTrace"]>[0]);
@@ -231,7 +232,7 @@ describe("RunBundle — auditable run artifacts", () => {
       JSON.stringify({ ordinal: i, pad: "y".repeat(130) })).join("\n") + "\n";
     expect(rolloutLog.length).toBeGreaterThan(1_000_000);
     bundle.appendTrace({
-      attemptId: id, simulationId: "d-s001", iteration: 1, language: "python",
+      attemptId: id, simulationId: "d-v1", iteration: 1, language: "python",
       candidateCode: "def rollout(w, s, dt, n):\n    return w\n",
       auxCalls: {
         selection: {
@@ -265,7 +266,7 @@ describe("RunBundle — auditable run artifacts", () => {
     const wrapperAttempts = { rounds: 2, attempts: 3, served: 2, stalled: 1, timedOut: 0, rejected: 0,
       unverified: 0, outcomes: { stalled: 1, solution: 2 } };
     bundle.appendTrace({
-      attemptId: id, simulationId: "d-s001", iteration: 1, language: "python",
+      attemptId: id, simulationId: "d-v1", iteration: 1, language: "python",
       candidateCode: "def rollout(w, s, dt, n):\n    return w\n",
       auxCalls: {
         selection: {
@@ -312,7 +313,7 @@ describe("RunBundle — auditable run artifacts", () => {
     const wrapperAttempts = { rounds: 2, attempts: 4, served: 2, stalled: 1, timedOut: 0, rejected: 1,
       unverified: 0, outcomes: { no_candidate: 1, stalled: 1, solution: 2 } };
     bundle.appendTrace({
-      attemptId: id, simulationId: "d-s001", iteration: 0, language: "python",
+      attemptId: id, simulationId: "d-v1", iteration: 0, language: "python",
       candidateCode: "def rollout(w, s, dt, n):\n    return w\n",
       agentLog: "gen-round2-retry1-log", agentRolloutLog: "gen-round2-retry1-rollout",
       providerAttempts: [attempt(1, 2, "solution")], providerRounds, wrapperAttempts,
@@ -352,7 +353,7 @@ describe("RunBundle — auditable run artifacts", () => {
     const bundle = new RunBundle(join(dir, "kb.sqlite"));
     const id = "77777777-7777-4777-8777-777777777777";
     bundle.appendTrace({
-      attemptId: id, simulationId: "d-s001", iteration: 0, language: "python", candidateCode: "x",
+      attemptId: id, simulationId: "d-v1", iteration: 0, language: "python", candidateCode: "x",
       providerAttempts: [{ retry: 1, provider: "codex", accountNamespace: "unknown", manifestStatus: "missing",
         log: "only-log" }],
     } as unknown as Parameters<RunBundle["appendTrace"]>[0]);
@@ -371,7 +372,7 @@ describe("RunBundle — auditable run artifacts", () => {
     const bundle = new RunBundle(join(dir, "kb.sqlite"));
     const id = "44444444-4444-4444-8444-444444444444";
     bundle.appendTrace({
-      attemptId: id, simulationId: "d-s001", iteration: 1, language: "python", candidateCode: "x",
+      attemptId: id, simulationId: "d-v1", iteration: 1, language: "python", candidateCode: "x",
       auxCalls: {
         selection: {
           prompt: "P", reply: null, replySource: "none", agentLog: null, repairPrompt: null,
@@ -393,7 +394,7 @@ describe("RunBundle — auditable run artifacts", () => {
     const dir = mkdtempSync(join(tmpdir(), "autosim-bundle-attempts-"));
     const bundle = new RunBundle(join(dir, "kb.sqlite"));
     const base = (attemptId: string, code: string, admitted: boolean) => ({
-      attemptId, simulationId: "d-s001", iteration: 1, language: "python", candidateCode: code,
+      attemptId, simulationId: "d-v1", iteration: 1, language: "python", candidateCode: code,
       prompt: `prompt ${attemptId}`, promptProvenance: {
         sha256: sha256(`prompt ${attemptId}`), bytes: Buffer.byteLength(`prompt ${attemptId}`),
         providerPrefixSha256: sha256("prefix"), providerPrefixBytes: 6,
@@ -431,14 +432,14 @@ describe("RunBundle — auditable run artifacts", () => {
     );
     const attemptId = "44444444-4444-4444-8444-444444444444";
     bundle.appendTrace({
-      attemptId, simulationId: "d-s001", iteration: 0, language: "python", candidateCode: "pass",
+      attemptId, simulationId: "d-v1", iteration: 0, language: "python", candidateCode: "pass",
       observationArtifact: {
         name: "dataset_observation.png", mediaType: "image/png", sha256: sha256(png),
         bytes: png.length, width: 1, height: 1, dataBase64: png.toString("base64"),
       },
       residualArtifact: {
         name: "candidate_residual.png", mediaType: "image/png", sha256: sha256(png),
-        bytes: png.length, width: 1, height: 1, sourceSimulationId: "d-s000",
+        bytes: png.length, width: 1, height: 1, sourceSimulationId: "d-v0",
         toolVersion: "candidate-residual-visual/2", dataBase64: png.toString("base64"),
       },
     } as unknown as Parameters<RunBundle["appendTrace"]>[0]);
@@ -451,7 +452,7 @@ describe("RunBundle — auditable run artifacts", () => {
     expect(trace.observationArtifact).toMatchObject({ sha256: sha256(png), bytes: png.length });
     expect(trace.observationArtifact).not.toHaveProperty("dataBase64");
     expect(trace.residualArtifact).toMatchObject({
-      sha256: sha256(png), bytes: png.length, sourceSimulationId: "d-s000",
+      sha256: sha256(png), bytes: png.length, sourceSimulationId: "d-v0",
     });
     expect(trace.residualArtifact).not.toHaveProperty("dataBase64");
   });
@@ -459,7 +460,7 @@ describe("RunBundle — auditable run artifacts", () => {
   it("fails loudly on an attempt-id collision instead of overwriting evidence", () => {
     const dir = mkdtempSync(join(tmpdir(), "autosim-bundle-collision-"));
     const bundle = new RunBundle(join(dir, "kb.sqlite"));
-    const event = { attemptId: "33333333-3333-4333-8333-333333333333", simulationId: "d-s001",
+    const event = { attemptId: "33333333-3333-4333-8333-333333333333", simulationId: "d-v1",
       iteration: 0, candidateCode: "one" } as unknown as Parameters<RunBundle["appendTrace"]>[0];
     bundle.appendTrace(event);
     expect(() => bundle.appendTrace({ ...event, candidateCode: "two" }))
@@ -480,7 +481,7 @@ describe("RunBundle — auditable run artifacts", () => {
     const bundle = new RunBundle(join(dir, "kb.sqlite"));
     const attemptId = "44444444-4444-4444-8444-444444444444";
     const event = {
-      attemptId, simulationId: "d-s001", iteration: 0, candidateCode: "candidate",
+      attemptId, simulationId: "d-v1", iteration: 0, candidateCode: "candidate",
       providerAttempts: [{ retry: 1, provider: "codex", log: Symbol("unwritable") }],
     } as unknown as Parameters<RunBundle["appendTrace"]>[0];
     expect(() => bundle.appendTrace(event)).toThrowError(BundleWriteError);
@@ -496,7 +497,7 @@ describe("RunBundle — auditable run artifacts", () => {
       faultInjection: (point) => { if (point === "after_attempt_commit") throw new Error("simulated crash"); },
     });
     const event: Parameters<RunBundle["appendTrace"]>[0] = {
-      attemptId, simulationId: "d-s001", iteration: 3, candidateCode: "candidate",
+      attemptId, simulationId: "d-v1", iteration: 3, candidateCode: "candidate",
     } as unknown as Parameters<RunBundle["appendTrace"]>[0];
     expect(() => bundle.appendTrace(event)).toThrow(/simulated crash/);
     expect(existsSync(join(dir, "attempts", attemptId, "event.json"))).toBe(true);
@@ -515,7 +516,7 @@ describe("RunBundle — auditable run artifacts", () => {
     const bundle = new RunBundle(kbPath);
     const attemptId = "77777777-7777-4777-8777-777777777777";
     bundle.appendTrace({
-      attemptId, simulationId: "d-s001", iteration: 0, candidateCode: "candidate",
+      attemptId, simulationId: "d-v1", iteration: 0, candidateCode: "candidate",
       tokens: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
       providerAttempts: [
         { retry: 1, provider: "codex", tokens: { inputTokens: 10, cachedInputTokens: 4,
@@ -525,7 +526,7 @@ describe("RunBundle — auditable run artifacts", () => {
       ],
     } as unknown as Parameters<RunBundle["appendTrace"]>[0]);
     bundle.finalize({ runId: "r", admitted: 0, rejected: 1, iterations: [{
-      iteration: 0, datasetId: "d", agent: "a", simulationId: "d-s001",
+      iteration: 0, datasetId: "d", agent: "a", simulationId: "d-v1",
       admitted: false, ran: false, tier: "none", valRmse: null, superseded: [], analysisId: null,
       message: "rejected",
     }] }, kb);
@@ -551,12 +552,12 @@ describe("RunBundle — auditable run artifacts", () => {
       preflightRepairs: 1,
       iterations: [
         {
-          iteration: 0, datasetId: "d", agent: "a", simulationId: "d-s001",
+          iteration: 0, datasetId: "d", agent: "a", simulationId: "d-v1",
           admitted: false, ran: false, tier: "none", valRmse: null, superseded: [],
           analysisId: null, preflightRepairs: 1, message: "repaired then rejected",
         },
         {
-          iteration: 1, datasetId: "d", agent: "a", simulationId: "d-s001",
+          iteration: 1, datasetId: "d", agent: "a", simulationId: "d-v1",
           admitted: true, ran: true, tier: "execution", valRmse: 1, superseded: [],
           analysisId: "d-a001", preflightRepairs: 0, message: "admitted",
         },

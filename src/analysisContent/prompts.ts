@@ -1,6 +1,7 @@
 // Prompts of the two analysis-content calls: the math-to-code mapping of one program version (with
-// its significant parameters), and the text of the discoveries of the run so far. Each prompt is
-// self-contained: the agent reads only what it is given and writes one reply file.
+// its significant parameters), and the text of the discoveries of the run so far followed by a
+// plain-language summary of the search. Each prompt is self-contained: the agent reads only what it
+// is given and writes one reply file.
 //
 // The blocks of the mapping prompt (problem, parent mapping, fit record, reply format and rules) are
 // shared with the write-up call of an admitted attempt (`writeupMappingLines`), which asks for the
@@ -151,7 +152,8 @@ export const WRITEUP_MAPPING_HEADING = "### MATH-TO-CODE MAPPING";
 /** What the write-up call of an admitted attempt is given to write the version's mapping in its
  *  reply. */
 export interface WriteupMappingTask {
-  /** The version's label as the separate mapping call names it (`s004` on a run with one dataset).
+  /** The version's label as the separate mapping call names it (`V4`; `<dataset> V4` on a run with
+   *  several datasets).
    *  Read by the stub write-up only; the prompt names the version by its id. */
   versionLabel: string;
   language: string;
@@ -296,12 +298,19 @@ function discoveriesFactLines(input: DiscoveriesInput, problem = true): string[]
 
 const DISCOVERIES_ORDER = [
   "1. The best version, its score, and what distinguishes it from its parent.",
-  "2. The changes that moved the score, with the values before and after (a short list).",
+  "2. The changes that moved the score, each against its parent, with the parent's value and the new value (a short list).",
   "3. What was tried without improvement: rejected attempts, and versions that scored worse than their parent.",
   "4. Limits.",
 ];
 
-const DISCOVERIES_RULES = "Rules: every statement names the version ids it rests on, written as in the table (for example `s004`), in bold. Copy numbers from the table with three significant digits. State only what the table, the recorded changes and the equations support; do not explain why a change worked unless a recorded text says so. No code blocks, no file paths, no provider names. Plain technical English.";
+const DISCOVERIES_RULES = "Rules: every statement names the version ids it rests on, written as in the table (for example `V4`), in bold. Compare a version only with its parent. Copy numbers from the table with three significant digits. State only what the table, the recorded changes and the equations support; do not explain why a change worked unless a recorded text says so. No code blocks, no file paths, no provider names. Plain technical English.";
+
+/** The heading of the plain summary section, in the write-up reply and in the reply of the
+ *  separate discoveries call. */
+export const PLAIN_SUMMARY_HEADING = "### PLAIN SUMMARY OF THE SEARCH";
+
+/** What the plain summary is, after its heading has been named. */
+const PLAIN_SUMMARY_TASK = "then one paragraph of 60 to 120 words for a reader who is not a specialist: what the search looks for, in the words of the problem, and what it has found so far. Plain sentences only: no mathematics, no numbers, no variable or parameter names, no version names, no Markdown and no list.";
 
 export function buildDiscoveriesPrompt(input: DiscoveriesInput): string {
   const rewritten = input.schedule === "best-change"
@@ -320,6 +329,8 @@ export function buildDiscoveriesPrompt(input: DiscoveriesInput): string {
     ...DISCOVERIES_ORDER,
     "",
     DISCOVERIES_RULES,
+    "",
+    `After this text, in the same file: the heading \`${PLAIN_SUMMARY_HEADING}\`, ${PLAIN_SUMMARY_TASK}`,
   ].join("\n");
 }
 
@@ -330,7 +341,7 @@ export const DISCOVERIES_FILE_HEADING = "### What the run found";
 
 /** The discoveries part of a merged write-up prompt (when the text is due): the facts of the run
  *  including this attempt, then the reply section `### DISCOVERIES OF THE RUN` with the order and
- *  rules of the separate discoveries call. */
+ *  rules of the separate discoveries call, and the reply section `### PLAIN SUMMARY OF THE SEARCH`. */
 export function writeupDiscoveriesLines(input: DiscoveriesInput): string[] {
   return [
     "## Discoveries of the run so far",
@@ -346,6 +357,10 @@ export function writeupDiscoveriesLines(input: DiscoveriesInput): string[] {
     ...DISCOVERIES_ORDER,
     "",
     DISCOVERIES_RULES,
+    "",
+    PLAIN_SUMMARY_HEADING,
+    "",
+    `Write this section last: the heading \`${PLAIN_SUMMARY_HEADING}\`, ${PLAIN_SUMMARY_TASK}`,
     "",
   ];
 }

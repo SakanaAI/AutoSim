@@ -153,7 +153,9 @@ def test_seed_carries_application_text_references_and_provenance(tmp_path):
     assert prov["name"] == "fixture" and prov["datasets"] == ["fixture_ds"]
     assert prov["dataRoots"] == [str(tmp_path / "data")]
     assert prov["datasetRoots"] == {"fixture_ds": str(tmp_path / "data" / "fixture_ds")}
-    assert set(prov) == {"name", "dir", "datasets", "dataRoots", "datasetRoots", "displayNames"}
+    # The fixture's metric module defines objective(values): viewers show the selection score first.
+    assert prov["defaultMetrics"] == {"fixture_ds": {"metric": "objectiveScore", "source": "objective"}}
+    assert set(prov) == {"name", "dir", "datasets", "dataRoots", "datasetRoots", "displayNames", "defaultMetrics"}
 
 
 def test_references_follow_the_run_language(tmp_path, registry):

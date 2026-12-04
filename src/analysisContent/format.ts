@@ -5,6 +5,7 @@
 //   analysis-content/mappings/<version id>.json   schema autosim.math-code-mapping/v1
 //   analysis-content/parameters.json              schema autosim.parameter-tracking/v1
 //   analysis-content/discoveries.md               Markdown, at most about 250 words
+//   analysis-content/plain-summary.md             one paragraph of plain text, about 100 words
 //   analysis-content/provenance.json              schema autosim.analysis-content-provenance/v1
 //
 // `checkMapping` holds the notebook reader's own checks (ranges inside the source, entries with
@@ -17,6 +18,8 @@ export const CONTENT_DIR = "analysis-content";
 export const MAPPINGS_DIR = "mappings";
 export const TRACKING_FILE = "parameters.json";
 export const DISCOVERIES_FILE = "discoveries.md";
+/** One paragraph of plain text about the search, written in the same call as `discoveries.md`. */
+export const PLAIN_SUMMARY_FILE = "plain-summary.md";
 export const PROVENANCE_FILE = "provenance.json";
 /** One line per generation call: kind, version, outcome, tokens, duration. */
 export const CALLS_FILE = "calls.jsonl";
@@ -49,6 +52,10 @@ export type Category = typeof CATEGORIES[number];
 /** Word limit of the discoveries text: the format asks for 150 to 250 words; a reply up to this
  *  bound is accepted, a longer one is repaired once and otherwise not written. */
 export const DISCOVERIES_MAX_WORDS = 300;
+/** Word bounds of the plain summary: the format asks for 60 to 120 words; a reply inside these
+ *  bounds is accepted. */
+export const PLAIN_SUMMARY_MIN_WORDS = 30;
+export const PLAIN_SUMMARY_MAX_WORDS = 160;
 /** Upper bound on entries of one mapping (the instructions ask for 4 to 10). */
 export const MAPPING_MAX_ENTRIES = 16;
 
@@ -290,4 +297,23 @@ export function checkStoredMapping(data: unknown, source: string): string[] {
 /** Words of a Markdown text, counted as whitespace-separated tokens outside Markdown markers. */
 export function wordCount(markdown: string): number {
   return markdown.replace(/[#*_`>|-]+/g, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+}
+
+/** Problems of a plain summary; empty when it can be written. The text is one paragraph of plain
+ *  words for a reader who is not a specialist: no heading, list or table, no digit (so no number
+ *  and no version name such as `V3`), and none of the characters that mathematics, code or Markdown
+ *  emphasis need. Variable names are not detected beyond those characters. */
+export function checkPlainSummary(text: string): string[] {
+  const body = text.trim();
+  if (!body) return ["the plain summary is empty"];
+  const problems: string[] = [];
+  if (/\n[ \t]*\n/.test(body)) problems.push("the plain summary has more than one paragraph; write one paragraph");
+  if (/^[ \t]*(?:#|[-*+>|]\s|\d+[.)]\s)/m.test(body)) problems.push("the plain summary holds a heading, a list or a table; write one paragraph of sentences");
+  if (/\d/.test(body)) problems.push("the plain summary holds digits; write no numbers and no version names");
+  const symbols = [...new Set(body.match(/[$\\`^_{}=*#|]/g) ?? [])];
+  if (symbols.length) problems.push(`the plain summary holds the characters ${symbols.join(" ")}; write no mathematics, code, variable names or Markdown`);
+  const words = wordCount(body);
+  if (words < PLAIN_SUMMARY_MIN_WORDS) problems.push(`the plain summary has ${words} words; write 60 to 120`);
+  if (words > PLAIN_SUMMARY_MAX_WORDS) problems.push(`the plain summary has ${words} words; write at most 120`);
+  return problems;
 }

@@ -836,6 +836,24 @@ def app_metric_definitions(app) -> dict:
     return out
 
 
+def app_default_metrics(app) -> dict:
+    """The metric a viewer shows by default for each dataset of an application, keyed by dataset id:
+    ``{"metric", "source"}`` (`autosim_eval/problem_metrics.py` `default_metric`). Recorded in the
+    seed's application provenance; no prompt reads it. Datasets that fall back to ``valRmse`` are
+    left out, so the seed of an application without metric files is unchanged. Raises ValueError for
+    a `defaultMetric` that names no metric of its dataset."""
+    import dataset_registry  # noqa: PLC0415 - the live registry (tests swap it)
+    from autosim_eval import problem_metrics  # noqa: PLC0415
+
+    out = {}
+    for pid in app.datasets:
+        kind = getattr(dataset_registry.BUILTIN.get(pid), "metric_kind", "")
+        resolved = problem_metrics.default_metric(app.dir, kind, pid)
+        if resolved["source"] != "valRmse":
+            out[pid] = resolved
+    return out
+
+
 def main() -> int:
     datasets = [
         {
@@ -904,6 +922,9 @@ def main() -> int:
             definitions = app_metric_definitions(app)
             if definitions:
                 prov["metricDefinitions"] = definitions
+            defaults = app_default_metrics(app)
+            if defaults:
+                prov["defaultMetrics"] = defaults
     json.dump(out, sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 0

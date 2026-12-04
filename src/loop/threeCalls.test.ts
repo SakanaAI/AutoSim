@@ -139,7 +139,7 @@ describe("call 1's parent choice is what call 2 builds on", () => {
     await runDiscovery({ kb, evalClient: new StubEvalClient(), method: h.method, selector: h.selector, summarizer: h.summarizer },
       agentRun({ iterations: 3 }));
 
-    // By iteration 2 there are two admitted nodes; the selector picked d-s001 explicitly below.
+    // By iteration 2 there are two admitted nodes; the selector picked d-v1 explicitly below.
     const ids = kb.listSimulations({ datasetId: "d" }).map((s) => s.id);
     expect(ids.length).toBeGreaterThanOrEqual(3);
     // Every generation call after the first was given a parent — the one selection returned.
@@ -155,7 +155,7 @@ describe("call 1's parent choice is what call 2 builds on", () => {
     const kb = new KB(":memory:");
     kb.addDataset({ id: "d" });
     const h = harness();
-    h.selector.parentId = "d-s001";
+    h.selector.parentId = "d-v1";
     const improving: EvalClient = {
       calls: 0,
       async evaluate() {
@@ -168,9 +168,9 @@ describe("call 1's parent choice is what call 2 builds on", () => {
       agentRun({ iterations: 4 }));
 
     const parents = h.generation.slice(1).map((c) => c.bestSimulation?.id ?? null);
-    expect(parents.every((p) => p === "d-s001")).toBe(true);
+    expect(parents.every((p) => p === "d-v1")).toBe(true);
     // …and the KB really did hold better candidates it could have picked instead.
-    expect(kb.bestSimulation("d")!.id).not.toBe("d-s001");
+    expect(kb.bestSimulation("d")!.id).not.toBe("d-v1");
     kb.close();
   });
 
@@ -178,16 +178,16 @@ describe("call 1's parent choice is what call 2 builds on", () => {
     const kb = new KB(":memory:");
     kb.addDataset({ id: "d" });
     const h = harness();
-    h.selector.parentId = "d-s999"; // never existed
+    h.selector.parentId = "d-v999"; // never existed
     await runDiscovery({ kb, evalClient: new StubEvalClient(), method: h.method, selector: h.selector, summarizer: h.summarizer },
       agentRun({ iterations: 2 }));
     // The invented id reaches neither the generation call nor the lineage table…
-    expect(h.generation.some((c) => c.bestSimulation?.id === "d-s999")).toBe(false);
-    expect(kb.parentsOf("d-s002")).not.toContain("d-s999");
+    expect(h.generation.some((c) => c.bestSimulation?.id === "d-v999")).toBe(false);
+    expect(kb.parentsOf("d-v2")).not.toContain("d-v999");
     // …but refusing it costs the iteration its ANALYSIS, not its lineage: an unusable answer from
     // call 1 degrades to the parent the loop would have used without a selection call at all.
-    expect(h.generation[1]!.bestSimulation?.id).toBe("d-s001");
-    expect(kb.parentsOf("d-s002")).toEqual(["d-s001"]);
+    expect(h.generation[1]!.bestSimulation?.id).toBe("d-v1");
+    expect(kb.parentsOf("d-v2")).toEqual(["d-v1"]);
     kb.close();
   });
 
@@ -218,7 +218,7 @@ describe("call 1 curates the KB, through the framework", () => {
     const entries = kb.listJournal({ datasetId: "d" });
     expect(entries.map((e) => [e.kind, e.datasetIteration, e.text])).toEqual([["selection", 1, "the journal entry"]]);
     expect(entries[0]!.description).toBe("an inferred statement of the problem");
-    expect(entries[0]!.parentId).toBe("d-s001");
+    expect(entries[0]!.parentId).toBe("d-v1");
     kb.close();
   });
 
@@ -445,11 +445,11 @@ describe("selection is ADVISORY: only modification is crucial", () => {
       expect(h.generation).toHaveLength(2);
       expect(kb.listSimulations({ datasetId: "d" })).toHaveLength(2);
       // …on the parent the loop would have used with no selection call at all.
-      expect(h.generation[1]!.bestSimulation?.id).toBe("d-s001");
+      expect(h.generation[1]!.bestSimulation?.id).toBe("d-v1");
       expect(h.generation[1]!.stepMode).toBe("build");
-      expect(kb.parentsOf("d-s002")).toEqual(["d-s001"]);
+      expect(kb.parentsOf("d-v2")).toEqual(["d-v1"]);
       // …and the degradation is on the record, not silent.
-      expect(events[1]!.selection?.fallback).toEqual({ reason: "call_failed", parentId: "d-s001" });
+      expect(events[1]!.selection?.fallback).toEqual({ reason: "call_failed", parentId: "d-v1" });
       kb.close();
     });
 
@@ -457,8 +457,8 @@ describe("selection is ADVISORY: only modification is crucial", () => {
     // Guard the guard — an implementation that always fell back would satisfy every assertion above.
     const { kb, h, events } = await runWith(harness().selector);
     expect(events[1]!.selection?.fallback).toBeUndefined();
-    expect(events[1]!.selection?.parentId).toBe("d-s001");
-    expect(h.generation[1]!.bestSimulation?.id).toBe("d-s001");
+    expect(events[1]!.selection?.parentId).toBe("d-v1");
+    expect(h.generation[1]!.bestSimulation?.id).toBe("d-v1");
     kb.close();
   });
 
@@ -473,7 +473,7 @@ describe("selection is ADVISORY: only modification is crucial", () => {
     expect(silent.events[1]!.selection?.fallback?.reason).toBe("no_parent_proposed");
     silent.kb.close();
 
-    const invented = await runWith(failingSelector(null, "d-s999"));
+    const invented = await runWith(failingSelector(null, "d-v999"));
     expect(invented.events[1]!.selection?.fallback?.reason).toBe("parent_not_selectable");
     invented.kb.close();
   });
@@ -543,7 +543,7 @@ describe("selection is ADVISORY: only modification is crucial", () => {
     const declaring: AnalysisMethod = {
       name: "declaring",
       async run(ctx) {
-        const code = `# PARENT: d-s001\n# OPERATOR: tune\n${CODE}`;
+        const code = `# PARENT: d-v1\n# OPERATOR: tune\n${CODE}`;
         return {
           candidate: { runCode: code, language: "python", tags: ["agent"], notes: "n" },
           comparedSimulationIds: [], findings: "f", parents: [], 
@@ -557,7 +557,7 @@ describe("selection is ADVISORY: only modification is crucial", () => {
       { kb, evalClient: new StubEvalClient(), method: declaring, selector: h.selector, summarizer: h.summarizer },
       agentRun({ iterations: 4 }),
     );
-    expect(kb.parentsOf("d-s004")).toEqual(["d-s001"]);
+    expect(kb.parentsOf("d-v4")).toEqual(["d-v1"]);
     kb.close();
   });
 
@@ -571,7 +571,7 @@ describe("selection is ADVISORY: only modification is crucial", () => {
       name: "inventing",
       async run() {
         return {
-          candidate: { runCode: `# PARENT: d-s999\n${CODE}`, language: "python", tags: ["agent"], notes: "n" },
+          candidate: { runCode: `# PARENT: d-v999\n${CODE}`, language: "python", tags: ["agent"], notes: "n" },
           comparedSimulationIds: [], findings: "f", parents: [], 
         } satisfies AnalysisResult;
       },
@@ -580,7 +580,7 @@ describe("selection is ADVISORY: only modification is crucial", () => {
       { kb, evalClient: new StubEvalClient(), method: inventing, selector: h.selector, summarizer: h.summarizer },
       agentRun({ iterations: 3 }),
     );
-    expect(kb.parentsOf("d-s003")).toEqual(["d-s002"]); // selection's pick, not the invented id
+    expect(kb.parentsOf("d-v3")).toEqual(["d-v2"]); // selection's pick, not the invented id
     kb.close();
   });
 });
@@ -608,7 +608,7 @@ describe("the trace attributes each call separately", () => {
     // iteration 1 carries all three.
     expect(second.auxCalls?.selection?.prompt).toBe("SELECTION PROMPT");
     expect(second.timingMs.selection).toBeGreaterThanOrEqual(0);
-    expect(second.selection?.parentId).toBe("d-s001");
+    expect(second.selection?.parentId).toBe("d-v1");
     expect(second.selection?.wroteDescription).toBe(true);
     expect(second.selection?.wroteJournal).toBe(true);
     kb.close();
@@ -667,7 +667,7 @@ describe("the development log reaches the MODIFICATION call, not only the select
     );
     // iteration 1 runs the selection call, which rewrites the log; the generation call that follows
     // it in the SAME iteration must see the new text.
-    expect(h.generation[1]!.datasetNotes).toContain("selection, parent d-s001] REWRITTEN BY CALL ONE");
+    expect(h.generation[1]!.datasetNotes).toContain("selection, parent d-v1] REWRITTEN BY CALL ONE");
     kb.close();
   });
 

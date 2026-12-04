@@ -3,14 +3,12 @@
 `autosim run` executes an entire search in one process. Use `autosim init` and `autosim iter` when you want to drive a search one iteration per process (for example from a notebook or a job script), keeping all state in `kb.sqlite`.
 
 ```sh
-# Copy and stage the toy example
-autosim example copy template
-eval "$(autosim setup --show)"
-"$AUTOSIM_EVAL_PYTHON" template/autosim/tools/stage_toy.py template/autosim/data
+# Copy and stage the damped-wave example
+autosim example copy template --stage
 
 # Prepare once, then step one iteration at a time
 mkdir -p runs/r1
-autosim init --kb runs/r1/kb.sqlite --app template/autosim --datasets app_template_toy --iterations 3
+autosim init --kb runs/r1/kb.sqlite --app template/autosim --datasets damped_wave --iterations 3
 autosim iter --kb runs/r1/kb.sqlite     # iteration 1
 autosim iter --kb runs/r1/kb.sqlite     # iteration 2
 autosim iter --kb runs/r1/kb.sqlite     # iteration 3 + held-out test
@@ -31,7 +29,7 @@ Each `iter` call uses the run's coding agent ([coding-agents.md](coding-agents.m
 
 `autosim init --kb <dir>/kb.sqlite [options]` accepts every option of `autosim run` ([run-options.md](run-options.md)):
 
-1. Refuses a directory that already holds a run.
+1. Refuses a directory that already holds a run, or a KB without `run.json` left by a start that did not finish. A start that fails before `run.json` removes the files it wrote.
 2. Creates and seeds `kb.sqlite`, writes `run.json`, and checks scientific goal metrics if present.
 3. Evaluates the first dataset's two baseline controls (persistence and homogenizer) as a startup health check.
 4. Saves the run configuration and cursor into `kb_meta` without running any iterations.
@@ -54,7 +52,7 @@ Score a single standalone program on the validation split without modifying any 
 
 ```sh
 autosim evaluate --kb runs/r1/kb.sqlite --program simulation.py
-autosim evaluate --app template/autosim --datasets app_template_toy --program template/autosim/tools/reference_toy.py
+autosim evaluate --app template/autosim --datasets damped_wave --program template/autosim/tools/reference_damped_wave.py
 ```
 
 - Reads the problem from `--kb` (including goal metrics if the run has a goal) or from `--app`/`--datasets`/`--seed` (selecting `--dataset <id>`, default first).
@@ -66,10 +64,12 @@ autosim evaluate --app template/autosim --datasets app_template_toy --program te
 | Code | `init` | `iter` |
 |---|---|---|
 | `0` | Run prepared | One iteration completed |
+| `1` | Application code failed its check (nothing written) | |
 | `3` | | Run already complete; nothing written |
 | `23` | Baseline controls or metric worker preflight failed | Infrastructure failure |
 | `24` | | Stalled search (5 consecutive identical rejections) |
 | `25` | | Two consecutive iterations with a failed agent or metric-worker call |
+| `26` | | Agent failure: authentication refused, agent CLI missing or crashing |
 | `75` | | Provider usage-limit refusal |
 
 Any other non-zero exit code indicates a CLI or state error (message on stderr). `autosim evaluate` exits `0` (scored) or `4` (not scored).
@@ -88,11 +88,19 @@ Detected when the adapter exits `75` with `AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT <U
 
 - The interrupted iteration is rolled back (no attempt, simulation, or journal entry recorded).
 - `metrics.json` records `status: "providerUsageLimit"` and `stopped` metadata; `call_usage.jsonl` records `limitRefusal`.
-- The log ends with the continuation command: `autosim iter --kb <kb>` for step runs, or `autosim run ... --previous-kb <kb>` with a new `--kb`.
+- The log ends with the command to type next: `autosim iter --kb <kb>` for step runs. For `autosim run`, the same command with `--previous-kb <kb>` and a new `--kb` when the run recorded a version of its datasets, else the same command with a new `--kb` (a continuation from a KB without a version is refused).
+
+### Agent failure (exit `26`)
+
+Detected when the adapter exits `77` with `AUTOSIM_INTERNAL_AGENT_AUTH_FAILED <UTC> <message>` (the provider refused the agent's credentials), when the agent CLI cannot be executed, or when it exits with an error on every attempt of a call (`src/agents/failure.ts`).
+
+- The run stops at that call: no repair round, no write-up call, no next iteration. The interrupted iteration is rolled back, as for a usage limit.
+- stderr names the call, the provider's message and the fix (for example `claude auth login`); `metrics.json` records `status: "agentFailure"` and `error`.
+- The log ends with the command to type next, as for a usage limit.
 
 ### Consecutive failed calls (exit `25`)
 
 Triggers when two consecutive iterations have a failed generation, selection, write-up, or sandboxed metric-worker call (an evaluated candidate that fails admission is a valid result and resets the counter).
 
 - Failed iterations remain recorded in `trace.jsonl` (`failedCalls`), `agent_call_failures.jsonl`, and (for selection/write-up) `attempts/<id>/agent_call_<call>.json` (exit status, duration, redacted 8,000-character stdout/stderr tails).
-- `metrics.json` records `status: "failedAgentCalls"` and `stopped`; the final log line prints the continuation command.
+- `metrics.json` records `status: "failedAgentCalls"` and `stopped`; the final log line prints the command to type next, as for a usage limit.

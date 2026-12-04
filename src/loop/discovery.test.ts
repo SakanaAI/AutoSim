@@ -233,7 +233,7 @@ describe("runIteration", () => {
     const realParent = first.simulationId;
     // The method returns two declarations, including a ghost. Neither may override the selection
     // call's choice; they remain trace-only audit input.
-    const ghost = "d1-s999";
+    const ghost = "d1-v999";
     const declaringMethod: AnalysisMethod = {
       name: "declarer",
       async run() {
@@ -314,7 +314,7 @@ describe("runIteration", () => {
     expect(log.admitted).toBe(false);
     expect(kb.listSimulations({ datasetId: "d1" })).toHaveLength(0);
     expect(kb.listAnalyses({ datasetId: "d1" })).toHaveLength(0);
-    expect(kb.getDataset("d1")?.deadEnds[0]).toContain("rejected d1-s001");
+    expect(kb.getDataset("d1")?.deadEnds[0]).toContain("rejected d1-v1");
   });
 
   it("does not crash when the eval client throws (e.g. data-plane timeout)", async () => {

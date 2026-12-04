@@ -55,19 +55,19 @@ describe("per-metric bests surfaced as reference points", () => {
     const bests = traces[0]!.context.surfaced.metricBests!;
     const rmseBest = bests.find((b) => b.metric === "valRmse")!;
     const ampBest = bests.find((b) => b.metric === "valStructuralAmplification")!;
-    expect(rmseBest.simulationId).toBe("d1-s001");
+    expect(rmseBest.simulationId).toBe("d1-v1");
     expect(rmseBest.value).toBe(0.05);
-    expect(ampBest.simulationId).toBe("d1-s002");
+    expect(ampBest.simulationId).toBe("d1-v2");
   });
 
   it("renders the bests as reference points, never as a target", () => {
     const prompt = buildAgentPromptDetailed({
       datasetId: "d1", description: "waves", agent: "a", iteration: 2, 
       bestSimulation: null, relatedSimulations: [], crossDatasetSimulations: [], deadEnds: [], discovered: [],
-      metricBests: [{ metric: "valRmse", label: "lowest val RMSE", simulationId: "d1-s001", value: 0.05 }],
+      metricBests: [{ metric: "valRmse", label: "lowest val RMSE", simulationId: "d1-v1", value: 0.05 }],
     }).text;
     expect(prompt).toContain("Best-so-far per metric");
-    expect(prompt).toContain("d1-s001");
+    expect(prompt).toContain("d1-v1");
     expect(prompt).toContain("NOT a target");
   });
 });
@@ -82,8 +82,8 @@ describe("related sims refresh", () => {
     await seed(kb, { evalClient: evalOf(0.05), method: new DeclaringAnalysis() }, 0.05,
       { emitTrace: (e: TraceEvent) => traces.push(e) });
     const related = traces[0]!.context.surfaced.relatedSimulationIds;
-    // The freshest node (d1-s008, the 8th admitted) must be reachable — the frozen list never showed it.
-    expect(related).toContain("d1-s008");
+    // The freshest node (d1-v8, the 8th admitted) must be reachable — the frozen list never showed it.
+    expect(related).toContain("d1-v8");
   });
 
 });

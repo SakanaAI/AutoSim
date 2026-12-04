@@ -18,7 +18,9 @@ def test_frame_is_1280_wide_with_an_even_pixel_height():
         assert abs(px - round(px)) < 1e-6 and round(px) % 2 == 0
 
 
-def test_readout_names_the_simulation_number_and_never_the_dataset():
-    assert A.simulation_caption("invented_a-s011", 5) == "Simulation 11 · t = 5"
-    assert A.simulation_caption("shear_ds-s022", 32) == "Simulation 22 · t = 32"
-    assert "invented_a" not in A.simulation_caption("invented_a", 1)
+def test_readout_names_the_version_and_never_the_dataset():
+    assert A.simulation_caption("invented_a-v11", 5) == "V11 · t = 5"
+    assert A.simulation_caption("shear_ds-v22", 32) == "V22 · t = 32"
+    # A version id of a run made before the `v` form reads the same.
+    assert A.simulation_caption("shear_ds-s022", 32) == "V22 · t = 32"
+    assert A.simulation_caption("invented_a", 1) == "Simulation · t = 1"

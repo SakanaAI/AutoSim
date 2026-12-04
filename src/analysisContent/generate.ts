@@ -1,6 +1,6 @@
 // Generation of the analysis content of a run: the math-to-code mapping and the significant
 // parameters of every admitted version that lacks them, the parameter and term tracking of the run,
-// and the text of its discoveries. One function serves both entries: `autosim analyze --kb` on an
+// and the text of its discoveries with a plain-language summary of the search, both from one reply. One function serves both entries: `autosim analyze --kb` on an
 // existing knowledge base, and the run loop after each iteration (enabled by default; disable with
 // `--no-analysis-content`).
 //
@@ -26,9 +26,10 @@ import { join } from "node:path";
 import type { KB } from "../kb/store.js";
 import {
   CALLS_FILE, CALL_RECORDS_DIR, CATEGORIES, CONTENT_DIR, DISCOVERIES_FILE, DISCOVERIES_MAX_WORDS,
-  MAPPINGS_DIR, PROVENANCE_FILE, PROVENANCE_SCHEMA, TRACKING_FILE, TRACKING_SCHEMA, checkMapping,
-  checkStoredMapping, extractJsonObject, sha256Text, wordCount, type DiscoveriesWhen, type Mapping,
-  type TrackedValue, type Tracking, type TrackingParameter, type TrackingVersion,
+  MAPPINGS_DIR, PLAIN_SUMMARY_FILE, PROVENANCE_FILE, PROVENANCE_SCHEMA, TRACKING_FILE, TRACKING_SCHEMA,
+  checkMapping, checkPlainSummary, checkStoredMapping, extractJsonObject, sha256Text, wordCount,
+  type DiscoveriesWhen, type Mapping, type TrackedValue, type Tracking, type TrackingParameter,
+  type TrackingVersion,
 } from "./format.js";
 import { collectRunFacts, lineageOrder, type RunFacts, type VersionFacts } from "./facts.js";
 import {
@@ -36,8 +37,9 @@ import {
 } from "./prompts.js";
 import type { ContentCaller, ContentKind, ContentReply } from "./caller.js";
 import type { ContentCallRecord } from "./usage.js";
-import type { WriteupDiscoveriesOutcome, WriteupMappingOutcome } from "./writeup.js";
-import { DISCOVERIES_FILE_HEADING } from "./prompts.js";
+import { splitPlainSummarySection, type WriteupDiscoveriesOutcome, type WriteupMappingOutcome } from "./writeup.js";
+import { DISCOVERIES_FILE_HEADING, PLAIN_SUMMARY_HEADING } from "./prompts.js";
+import { versionLabel, versionLabelNumbers, versionNumber } from "../util/versionIds.js";
 
 export { analysisContentUsage, type ContentCallRecord } from "./usage.js";
 
@@ -62,7 +64,8 @@ export interface ContentOptions {
   retryFailed?: boolean;
   /** Write the discoveries text (default true). */
   discoveries?: boolean;
-  /** The run's iteration counter, recorded with each call. */
+  /** The run's iteration counter (from 0, as the trace), recorded with each call; the text of
+   *  `discoveries.md` names it counted from 1. */
   iteration?: number;
   /** Mapping sections extracted from write-up replies since the last pass, by version id. A
    *  version with a usable section is mapped without a separate call. */
@@ -93,6 +96,9 @@ export interface ContentReport {
   /** `deferred`: the facts changed, and `best-change` keeps the text until the best version
    *  changes, more versions are admitted, or the dataset ends. */
   discoveries: "written" | "unchanged" | "deferred" | "failed" | "skipped";
+  /** The plain summary, written from the same reply as the discoveries text: `written`, `failed`
+   *  (missing or failed a check), or `skipped` when no discoveries reply was made. */
+  plainSummary: "written" | "failed" | "skipped";
   calls: number;
   inputTokens: number;
   outputTokens: number;
@@ -116,6 +122,8 @@ interface ContentState {
   };
   /** `best-change`: the versions and the best ids the written text describes. */
   discoveriesAt?: { versions: string[]; best: string[] };
+  /** Producer, model, date and words of the plain summary; the iteration after which it was written. */
+  plainSummary?: { generatedBy: string; model: string; date: string; words: number; iteration?: number; origin?: "writeup" };
 }
 
 /** ISO time with the local offset, minute precision (`2026-11-15T12:10+09:00`). */
@@ -242,7 +250,9 @@ export function readContentState(bundleDir: string): { discoveriesAt?: { version
   return readJson<ContentState>(join(bundleDir, CONTENT_DIR, STATE_FILE)) ?? {};
 }
 
-/** Problems of a discoveries reply; empty when it can be written. */
+/** Problems of a discoveries reply; empty when it can be written. Versions are named `V<n>` as in
+ *  the facts table; a `V<n>` that no version or rejected attempt of the run has, or a name in the
+ *  earlier `s<nnn>` form, is a problem. */
 export function checkDiscoveries(text: string, facts: RunFacts, bestIds: readonly string[]): string[] {
   const problems: string[] = [];
   const body = text.trim();
@@ -251,14 +261,21 @@ export function checkDiscoveries(text: string, facts: RunFacts, bestIds: readonl
   const words = wordCount(body);
   if (words > DISCOVERIES_MAX_WORDS) problems.push(`the text has ${words} words; write at most 250`);
   if (words < 40) problems.push(`the text has ${words} words; write 150 to 250`);
-  const labels = new Set([...facts.versions.map((v) => v.label), ...facts.rejected.map((r) => r.label)]);
   const byId = new Map(facts.versions.map((v) => [v.id, v]));
+  const escape = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   for (const id of bestIds) {
-    const label = byId.get(id)?.label ?? id;
-    if (!new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(body)) problems.push(`the text does not name the best version ${label}`);
+    const label = byId.get(id)?.label ?? versionLabel(id);
+    const n = versionNumber(id);
+    // On a run with several datasets the label is `<dataset> V<n>`; `V<n>` alone also names it.
+    const named = new RegExp(`\\b${escape(label)}\\b`).test(body) || (n !== null && new RegExp(`\\bV${n}\\b`).test(body));
+    if (!named) problems.push(`the text does not name the best version ${label}`);
   }
-  const unknown = [...new Set([...body.matchAll(/\bs\d{3,}\b/g)].map((m) => m[0]))].filter((l) => !labels.has(l) && ![...labels].some((x) => x.endsWith(`-${l}`)));
+  const known = new Set([...facts.versions.map((v) => v.id), ...facts.rejected.map((r) => r.simulationId)]
+    .map(versionNumber).filter((n): n is number => n !== null));
+  const unknown = [...new Set(versionLabelNumbers(body).filter((n) => !known.has(n)).map((n) => `V${n}`))];
   if (unknown.length) problems.push(`the text names versions that the run does not have: ${unknown.join(", ")}`);
+  const earlier = [...new Set([...body.matchAll(/\bs\d{3,}\b/g)].map((m) => m[0]))];
+  if (earlier.length) problems.push(`the text names versions as ${earlier.join(", ")}; write them as in the table (V1, V2, ...)`);
   return problems;
 }
 
@@ -272,14 +289,18 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
   const statePath = join(dir, STATE_FILE);
   const state: ContentState = { failed: {}, callSeq: 0, versions: {}, ...readJson<ContentState>(statePath) };
   const report: ContentReport = {
-    mapped: [], kept: [], failed: [], skipped: [], discoveries: "skipped", calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0,
+    mapped: [], kept: [], failed: [], skipped: [], discoveries: "skipped", plainSummary: "skipped",
+    calls: 0, inputTokens: 0, outputTokens: 0, durationMs: 0,
   };
   const facts = collectRunFacts(opts.kb, opts.bundleDir, { runKey: opts.runKey });
   const order = lineageOrder(facts.versions);
   const mappings = new Map<string, Mapping>();
   const replies = new Map<string, unknown>();
 
-  const record = (kind: ContentKind, reply: ContentReply, ok: boolean, problems: string[], versionId?: string): void => {
+  const record = (
+    kind: ContentKind, reply: ContentReply, ok: boolean, problems: string[], versionId?: string,
+    extra?: Pick<ContentCallRecord, "plainSummary">,
+  ): void => {
     state.callSeq += 1;
     const seq = state.callSeq;
     const name = `${String(seq).padStart(4, "0")}-${kind}${versionId ? `-${versionId}` : ""}`;
@@ -291,7 +312,7 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
       ...(opts.iteration !== undefined ? { iteration: opts.iteration } : {}),
       ok, failure: reply.failure, problems, attempts: reply.attempts, replySource: reply.replySource,
       inputTokens: reply.tokens?.inputTokens ?? null, outputTokens: reply.tokens?.outputTokens ?? null,
-      totalTokens: reply.tokens?.totalTokens ?? null, durationMs: reply.durationMs,
+      totalTokens: reply.tokens?.totalTokens ?? null, durationMs: reply.durationMs, ...extra,
     };
     appendFileSync(join(dir, CALLS_FILE), JSON.stringify(line) + "\n");
     report.calls += 1;
@@ -409,7 +430,23 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
     writeAtomic(trackingPath, JSON.stringify(tracking, null, 1) + "\n");
   }
 
-  // 3. Discoveries: rewritten when the facts it rests on changed.
+  /** Write the plain summary taken from a discoveries reply when it passed its checks. */
+  const writePlainSummary = (text: string | null, problems: string[], at: { iteration?: number; origin?: "writeup" }): void => {
+    if (text === null || problems.length > 0) {
+      report.plainSummary = "failed";
+      log(`[content] plain summary not written: ${problems.slice(0, 3).join("; ")}`);
+      return;
+    }
+    const body = text.trim();
+    writeAtomic(join(dir, PLAIN_SUMMARY_FILE), body + "\n");
+    state.plainSummary = {
+      generatedBy: opts.caller.generatedBy, model: opts.caller.model, date: isoLocal(now()), words: wordCount(body), ...at,
+    };
+    report.plainSummary = "written";
+  };
+
+  // 3. Discoveries: rewritten when the facts it rests on changed. The plain summary comes from the
+  // same reply.
   const bestIds = facts.datasets
     .map((d) => opts.kb.bestSimulation(d.id)?.id)
     .filter((id): id is string => typeof id === "string" && facts.versions.some((v) => v.id === id));
@@ -438,20 +475,26 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
       } else {
         const text = handed.text !== null ? handed.text.trim() : null;
         const problems = text === null ? [handed.failure ?? "the write-up reply had no discoveries section"] : checkDiscoveries(text, facts, bestIds);
+        const plain = handed.plainSummary ? handed.plainSummary.trim() : null;
+        const plainProblems = plain === null
+          ? [handed.failure ?? "the write-up reply had no plain summary section"] : checkPlainSummary(plain);
         state.callSeq += 1;
         const name = `${String(state.callSeq).padStart(4, "0")}-discoveries`;
         writeFileSync(join(dir, CALL_RECORDS_DIR, `${name}.prompt.md`), handed.prompt);
-        writeFileSync(join(dir, CALL_RECORDS_DIR, `${name}.reply.md`), handed.text ?? "");
+        writeFileSync(join(dir, CALL_RECORDS_DIR, `${name}.reply.md`),
+          (handed.text ?? "") + (plain !== null ? `\n\n${PLAIN_SUMMARY_HEADING}\n\n${plain}\n` : ""));
         const line: ContentCallRecord = {
           seq: state.callSeq, date: isoLocal(now()), kind: "discoveries", iteration: handed.iteration,
           ok: problems.length === 0, failure: text === null ? problems[0]! : null, problems,
           attempts: handed.attempts, replySource: "writeup",
           inputTokens: null, outputTokens: null, totalTokens: null, durationMs: 0,
           origin: "writeup", attemptId: handed.attemptId,
+          plainSummary: { ok: plainProblems.length === 0, problems: plainProblems },
         };
         appendFileSync(join(dir, CALLS_FILE), JSON.stringify(line) + "\n");
+        writePlainSummary(plain, plainProblems, { iteration: handed.iteration, origin: "writeup" });
         if (text !== null && problems.length === 0) {
-          const asOf = bestChange ? `\n_Written after iteration ${handed.iteration} of the run._\n` : "";
+          const asOf = bestChange ? `\n_Written after iteration ${handed.iteration + 1} of the run._\n` : "";
           writeAtomic(discoveriesPath, `${DISCOVERIES_FILE_HEADING}\n\n${text}\n${asOf}`);
           state.discoveriesDigest = digest;
           state.discoveries = {
@@ -474,19 +517,28 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
     } else {
       const limits = discoveriesLimits(facts);
       const prompt = buildDiscoveriesPrompt({ facts, bestIds, mappings, limits, ...(bestChange ? { schedule: "best-change" as const } : {}) });
-      const check = (text: string) => checkDiscoveries(text, facts, bestIds);
+      // One reply holds the discoveries text and, after it, the plain summary section.
+      const check = (text: string) => checkDiscoveries(splitPlainSummarySection(text).rest, facts, bestIds);
+      const checkPlain = (text: string): string[] => {
+        const plain = splitPlainSummarySection(text).plainSummary;
+        return plain === null ? [`the reply has no \`${PLAIN_SUMMARY_HEADING}\` section`] : checkPlainSummary(plain);
+      };
       const reply = await opts.caller.call({
         kind: "discoveries", prompt,
-        usable: (text) => check(text).length === 0,
-        repairPrompt: (text) => buildDiscoveriesRepairPrompt(prompt, check(text)),
+        usable: (text) => check(text).length === 0 && checkPlain(text).length === 0,
+        repairPrompt: (text) => buildDiscoveriesRepairPrompt(prompt, [...check(text), ...checkPlain(text)]),
         context: { facts, bestIds }, ...(opts.iteration !== undefined ? { iteration: opts.iteration } : {}),
       });
       const problems = reply.failure ? [reply.failure] : check(reply.text);
-      record("discoveries", reply, problems.length === 0, problems);
+      const plainProblems = reply.failure ? [reply.failure] : checkPlain(reply.text);
+      record("discoveries", reply, problems.length === 0, problems, undefined,
+        { plainSummary: { ok: plainProblems.length === 0, problems: plainProblems } });
+      writePlainSummary(reply.failure ? null : splitPlainSummarySection(reply.text).plainSummary, plainProblems,
+        opts.iteration !== undefined ? { iteration: opts.iteration } : {});
       if (problems.length === 0) {
-        const text = reply.text.trim() + "\n";
+        const text = splitPlainSummarySection(reply.text).rest.trim() + "\n";
         // `best-change`: the text can lag the run, so the file says after which iteration it was written.
-        const asOf = bestChange && opts.iteration !== undefined ? `\n_Written after iteration ${opts.iteration} of the run._\n` : "";
+        const asOf = bestChange && opts.iteration !== undefined ? `\n_Written after iteration ${opts.iteration + 1} of the run._\n` : "";
         writeAtomic(discoveriesPath, text + asOf);
         state.discoveriesDigest = digest;
         state.discoveries = {
@@ -527,7 +579,13 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
     ...(state.discoveries ? {
       discoveries: {
         file: DISCOVERIES_FILE, ...state.discoveries,
-        checks: `At most ${DISCOVERIES_MAX_WORDS} words, no code block, names the best version, names no version id the run does not have. Numbers are not checked automatically.`,
+        checks: `At most ${DISCOVERIES_MAX_WORDS} words, no code block, names the best version, names no version the run does not have. Numbers are not checked automatically.`,
+      },
+    } : {}),
+    ...(state.plainSummary ? {
+      plainSummary: {
+        file: PLAIN_SUMMARY_FILE, ...state.plainSummary,
+        checks: "One paragraph, no heading, list or table, no digit (so no number and no version name), none of the characters $ \\ ` ^ _ { } = * # |, and 30 to 160 words. Written from the same reply as the discoveries text.",
       },
     } : {}),
   };

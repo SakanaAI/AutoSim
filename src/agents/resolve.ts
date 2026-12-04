@@ -18,7 +18,7 @@ import { applicationAgentConfig, AGENT_CONFIG_FILE, type AgentConfig } from "../
 import { detectLaunchingAgents, type DetectedAgent } from "./detect.js";
 import { harnessDefaultModel, modelSettingHint } from "./model.js";
 import {
-  adapterDir, agentTarget, formatAgentSpec, HARNESSES, HEADLESS_EFFORTS, harnessBinary, lookupCommand,
+  adapterDir, agentTarget, formatAgentSpec, HARNESS_NAMES, HARNESSES, HEADLESS_EFFORTS, harnessBinary, lookupCommand,
   normalizeAgentSpec, parseAgentSpec, type Harness,
 } from "./spec.js";
 
@@ -199,9 +199,13 @@ export function resolveRunAgents(o: ResolveOptions): RunAgents {
   } else {
     const d = fromDetection(detectLaunchingAgents(env));
     if (!d) {
+      // Name the agents installed here, so the message holds the flag to type.
+      // Cursor CLI's binary is the generic name `agent`, which says nothing about Cursor.
+      const installed = HARNESS_NAMES.filter((h) => h !== "cursor" && harnessBinary(h, env) !== null);
+      const hint = installed.length ? `; installed here: ${installed.join(", ")}, for example --agent ${installed[0]}` : "";
       throw new AgentResolutionError(
         "no agent: start AutoSim from a coding agent (Claude Code, Codex CLI, Gemini CLI, OpenCode, Pi), " +
-        `or name one with --agent or in the application's ${AGENT_CONFIG_FILE} (${AGENT_GUIDE})`);
+        `or name one with --agent or in the application's ${AGENT_CONFIG_FILE}${hint} (${AGENT_GUIDE})`);
     }
     main = describeAgent(d.spec, "detected", env,
       { detectedFrom: d.detectedFrom, ...(d.modelFrom ? { modelFrom: d.modelFrom } : {}) }, probe);

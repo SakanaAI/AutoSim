@@ -397,3 +397,42 @@ def test_a_time_series_on_one_grid_point_is_profiled_as_a_time_series(monkeypatc
     assert abs(eta["temporalSpectral"]["dominantPeriods"][0]["periodFrames"] - 12.0) < 0.3
     assert "as a time series on one grid point [1, 1]" in result["summary"]
     assert result["measurements"]["visual"]["layout"] == "time series"
+
+
+def _measurement(index: int, name: str, change: float) -> dict:
+    from autosim_eval.observation import _field_role
+
+    return {
+        "index": index, "name": name, "role": _field_role(name),
+        "scale": {"standardDeviation": 1.0},
+        "temporal": {"variationRms": change, "movingSpatialFraction": 1.0},
+    }
+
+
+def test_visual_fields_never_exceed_the_limit():
+    """Three vector components fill the three slots; pressure and scalars do not add a fourth."""
+    from autosim_eval.observation import _select_visual_fields
+
+    names = ["energy", "position_x", "position_y", "position_z", "p", "mask", "angle_x"]
+    measurements = [_measurement(index, name, 1.0 + index) for index, name in enumerate(names)]
+    chosen = _select_visual_fields(measurements)
+    assert len(chosen) == 3
+    assert [names[index] for index in chosen] == ["angle_x", "position_x", "position_y"]
+    assert len(_select_visual_fields(measurements[:5])) == 3
+    assert len(_select_visual_fields(measurements, limit=2)) == 2
+
+
+def test_visual_fields_fill_free_slots_with_pressure_then_the_most_changing_field():
+    from autosim_eval.observation import _select_visual_fields
+
+    names = ["mask", "still", "velocity_x", "velocity_y", "pressure", "moving"]
+    changes = [9.0, 0.0, 1.0, 1.0, 0.5, 3.0]
+    measurements = [_measurement(index, name, changes[index]) for index, name in enumerate(names)]
+    assert [names[index] for index in _select_visual_fields(measurements)] == [
+        "velocity_x", "velocity_y", "pressure"]
+    without_pressure = [m for m in measurements if m["name"] != "pressure"]
+    for position, measurement in enumerate(without_pressure):
+        measurement["index"] = position
+    chosen = _select_visual_fields(without_pressure)
+    assert [without_pressure[index]["name"] for index in chosen] == [
+        "velocity_x", "velocity_y", "moving"]

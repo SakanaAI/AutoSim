@@ -23,6 +23,7 @@ import type { EvalResponse } from "../../protocol/evalProtocol.js";
 import type { RunSpec } from "../../protocol/runspec.js";
 import { SeedFile, type SeedDataset } from "../../protocol/seed.js";
 import { forecastSkillMetrics } from "../../analysis/forecastSkill.js";
+import { datasetDefaultMetric } from "../../config/defaultMetric.js";
 import { readGoalState, type GoalState } from "../../goal/goal.js";
 import { evalObjective, reEvalSplits } from "../../loop/discovery.js";
 import { deliversStaticFields } from "../../loop/staticFields.js";
@@ -273,4 +274,92 @@ export function definitionMetricKeys(seed: SeedFile | null, goal: GoalState | nu
   const defs = (seed?.applications ?? []).find((a) => a.metricDefinitions?.[datasetId])?.metricDefinitions?.[datasetId];
   const names = [...(defs?.metrics ?? []).map((m) => m.name), ...(goal?.metrics ?? []).map((m) => m.name)];
   return [...new Set(names)].filter((n) => n !== "valRmse" && /^val[A-Z_]/.test(n));
+}
+
+/** KB meta key of the continuation events of a KB: a JSON array, oldest first. The array is copied
+ *  with the KB, so a KB continued several times holds the boundary of every continuation. */
+export const CONTINUATIONS_META = "autosim.continuations";
+
+/** What changed for one dataset at a continuation, for viewers that draw the boundary between the
+ *  earlier versions and the new ones (`run.json` `continuation` and KB meta `autosim.continuations`).
+ *  No prompt reads it. */
+export type ContinuationDatasetEvent = {
+  datasetId: string;
+  /** The index, counted from 0 over every run of the KB, of this run's first iteration on the dataset:
+   *  the number of attempts the copied KB records for it (exploration marks). */
+  fromIteration: number;
+  /** The ids of the dataset's versions before the boundary. */
+  earlierVersions: string[];
+  /** The refreshed parts, as on the stderr line: description, rubric, references, interface contract,
+   *  goal, metrics (empty when the definition is unchanged). */
+  refreshed: string[];
+  /** Names of the problem's metrics (the metric display file) in the earlier and the current seed;
+   *  `previous` is null when the earlier run left no seed. */
+  metricKeys: { previous: string[] | null; current: string[] };
+  /** Names of the goal metrics before and after the continuation prepared the goal. */
+  goalMetricKeys: { previous: string[]; current: string[] };
+  /** The metric a viewer shows by default, in the earlier seed (null without one) and now. */
+  defaultMetric: { previous: string | null; current: string };
+  /** Earlier versions evaluated again under the current definition (null when they kept their scores). */
+  rescored: { versions: number; failed: number } | null;
+};
+
+/** One continuation (`--previous-kb`): the run that continued, the KB it copied, and per dataset what
+ *  changed. */
+export type ContinuationEvent = {
+  schema: "autosim-continuation/1";
+  runId: string;
+  previousKb: string;
+  at: string;
+  datasets: ContinuationDatasetEvent[];
+};
+
+/** The metric names of a dataset's problem definition in a seed: its `metrics` entries other than
+ *  `valRmse`. */
+function problemMetricKeys(seed: SeedFile, datasetId: string): string[] {
+  const defs = (seed.applications ?? []).find((a) => a.metricDefinitions?.[datasetId])?.metricDefinitions?.[datasetId];
+  return (defs?.metrics ?? []).map((m) => m.name).filter((n) => n !== "valRmse");
+}
+
+/** The continuation event of one continued dataset, after its earlier versions were scored again
+ *  (or kept their scores). */
+export function continuationDatasetEvent(
+  kb: KB, r: ContinuationRefresh,
+  o: {
+    scoring: readonly string[]; rescore: { rescored: number; failed: number } | null;
+    previousSeed: SeedFile | null; seed: SeedFile | null;
+    previousGoal: GoalState | null; goal: GoalState | null;
+  },
+): ContinuationDatasetEvent {
+  const id = r.datasetId;
+  const goalKeys = (g: GoalState | null) => (g?.metrics ?? []).map((m) => m.name);
+  return {
+    datasetId: id,
+    fromIteration: kb.listExplorationMarks({ datasetId: id }).length,
+    earlierVersions: kb.listSimulations({ datasetId: id }).map((s) => s.id),
+    refreshed: [...r.refreshed, ...o.scoring],
+    metricKeys: { previous: o.previousSeed ? problemMetricKeys(o.previousSeed, id) : null, current: o.seed ? problemMetricKeys(o.seed, id) : [] },
+    goalMetricKeys: { previous: goalKeys(o.previousGoal), current: goalKeys(o.goal) },
+    defaultMetric: {
+      previous: o.previousSeed ? datasetDefaultMetric(o.previousSeed, id).metric : null,
+      current: datasetDefaultMetric(o.seed, id).metric,
+    },
+    rescored: o.rescore ? { versions: o.rescore.rescored, failed: o.rescore.failed } : null,
+  };
+}
+
+/** Record a continuation: append its event to the KB's continuation events and return it for run.json. */
+export function recordContinuation(
+  kb: KB, spec: RunSpec, datasets: ContinuationDatasetEvent[], at: Date = new Date(),
+): ContinuationEvent {
+  const event: ContinuationEvent = {
+    schema: "autosim-continuation/1", runId: spec.id, previousKb: resolve(spec.previousKb ?? ""), at: at.toISOString(), datasets,
+  };
+  let earlier: unknown[] = [];
+  try {
+    const parsed = JSON.parse(kb.getMeta(CONTINUATIONS_META) ?? "[]") as unknown;
+    if (Array.isArray(parsed)) earlier = parsed;
+  } catch { /* an unreadable record is replaced */ }
+  kb.setMeta(CONTINUATIONS_META, JSON.stringify([...earlier, event]));
+  return event;
 }

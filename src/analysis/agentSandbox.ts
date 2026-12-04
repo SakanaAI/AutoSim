@@ -321,7 +321,8 @@ function shadowRebindWorks(): boolean {
 //
 // The agent can find the bundle directory (the shim's audit line names `tool_calls.log` in it).
 // Inside it:
-//   rollouts/<dataset>-sNNN@….npz  →  `truth_0..2`, the val targets of the first retained windows
+//   rollouts/<dataset>-v<n>@….npz  →  `truth_0..2`, the val targets of the first retained windows
+//   views/<version>/…              →  the application's plots and data series of truth and prediction
 //   attempts/<id>/                 →  other calls' prompts, replies, event records, agent logs and
 //                                     residual PNGs
 //   trace.jsonl / run.json / metrics.json  →  per-attempt scores
@@ -337,7 +338,7 @@ function shadowRebindWorks(): boolean {
 // These are PARENT artifacts, so they are hidden from the agent's namespace rather than renamed.
 // Hiding leaves trace.jsonl, the KB and every filename REAL for the parent, the exporter and
 // post-hoc analysis.
-export const AGENT_HIDDEN_BUNDLE_DIRS = ["attempts", "rollouts"] as const;
+export const AGENT_HIDDEN_BUNDLE_DIRS = ["attempts", "rollouts", "views"] as const;
 // Files cannot be tmpfs'd; bind /dev/null over them so a read returns empty. `tool_calls.log` is
 // deliberately NOT here: the agent's `autosim` shim appends its audit line to it from inside the
 // namespace. The KB files are blanked too, in their own list below.

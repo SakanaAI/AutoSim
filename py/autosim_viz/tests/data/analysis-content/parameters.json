@@ -1,11 +1,11 @@
 {
   "schema": "autosim.parameter-tracking/v1",
-  "runKey": "toy-run",
-  "parameters": [{"name": "d", "unit": "1", "description": "damping factor"}, {"name": "gain", "unit": "1", "description": "only in toy-s003"}],
+  "runKey": "wave-run",
+  "parameters": [{"name": "d", "unit": "1", "description": "damping factor"}, {"name": "gain", "unit": "1", "description": "only in wave-s003"}],
   "categories": ["reaction", "numerical scheme"],
   "versions": [
-    {"versionId": "toy-s001", "parameters": {"d": {"value": 1.0, "unit": "1", "fitted": false}}, "categories": ["reaction", "numerical scheme"], "terms": ["linear decay", "time stepping"]},
-    {"versionId": "toy-s002", "parameters": {"d": {"value": 0.9, "unit": "1", "fitted": false}}, "categories": ["reaction"]},
-    {"versionId": "toy-s003", "parameters": {"d": {"value": 0.7, "unit": "1", "fitted": true, "valueKind": "initial"}, "gain": {"value": 2.0, "unit": "1", "fitted": false}}, "categories": ["reaction", "numerical scheme"]}
+    {"versionId": "wave-s001", "parameters": {"d": {"value": 1.0, "unit": "1", "fitted": false}}, "categories": ["reaction", "numerical scheme"], "terms": ["linear decay", "time stepping"]},
+    {"versionId": "wave-s002", "parameters": {"d": {"value": 0.9, "unit": "1", "fitted": false}}, "categories": ["reaction"]},
+    {"versionId": "wave-s003", "parameters": {"d": {"value": 0.7, "unit": "1", "fitted": true, "valueKind": "initial"}, "gain": {"value": 2.0, "unit": "1", "fitted": false}}, "categories": ["reaction", "numerical scheme"]}
   ]
 }

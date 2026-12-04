@@ -13,8 +13,9 @@
 //
 // In merged mode the same call also writes the discoveries text of the run when the schedule says
 // it is due (`discoveriesTask`): its prompt holds the facts of the run with this attempt added,
-// and its reply has a `### DISCOVERIES OF THE RUN` section, taken off the reply like the mapping
-// section and checked by the content pass like a reply of the separate call.
+// and its reply has a `### DISCOVERIES OF THE RUN` section and a `### PLAIN SUMMARY OF THE SEARCH`
+// section, taken off the reply like the mapping section and checked by the content pass like a
+// reply of the separate call.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -81,12 +82,36 @@ export function splitDiscoveriesSection(text: string): { rest: string; discoveri
   return { rest, discoveries: body.length > 0 ? body : null };
 }
 
-/** The reply without its content sections (mapping and discoveries), as the write-up parser reads
- *  it, and the two sections. */
-export function splitContentSections(text: string): { rest: string; mapping: string | null; discoveries: string | null } {
-  const d = splitDiscoveriesSection(text);
+/** A heading line of the plain summary section: `### PLAIN SUMMARY OF THE SEARCH`, up to four `#`,
+ *  any case, `OF THE SEARCH` optional, an optional colon. */
+const PLAIN_SUMMARY_HEADING_LINE = /^[ \t]*#{0,4}[ \t]*PLAIN[ \t]+SUMMARY(?:[ \t]+OF[ \t]+THE[ \t]+SEARCH)?[ \t]*:?[ \t]*$/im;
+
+/** Take the plain summary section off a reply (the write-up reply, or the reply of the separate
+ *  discoveries call). The section ends at the next heading, at a closing line (BEHAVIOR,
+ *  DIRECTION), or at the end of the reply. `plainSummary` is null when the reply has no such
+ *  heading or the section is empty. */
+export function splitPlainSummarySection(text: string): { rest: string; plainSummary: string | null } {
+  const heading = PLAIN_SUMMARY_HEADING_LINE.exec(text);
+  if (!heading) return { rest: text, plainSummary: null };
+  const start = heading.index;
+  const bodyStart = start + heading[0].length;
+  const after = text.slice(bodyStart);
+  const end = SECTION_END.exec(after);
+  const bodyEnd = end ? bodyStart + end.index : text.length;
+  const body = text.slice(bodyStart, bodyEnd).trim();
+  const rest = `${text.slice(0, start).trimEnd()}\n\n${text.slice(bodyEnd).trimStart()}`.trim();
+  return { rest, plainSummary: body.length > 0 ? body : null };
+}
+
+/** The reply without its content sections (mapping, discoveries and plain summary), as the
+ *  write-up parser reads it, and the three sections. */
+export function splitContentSections(text: string): {
+  rest: string; mapping: string | null; discoveries: string | null; plainSummary: string | null;
+} {
+  const p = splitPlainSummarySection(text);
+  const d = splitDiscoveriesSection(p.rest);
   const m = splitMappingSection(d.rest);
-  return { rest: m.rest, mapping: m.mapping, discoveries: d.discoveries };
+  return { rest: m.rest, mapping: m.mapping, discoveries: d.discoveries, plainSummary: p.plainSummary };
 }
 
 /** The attempt whose analysis call is about to run, as the discoveries facts need it. Ids and text
@@ -123,6 +148,8 @@ export interface WriteupDiscoveriesOutcome {
   iteration: number;
   /** The section's body, de-aliased; null when the reply had none or the call failed. */
   text: string | null;
+  /** The body of the reply's plain summary section; null or absent when the reply had none. */
+  plainSummary?: string | null;
   failure?: string;
   prompt: string;
   attempts: number;
@@ -135,7 +162,7 @@ const finite = (v: unknown): v is number => typeof v === "number" && Number.isFi
  *  trace yet). */
 export function factsWithAttempt(facts: RunFacts, a: CurrentAttempt): RunFacts {
   const single = new Set([...facts.versions.map((v) => v.datasetId), ...facts.rejected.map((r) => r.datasetId), a.datasetId]).size <= 1;
-  const label = shortLabel(a.simulationId, a.datasetId, single);
+  const label = shortLabel(a.simulationId, single);
   if (!a.admitted) {
     return {
       ...facts,
@@ -152,7 +179,7 @@ export function factsWithAttempt(facts: RunFacts, a: CurrentAttempt): RunFacts {
   const version: VersionFacts = {
     id: a.simulationId, label, datasetId: a.datasetId, language: a.language, source: a.source,
     parentId: a.parentId,
-    parentLabel: a.parentId ? (facts.versions.find((v) => v.id === a.parentId)?.label ?? shortLabel(a.parentId, a.datasetId, single)) : null,
+    parentLabel: a.parentId ? (facts.versions.find((v) => v.id === a.parentId)?.label ?? shortLabel(a.parentId, single)) : null,
     createdAt: new Date().toISOString(), status: "active", iteration: a.iteration, attemptId: a.attemptId,
     metrics, objective, summary: "", change: a.change, hypothesis: a.hypothesis,
     fit: { parameters: flattenFitParameters(a.fitParameters), text: a.fitText },
@@ -217,7 +244,7 @@ export class WriteupMappings implements WriteupMappingPort {
   /** Present in merged write-up mode: the store then also gives the discoveries task. */
   readonly discoveriesTask?: (attempt: CurrentAttempt, o: { final: boolean }) => WriteupDiscoveriesTask | null;
 
-  /** `singleDataset`: the run searches one dataset, so labels drop the dataset prefix (`s004`).
+  /** `singleDataset`: the run searches one dataset, so labels drop the dataset name (`V4`).
    *  `merged`: when present, also emits discoveries tasks into the write-up call. */
   constructor(
     private readonly kb: KB, private readonly bundleDir: string, private readonly singleDataset: boolean,
@@ -283,7 +310,7 @@ export class WriteupMappings implements WriteupMappingPort {
     return {
       dataset: { description: dataset?.description ?? null, fieldNames: dataset?.fieldNames ?? [] },
       parentMapping: request.parentId ? this.storedMapping(request.parentId) : null,
-      versionLabel: shortLabel(request.simulationId, request.datasetId, this.singleDataset),
+      versionLabel: shortLabel(request.simulationId, this.singleDataset),
     };
   }
 

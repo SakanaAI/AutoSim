@@ -27,7 +27,15 @@
 //     * the split-cache free-space floor refusing to cache;
 //     * the filesystem being full or over quota (ENOSPC / EDQUOT), from either side of the pipe;
 //     * the evaluator subprocess never starting at all (spawn failure — a missing or unusable
-//       interpreter, a fork failure).
+//       interpreter, a fork failure);
+//     * the dataset's access code or the comparison code failing in the evaluator's parent process
+//       (`access code failed: ...`, `comparison code failed: ...`). Both are trusted code that runs
+//       before the candidate's child starts, so no candidate can cause their failure: a missing or
+//       unreadable data file, a data root that moved.
+//
+//   For the framework's own control programs only (`classifyControlFailure`), also the evaluator's
+//   Python environment: a module that does not import. A candidate's own import of a missing
+//   package raises the same text, so this signature never applies to a candidate.
 //
 //   NOT INFRASTRUCTURE (deliberately excluded, though each is tempting):
 //     * EVAL TIMEOUTS. A candidate that writes an accidental O(n^4) loop or an unstable substep
@@ -61,6 +69,17 @@ const INFRASTRUCTURE_SIGNATURES: ReadonlyArray<{ pattern: string; reason: string
   { pattern: "errno 122", reason: "filesystem quota exhausted (EDQUOT)" },
   // The child never started: there was no opportunity for candidate code to run at all.
   { pattern: "autosim-eval spawn failed", reason: "evaluator subprocess could not be started" },
+  // The trusted access and comparison code failed in the evaluator's parent, before the candidate's
+  // child started (`py/autosim_eval/runner.py`).
+  { pattern: "access code failed:", reason: "the dataset's access code failed (data access)" },
+  { pattern: "access code returned no requested splits", reason: "the dataset's access code returned no data" },
+  { pattern: "comparison code failed:", reason: "the comparison code failed" },
+];
+
+/** Signatures of the evaluator's Python environment, read only on the framework's control programs. */
+const CONTROL_ENVIRONMENT_SIGNATURES: ReadonlyArray<{ pattern: string; reason: string }> = [
+  { pattern: "no module named", reason: "a module of the evaluator's Python environment does not import" },
+  { pattern: "importerror", reason: "a module of the evaluator's Python environment does not import" },
 ];
 
 interface EvalFailureVerdict {
@@ -84,6 +103,18 @@ export function classifyEvalFailure(message: string | null | undefined): EvalFai
     if (text.includes(pattern)) return { class: "infrastructure", reason };
   }
   return { class: "candidate", reason: null };
+}
+
+/** Classify the failure of one of the framework's control programs: the signatures above plus the
+ *  evaluator's Python environment, which a control program (it imports only NumPy) cannot cause. */
+export function classifyControlFailure(message: string | null | undefined): EvalFailureVerdict {
+  const verdict = classifyEvalFailure(message);
+  if (verdict.class === "infrastructure") return verdict;
+  const text = (message ?? "").toLowerCase();
+  for (const { pattern, reason } of CONTROL_ENVIRONMENT_SIGNATURES) {
+    if (text.includes(pattern)) return { class: "infrastructure", reason };
+  }
+  return verdict;
 }
 
 /** Convenience predicate. */

@@ -32,10 +32,12 @@ import { applicationProvenance } from "../config/application.js";
 import { analysisContentUsage } from "../analysisContent/usage.js";
 import { CALL_USAGE_FILE, aggregateUsage, appendCallUsage, callUsage, readCallUsage } from "../analysis/callUsage.js";
 import type { RunAgents } from "../agents/resolve.js";
+import type { DefaultMetric } from "../config/defaultMetric.js";
 
 import { explorationMetrics } from "../analysis/exploration/record.js";
 import { explorationMeasuresAtRunEnd, explorationMeasuresMarkdown } from "../explore/runEnd.js";
 import { runGitFields } from "./codeProvenance.js";
+import { versionLabel } from "../util/versionIds.js";
 
 export const sha256 = (s: string | Uint8Array): string => createHash("sha256").update(s).digest("hex");
 function pngDimensions(bytes: Buffer): { width: number; height: number } | null {
@@ -325,6 +327,11 @@ export class RunBundle {
       probes?: { command: string; cache: string; probedAt: string; probeSeconds: number; key?: string; file?: string }[];
       /** How the run's agents were chosen (`src/agents/resolve.ts`). */
       agentResolution?: RunAgents;
+      /** The metric a viewer shows by default for each dataset (`src/config/defaultMetric.ts`). */
+      defaultMetrics?: Record<string, DefaultMetric>;
+      /** The continuation event of a run started with `--previous-kb` (`ContinuationEvent` in
+       *  `src/cli/commands/continuation.ts`). */
+      continuation?: Record<string, unknown>;
     },
   ): void {
     this.adoptSpec(spec);
@@ -382,6 +389,9 @@ export class RunBundle {
         ...(opts.goalNotes?.length ? { goalNotes: opts.goalNotes } : {}),
         ...(opts.metricSandbox ? { metricSandbox: opts.metricSandbox } : {}),
         datasets,
+        // Metadata for viewers; no prompt reads it.
+        ...(opts.defaultMetrics ? { defaultMetrics: opts.defaultMetrics } : {}),
+        ...(opts.continuation ? { continuation: opts.continuation } : {}),
         /** ERA WITNESS (float32 decode era). Two fields because they can legitimately DISAGREE, and
          *  that disagreement is exactly what a diagnostician needs to see: `seedDtype` is what the
          *  KB's baked accessCode decodes at, `transportDtype` is what this build's eval npz ships
@@ -848,6 +858,8 @@ export class RunBundle {
             ...(result.statusDetail ? { statusDetail: result.statusDetail } : {}),
             // `providerUsageLimit`: the refused call and where the run stopped (`usageLimit.ts`).
             ...(result.stopped ? { stopped: { ...result.stopped, usage: undefined } } : {}),
+            // The error that ended the run: kind, verbatim message, fix, where (`runError.ts`).
+            ...(result.error ? { error: result.error } : {}),
             // Every solved-stop firing with the criterion that actually decided it (see solved.ts).
             // Empty on a run where nothing stopped early.
             solvedStops: this.solvedStops,
@@ -921,7 +933,7 @@ function reportedVersionLines(
   const skipped = Object.entries(perDataset).flatMap(([id, m]) =>
     m.skippedVersions.map((skip) => ({ id, reported: m.bestSimulationId, skip })));
   lines.push("| dataset | reported version |", "|---|---|");
-  for (const [id, m] of Object.entries(perDataset)) lines.push(`| ${id} | ${m.bestSimulationId ?? "—"} |`);
+  for (const [id, m] of Object.entries(perDataset)) lines.push(`| ${id} | ${m.bestSimulationId ? versionLabel(m.bestSimulationId) : "—"} |`);
   lines.push("");
   if (skipped.length === 0) {
     lines.push("No version with a lower selection score was skipped.");
@@ -930,7 +942,7 @@ function reportedVersionLines(
   lines.push("Versions with a lower selection score than the reported version:", "");
   lines.push("| dataset | skipped version | selection score | reason |", "|---|---|---|---|");
   for (const { id, skip } of skipped) {
-    lines.push(`| ${id} | ${skip.simulationId} | ${skip.score} | ${skip.reason} |`);
+    lines.push(`| ${id} | ${versionLabel(skip.simulationId)} | ${skip.score} | ${skip.reason} |`);
   }
   return lines;
 }

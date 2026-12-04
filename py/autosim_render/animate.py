@@ -678,12 +678,13 @@ ERROR_FLOOR_FRACTION = 0.02
 
 
 def simulation_caption(sim_label, step, step_labels=None):
-    """Frame readout "Simulation 22 · t = 5" from an id like "shear_ds-s022". The dataset id is left
-    out: the viewer names the dataset, and some dataset ids are internal codenames. With calendar
-    `step_labels` (index 0 is the last input frame) the readout is "Simulation 22 · 2012-08 · lead 5"."""
-    import re
-    m = re.search(r"-s(\d+)$", str(sim_label or ""))
-    who = f"Simulation {int(m.group(1))}" if m else "Simulation"
+    """Frame readout "V22 · t = 5" from a version id like "shear_ds-v22" (or "shear_ds-s022" of a run
+    made before the `v` form); "Simulation · t = 5" for any other label. The dataset id is left out:
+    the viewer names the dataset, and some dataset ids are internal codenames. With calendar
+    `step_labels` (index 0 is the last input frame) the readout is "V22 · 2012-08 · lead 5"."""
+    from autosim_eval.version_ids import parse_version_id  # noqa: PLC0415 - keeps the module import light
+    parsed = parse_version_id(sim_label)
+    who = f"V{parsed.number}" if parsed else "Simulation"
     if step_labels is not None and 0 <= step < len(step_labels):
         return f"{who} · {step_labels[step]} · lead {step}"
     return f"{who} · t = {step}"
@@ -696,7 +697,7 @@ def _landscape_figure(fields, per, rmse, n, emax, theme, label, dataset_id, slic
     Data and simulation share one colour scale per channel, taken from the data (`_field_cmap_scale`),
     with one thin colorbar under the simulation panel. |error| has its own colorbar. A narrow strip at
     the bottom shows RMSE over time: all fields in bold, each field thin. A muted readout at the top right
-    names the simulation and step ("Simulation 22 · t = 5"). |error| limits have a floor of
+    names the version and step ("V22 · t = 5"). |error| limits have a floor of
     ERROR_FLOOR_FRACTION of the field's data range."""
     import matplotlib.pyplot as plt
 

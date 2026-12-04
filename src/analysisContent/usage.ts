@@ -28,6 +28,8 @@ export interface ContentCallRecord {
    *  Absent on a line of a standalone generation call. */
   origin?: "writeup";
   attemptId?: string;
+  /** On a discoveries line: the outcome of the plain summary taken from the same reply. */
+  plainSummary?: { ok: boolean; problems: string[] };
 }
 
 /** Totals of the generation calls recorded in a bundle, for `metrics.json`. Null when the run made

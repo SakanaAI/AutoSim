@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ADAPTER_IDLE_LIMIT_S, ADAPTER_TOTAL_BUDGET_S, CALL_TIMEOUT_MARGIN_S, callTimeoutMs } from "./budget.js";
+import {
+  ADAPTER_ATTEMPT_CAP_S, ADAPTER_IDLE_LIMIT_S, ADAPTER_TOTAL_BUDGET_S, CALL_TIMEOUT_MARGIN_S, adapterLimits, budgetAdvice,
+  callTimeoutMs, wrapperStopReason,
+} from "./budget.js";
 import { runAuxCall } from "../analysis/auxCall.js";
 import { packageRoot } from "../util/pythonPlane.js";
 
@@ -23,6 +26,8 @@ describe("the time-out of an agent call", () => {
     const adapter = readFileSync(join(packageRoot(), "adapters", "headless.sh"), "utf8");
     expect(adapter).toContain(`TOTAL="\${AUTOSIM_AGENT_BUDGET_SECONDS:-${ADAPTER_TOTAL_BUDGET_S}}"`);
     expect(adapter).toMatch(new RegExp(`^IDLEMAX=${ADAPTER_IDLE_LIMIT_S}$`, "m"));
+    expect(adapter).toMatch(new RegExp(`^HARDMAX=${ADAPTER_ATTEMPT_CAP_S}$`, "m"));
+    expect(adapter).toMatch(new RegExp(`^DEFAULT_TOTAL=${ADAPTER_TOTAL_BUDGET_S}$`, "m"));
   });
 
   it("follows a budget set for the call", () => {
@@ -45,5 +50,31 @@ describe("the time-out of an agent call", () => {
     } finally {
       if (saved !== undefined) process.env.AUTOSIM_AGENT_BUDGET_SECONDS = saved;
     }
+  });
+});
+
+describe("the adapter's limits of one attempt", () => {
+  it("keep the defaults at or below the default budget, and follow a larger budget", () => {
+    expect(adapterLimits({})).toEqual({ budgetSeconds: 660, attemptCapSeconds: 540, idleSeconds: 240 });
+    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "1200" })).toEqual({ budgetSeconds: 1200, attemptCapSeconds: 1080, idleSeconds: 436 });
+    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "1320" })).toEqual({ budgetSeconds: 1320, attemptCapSeconds: 1200, idleSeconds: 480 });
+    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "300" })).toEqual({ budgetSeconds: 300, attemptCapSeconds: 300, idleSeconds: 240 });
+    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "200" })).toEqual({ budgetSeconds: 200, attemptCapSeconds: 200, idleSeconds: 199 });
+    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "5" })).toEqual({ budgetSeconds: 15, attemptCapSeconds: 15, idleSeconds: 14 });
+    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "junk" })).toEqual(adapterLimits({}));
+  });
+
+  it("name the variable and the value used when an attempt is stopped", () => {
+    expect(budgetAdvice({})).toBe("raise AUTOSIM_AGENT_BUDGET_SECONDS (default 660 s) to give each agent call more time");
+    expect(budgetAdvice({ AUTOSIM_AGENT_BUDGET_SECONDS: "1200" }))
+      .toBe("raise AUTOSIM_AGENT_BUDGET_SECONDS (set to 1200 s) to give each agent call more time");
+    const stalled = [{ attempts: [{ wrapper: { stalled: true, timedOut: false, durationSeconds: 450, timeoutSeconds: 1080 } }] }];
+    expect(wrapperStopReason(stalled, { AUTOSIM_AGENT_BUDGET_SECONDS: "1200" }, "a program")).toBe(
+      "the agent wrapper stopped the attempt after 450 s: no output for the stall limit (436 s), before a program was " +
+      "written; raise AUTOSIM_AGENT_BUDGET_SECONDS (set to 1200 s) to give each agent call more time");
+    const capped = [{ attempts: [{ wrapper: { stalled: false, timedOut: true, durationSeconds: 540, timeoutSeconds: 540 } }] }];
+    expect(wrapperStopReason(capped, {})).toBe("the agent wrapper stopped the attempt at its cap of 540 s, before a complete " +
+      "reply was written; raise AUTOSIM_AGENT_BUDGET_SECONDS (default 660 s) to give each agent call more time");
+    expect(wrapperStopReason([{ attempts: [{ wrapper: { stalled: false, timedOut: false, durationSeconds: 3, timeoutSeconds: 540 } }] }], {})).toBeNull();
   });
 });

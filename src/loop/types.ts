@@ -1,4 +1,5 @@
 import type { UsageLimitStop } from "../analysis/usageLimit.js";
+import type { RunError } from "./runError.js";
 import type { AttemptExploration } from "../analysis/exploration/record.js";
 import type { McTier } from "../protocol/records.js";
 import type { EvalResponse } from "../protocol/evalProtocol.js";
@@ -19,6 +20,13 @@ export interface IterationLog {
   valRmsePerChannel?: Record<string, number> | null;
   persistenceValRmse?: number | null;
   persistenceValRmsePerChannel?: Record<string, number> | null;
+  /** The problem's own metrics on validation (flat `val*` keys, `metrics/<kind>.json`), the
+   *  persistence control's values of them, and the selection score (`objectiveScore`: the metric
+   *  hook's `objective`, else the validation RMSE), for the progress line. Absent when the eval
+   *  reported none. */
+  valMetrics?: Record<string, number>;
+  persistenceValMetrics?: Record<string, number | null>;
+  objectiveScore?: number | null;
   /** Active simulations this candidate soft-superseded (replacement). */
   superseded: string[];
   /** The stored analysis record id (admitted candidates and rejected evidence-bearing proposals). */
@@ -56,8 +64,12 @@ export interface IterationLog {
  *                               same target until the guard stopped it (see `stallGuard.ts`).
  *                               Separate from `infrastructureFailure` because the eval environment
  *                               may be healthy while candidate delivery is deterministically broken,
- *                               and a reconciler must be able to tell the two apart. */
-export type RunStatus = "ok" | "infrastructureFailure" | "stalledSearch" | "providerUsageLimit" | "failedAgentCalls";
+ *                               and a reconciler must be able to tell the two apart;
+ *   - `agentFailure`          — the agent could not run: its provider refused its credentials, or
+ *                               the agent CLI is missing or crashed on every attempt
+ *                               (`agents/failure.ts`). Resumable, like `providerUsageLimit`. */
+export type RunStatus = "ok" | "infrastructureFailure" | "stalledSearch" | "providerUsageLimit" | "failedAgentCalls"
+  | "agentFailure";
 
 export interface DiscoveryResult {
   runId: string;
@@ -73,6 +85,9 @@ export interface DiscoveryResult {
   status?: RunStatus;
   /** Why, when `status` is not `ok`. One sentence naming the signature that fired. */
   statusDetail?: string;
+  /** The error that ended the run, when a stop fired (`runError.ts`): its kind, the verbatim
+   *  message, the fix, and where it happened. */
+  error?: RunError;
   /** `providerUsageLimit`: the refused call, its agent, the provider's text and time, and where the
    *  run stopped (the iteration that runs again on continuation). `failedAgentCalls`: the iterations in
    *  a row whose agent calls failed, with each call's kind and cause, and the next iteration. */
@@ -306,6 +321,9 @@ export interface TraceEvent {
     controlPersistenceValRmse?: number | null;
     /** The persistence control's validation RMSE per scored channel, keyed by field name. */
     controlPersistenceValRmsePerChannel?: Record<string, number> | null;
+    /** The persistence control's values of the problem's own metrics (`valForecastSkill`). Absent
+     *  when the dataset defines none. */
+    controlPersistenceValMetrics?: Record<string, number | null>;
     controlHomogenizerValRmse?: number | null;
     /** THE FIT LIFECYCLE. `fitRequested` = the request asked for the fit; `fitDefined` = the parent's
      *  detector saw a hook in the candidate source; `fitStaged` = `train_fit.npz` reached the child;

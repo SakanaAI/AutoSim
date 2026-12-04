@@ -1,10 +1,13 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { packageRoot } from "../../util/pythonPlane.js";
-import { installSkills, listBundledSkills, resolveSkillDestinations, skillsSourceDir } from "./skills.js";
+import {
+  chooseSkillsInstall, installSkills, listBundledSkills, projectRoot, resolveSkillDestinations, skillsInstallCommand, skillsSourceDir, type Ask,
+} from "./skills.js";
 
 const dirs: string[] = [];
 const tmp = (): string => {
@@ -51,7 +54,7 @@ describe("autosim skills", () => {
     ]);
     expect(resolveSkillDestinations({ target: "all" }, { HOME: home })).toHaveLength(5);
     expect(() => resolveSkillDestinations({ target: "unknown" }, { HOME: home })).toThrow(/unknown skills target/);
-    expect(() => resolveSkillDestinations({ target: "claude", dir: tmp() }, { HOME: home })).toThrow(/one at a time/);
+    expect(() => resolveSkillDestinations({ target: "claude", dir: tmp() }, { HOME: home })).toThrow(/--dir names one directory/);
   });
 
   it("installs bundled skills without touching sibling user skills and supports dry-run", () => {
@@ -75,5 +78,64 @@ describe("autosim skills", () => {
 
   it("refuses to install skills inside the AutoSim package itself", () => {
     expect(() => installSkills({ dir: join(packageRoot(), "tmp-skills") })).toThrow(/outside the AutoSim package/);
+  });
+
+  it("installs into the project with --project: the Git top level, else the current directory", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".claude"));
+    const plain = tmp();
+    expect(resolveSkillDestinations({ project: true }, { HOME: home }, plain)).toEqual([
+      join(plain, ".agents", "skills"),
+      join(plain, ".claude", "skills"),
+    ]);
+    const repo = tmp();
+    execFileSync("git", ["init", "-q", repo]);
+    mkdirSync(join(repo, "sub", "dir"), { recursive: true });
+    expect(projectRoot(join(repo, "sub", "dir"))).toBe(repo);
+    expect(resolveSkillDestinations({ project: true, target: "codex" }, { HOME: home }, join(repo, "sub"))).toEqual([join(repo, ".codex", "skills")]);
+    expect(() => resolveSkillDestinations({ project: true, dir: tmp() }, { HOME: home })).toThrow(/--dir names one directory/);
+    const report = installSkills({ project: true, target: "claude" }, { HOME: home }, skillsSourceDir(), repo);
+    expect(report.destinations).toEqual([join(repo, ".claude", "skills")]);
+    expect(existsSync(join(repo, ".claude", "skills", "autosim-search", "SKILL.md"))).toBe(true);
+  });
+
+  it("asks for the scope and the agents in a terminal, with the detected agents as the default", async () => {
+    const home = tmp();
+    mkdirSync(join(home, ".codex"));
+    const cwd = tmp();
+    const scripted = (answers: string[]) => {
+      const questions: string[] = [];
+      const ask: Ask = async (q) => { questions.push(q); return answers.shift() ?? ""; };
+      return { ask, questions };
+    };
+    expect(await chooseSkillsInstall(scripted(["", ""]).ask, { HOME: home }, cwd)).toEqual({ project: false, target: "agents,codex" });
+    const s = scripted(["3", "2", "claude, 5,claude"]);
+    expect(await chooseSkillsInstall(s.ask, { HOME: home }, cwd)).toEqual({ project: true, target: "claude,cursor" });
+    // An answer that names no choice is asked again; the menu shows the project's directories.
+    expect(s.questions).toHaveLength(3);
+    expect(s.questions[2]).toContain(join(cwd, ".claude", "skills"));
+    expect(s.questions[2]).toMatch(/gemini .*\(not detected\)/);
+    expect(await chooseSkillsInstall(scripted(["1", "bogus", "1"]).ask, { HOME: home }, cwd)).toEqual({ project: false, target: "agents" });
+  });
+
+  it("installs without asking when a flag is given or no terminal is attached", async () => {
+    const home = tmp();
+    mkdirSync(join(home, ".claude"));
+    const never: Ask = async () => { throw new Error("asked"); };
+    const out: string[] = [];
+    const write = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string) => { out.push(String(chunk)); return true; }) as typeof process.stdout.write;
+    try {
+      await skillsInstallCommand({}, { interactive: false, ask: never, env: { HOME: home }, cwd: tmp() });
+      await skillsInstallCommand({ target: "claude", dryRun: true }, { interactive: true, ask: never, env: { HOME: home }, cwd: tmp() });
+      const project = tmp();
+      await skillsInstallCommand({}, { interactive: true, ask: async (q) => (q.startsWith("Install the") ? "2" : "claude"), env: { HOME: home }, cwd: project });
+      expect(existsSync(join(project, ".claude", "skills", "autosim-quickstart", "SKILL.md"))).toBe(true);
+    } finally {
+      process.stdout.write = write;
+    }
+    expect(existsSync(join(home, ".agents", "skills", "autosim-quickstart", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(home, ".claude", "skills", "autosim-quickstart", "SKILL.md"))).toBe(true);
+    expect(out.join("")).toMatch(/would install 3 skill\(s\)/);
   });
 });

@@ -25,8 +25,9 @@ export interface ToolUsage {
   byCall: Record<string, number>;
 }
 
-// Simulation/analysis/calibration ids look like `<dataset>-s001` / `-a002` / `-c003`.
-const ID_RE = /^[A-Za-z0-9_]+-[sac]\d+$/;
+// Simulation/analysis/calibration ids look like `<dataset>-v1` / `-a002` / `-c003`; simulation ids
+// of runs made before the `v` form look like `<dataset>-s001`.
+const ID_RE = /^[A-Za-z0-9_]+-[vsac]\d+$/;
 
 function emptyToolUsage(): ToolUsage {
   return { totalCalls: 0, byTool: {}, byAgent: {}, entityAccess: {}, byIteration: {}, byCall: {} };

@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import type { ChangeKind, ChangeLang } from "./changeKind.js";
 import type { RunInput, VersionInput } from "./stats.js";
 import { openReadOnlyDatabase } from "../kb/readOnly.js";
+import { compareVersionIds } from "../util/versionIds.js";
 
 const CHANGE_KINDS = new Set<string>(["identical", "parameter_only", "structural"]);
 
@@ -93,7 +94,7 @@ function readKb(path: string): KbRead {
       createdAt: typeof r.createdAt === "string" ? r.createdAt : "",
       parentId: parents.get(String(r.id)) ?? null,
     }));
-    versions.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    versions.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : compareVersionIds(a.id, b.id)));
     let marks: Mark[] = [];
     if (tables.has("exploration_marks")) {
       marks = (db.prepare("SELECT attemptId, simulationId, changeKind, fitEffect FROM exploration_marks").all() as Array<Record<string, unknown>>)

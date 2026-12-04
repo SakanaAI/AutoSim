@@ -22,13 +22,13 @@ The installed AutoSim package is never modified after installation.
 | Requirement | Check | Notes |
 |---|---|---|
 | macOS or Linux | | |
-| Node.js 22.13+ (with npm) | `node --version` | Install LTS from <https://nodejs.org> or via `nvm` |
+| Node.js 22.13+ (with npm) | `node --version` | Install LTS from <https://nodejs.org> or via `nvm` (`nvm install 22 && nvm use 22`); on an older Node, `autosim` stops at start and prints this command |
 | Python 3.10 to 3.14, or `uv` | `python3 --version`, `uv --version` | [uv](https://docs.astral.sh/uv/) is recommended; it downloads Python 3.12 automatically |
 | Git | `git --version` | System package manager |
 | A coding agent | `autosim doctor` (step 5) | See [docs/coding-agents.md](coding-agents.md) for install and login steps |
 | Linux: `bubblewrap` | `bwrap --version` | Recommended: `sudo apt install bubblewrap` or `sudo dnf install bubblewrap` |
 
-**Sandbox note:** On Linux with `bubblewrap`, candidate programs run read-only with no network or data access, and the agent cannot read files inside hidden application roots, `AUTOSIM_SANDBOX_HIDE`, scratch caches, or run state (while keeping network access and host read/write outside those hidden paths). Without `bubblewrap` (always on macOS), Python candidates use a weaker in-process audit guard, Julia candidates are refused, and the coding agent runs with your full account permissions and approval prompts disabled.
+**Sandbox note** ([sandbox scope](sandbox.md)): On Linux with `bubblewrap`, candidate programs run read-only with no network and with the application and data roots hidden, and the agent cannot read files inside hidden application roots, `AUTOSIM_SANDBOX_HIDE`, scratch caches, or run state (while keeping network access and host read/write outside those hidden paths). Without `bubblewrap` (always on macOS), Python candidates use a weaker in-process audit guard, Julia candidates are refused, and the coding agent runs with your full account permissions and approval prompts disabled.
 
 ## 2. Install AutoSim
 
@@ -44,7 +44,7 @@ autosim --version
 
 Do not run `npm install -g github:SakanaAI/AutoSim` or `npm pack github:SakanaAI/AutoSim` directly: compiled `dist/` files are built during `npm pack` from a clone with dev dependencies installed (or distributed as release tarballs).
 
-- If npm 11 prints a warning about `allowScripts` for `protobufjs` or `cbor-extract`, ignore it; AutoSim does not depend on those install scripts.
+- If npm 11 prints a warning that install scripts are not covered by `allowScripts`, ignore it: `npm ci` in the clone names `cbor-extract`, `esbuild`, `fsevents` and `protobufjs`, and `npm install -g` names `protobufjs` and `cbor-extract`. AutoSim does not depend on those install scripts; the build, the tarball and the tests work without them.
 - If `npm install -g` hits a permissions error, set a user prefix (`npm config set prefix ~/.local` and add `~/.local/bin` to `PATH`) or use a Node version manager.
 
 ## 3. Set up the Python environment
@@ -97,12 +97,21 @@ Julia runs only on Linux with `bubblewrap` because `juliacall` executes outside 
 autosim skills install
 ```
 
-This copies `autosim-quickstart`, `autosim-prepare-data`, and `autosim-search` into `~/.agents/skills` and any detected agent config directory (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`) so your coding agent knows how to check an installation, format trajectory data, scaffold problems, run searches, and launch `autosim viz ui`. Pass `--dir <path>` to install into a single project directory, `--target <claude|codex|gemini|cursor|agents|all>` to pick specific targets, or run `autosim skills list` to see the bundled paths.
+This copies `autosim-quickstart`, `autosim-prepare-data`, and `autosim-search` into the skills directories of your coding agents, so your agent knows how to check an installation, format trajectory data, scaffold problems, run searches, and launch `autosim viz ui`. Run in a terminal, the command asks two questions: install for every project (your home directory: `~/.agents/skills` and `~/.<agent>/skills`) or for this project only (`<project>/.agents/skills` and `<project>/.<agent>/skills`, where the project is the Git repository of the current directory, else the current directory), and for which agents (default: `agents` and each agent with a configuration directory in your home directory, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`).
+
+With an option, or when no terminal is attached (for example from a coding agent's shell), it installs without asking, into the home directory by default:
+
+- `--project`: into the current project instead of the home directory: the top level of the Git repository that holds the current directory (`git rev-parse --show-toplevel`, which can be a parent directory), else the current directory;
+- `--target <claude|codex|gemini|cursor|agents|all>` (comma-separated): the agents to install for;
+- `--dir <path>`: into one directory, without the per-agent layout;
+- `--dry-run`: print the directories without writing (run it first when a coding agent installs the skills: without a terminal, the command writes into `~/.agents/skills` and the skills directory of each agent found in your home directory).
+
+`autosim skills list` shows the bundled skills.
 
 ## 5. Check the installation
 
 ```sh
-autosim doctor
+autosim doctor --agent claude   # name the agent you use; without --agent, no live call is made
 ```
 
 Example output:
@@ -116,12 +125,17 @@ pass  python imports  14 modules of the data plane import
 info  python extras   imageio_ffmpeg (media) no, the_well (well) no, juliacall (julia) no, sympy (solvers) no, ...
 info  julia           not set up (Python candidates only; autosim setup --extras julia adds Julia)
 warn  sandbox         bubblewrap does not exist on darwin: candidate programs run under an in-process guard ...
+                      fix: no command: bubblewrap does not exist on darwin; run AutoSim on Linux with bubblewrap to isolate candidates and the agent
 pass  headless        /usr/local/lib/node_modules/autosim/node_modules/.bin/headless
-pass  agent           Claude Code (claude), model opus (from ~/.claude/settings.json), effort high; chosen by detected (CLAUDECODE, ...)
+pass  headless node   v22.14.0 on PATH meets the headless CLI (node >=22)
+pass  agent           Claude Code (claude), model opus (from ~/.claude/settings.json), effort the agent's default; chosen by option; /usr/local/bin/claude (2.1.0 (Claude Code))
+pass  agent live      claude:opus replied in 4.4 s (one call through the agent adapter)
 ready (1 warning(s))
 ```
 
-Any `fail` line exits with status 1 and states what to fix; `warn` lines do not block runs. The model printed on the `agent` line reflects your configured value (which may be an alias such as `opus`; `call_usage.jsonl` records the full resolved model name). Pass `--app <dir>` to verify an application directory or `--agent <spec>` to verify a specific coding agent.
+Each `fail` and `warn` line is followed by a `fix:` line: the command to run, or the step to take where no command exists. Any `fail` line exits with status 1; `warn` lines do not block runs. The `headless node` line checks the `node` first on your PATH, which is the one the headless CLI starts with, against the Node version its package requires; it can differ from the Node that runs `autosim` after a version manager switches. The model printed on the `agent` line reflects your configured value (which may be an alias such as `opus`; `call_usage.jsonl` records the full resolved model name).
+
+When an agent is named, with `--agent <spec>` or by the `agent.yaml` of an application given with `--app <dir>`, `autosim doctor` makes one short call through the agent adapter, as a run makes it (the `agent live` line, at most 2 minutes, a few tokens). A login the provider refuses fails this line with the provider's message and the login command of the agent; a usage limit fails it with the time the limit resets; any other failure prints the command that repeats the call. Without a named agent, no call is made. `--app <dir>` also verifies an application directory.
 
 ## 6. Create your first application
 
@@ -209,9 +223,9 @@ To verify evaluation and a full search loop without calling any LLM provider, us
 
 ```sh
 node dist/cli/index.js example copy /tmp/autosim-template
-"$AUTOSIM_EVAL_PYTHON" /tmp/autosim-template/autosim/tools/stage_toy.py /tmp/autosim-template/autosim/data
-node dist/cli/index.js evaluate --app /tmp/autosim-template/autosim --datasets app_template_toy \
-  --program /tmp/autosim-template/autosim/tools/reference_toy.py
-node dist/cli/index.js run --app /tmp/autosim-template/autosim --datasets app_template_toy \
+"$AUTOSIM_EVAL_PYTHON" /tmp/autosim-template/autosim/tools/stage_damped_wave.py /tmp/autosim-template/autosim/data
+node dist/cli/index.js evaluate --app /tmp/autosim-template/autosim --datasets damped_wave \
+  --program /tmp/autosim-template/autosim/tools/reference_damped_wave.py
+node dist/cli/index.js run --app /tmp/autosim-template/autosim --datasets damped_wave \
   --agent /tmp/autosim-template/agents/persistence-agent.cjs --iterations 2 --kb /tmp/autosim-check/kb.sqlite
 ```

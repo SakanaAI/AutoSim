@@ -58,11 +58,11 @@ def test_rmse_outside_the_region_ignores_region_cells():
 def test_calendar_labels_count_months_from_the_initialization_month():
     labels = A.calendar_step_labels("monthly_obs", [2011.0, 11.0], 3)
     assert labels == ["2011-11", "2011-12", "2012-01", "2012-02"]
-    assert A.simulation_caption("monthly_obs-s022", 2, labels) == "Simulation 22 · 2012-01 · lead 2"
+    assert A.simulation_caption("monthly_obs-v22", 2, labels) == "V22 · 2012-01 · lead 2"
 
 
 def test_calendar_labels_are_off_for_other_datasets_and_bad_scalars():
     assert A.calendar_step_labels("plume_ds", [2011.0, 11.0], 3) is None
     assert A.calendar_step_labels("monthly_obs", [2011.0, 13.0], 3) is None
     assert A.calendar_step_labels("monthly_obs", [], 3) is None
-    assert A.simulation_caption("shear_ds-s022", 32) == "Simulation 22 · t = 32"
+    assert A.simulation_caption("shear_ds-v22", 32) == "V22 · t = 32"

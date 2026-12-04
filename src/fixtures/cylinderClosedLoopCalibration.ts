@@ -9,7 +9,7 @@ import type { ObservationResponse } from "../protocol/observationProtocol.js";
 import type { Observation } from "../protocol/records.js";
 
 export const CYLINDER_CALIBRATION_DATASET_ID = "wake_sim";
-export const CYLINDER_CALIBRATION_PARENT_ID = "wake_sim-s001";
+export const CYLINDER_CALIBRATION_PARENT_ID = "wake_sim-v1";
 export const CYLINDER_H16_OBSERVATION_ID = "wake_sim-o-h16-response-calibration-v1";
 
 /** A tiny deterministic PNG standing in for the bounded train-only dataset card in the controller test. */

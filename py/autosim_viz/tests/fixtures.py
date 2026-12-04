@@ -10,7 +10,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-DATASET = "toy"
+DATASET = "wave"
 
 SIMULATIONS_DDL = """
 CREATE TABLE datasets (id TEXT PRIMARY KEY, accessCode TEXT, description TEXT, tags TEXT, fieldNames TEXT,
@@ -42,10 +42,10 @@ CREATE TABLE comparisons (attemptId TEXT PRIMARY KEY, parentId TEXT NOT NULL, da
 
 # Four attempts: s001 (root), s002 (child of s001), a rejected attempt from s002, s003 (child of s002).
 ATTEMPTS = [
-    {"iteration": 0, "attempt": "a-0001", "sim": "toy-s001", "admitted": True, "parent": None, "val": 0.9},
-    {"iteration": 1, "attempt": "a-0002", "sim": "toy-s002", "admitted": True, "parent": "toy-s001", "val": 0.5},
-    {"iteration": 2, "attempt": "a-0003", "sim": "toy-s003", "admitted": False, "parent": "toy-s002", "val": None},
-    {"iteration": 3, "attempt": "a-0004", "sim": "toy-s003", "admitted": True, "parent": "toy-s002", "val": 0.4},
+    {"iteration": 0, "attempt": "a-0001", "sim": "wave-s001", "admitted": True, "parent": None, "val": 0.9},
+    {"iteration": 1, "attempt": "a-0002", "sim": "wave-s002", "admitted": True, "parent": "wave-s001", "val": 0.5},
+    {"iteration": 2, "attempt": "a-0003", "sim": "wave-s003", "admitted": False, "parent": "wave-s002", "val": None},
+    {"iteration": 3, "attempt": "a-0004", "sim": "wave-s003", "admitted": True, "parent": "wave-s002", "val": 0.4},
 ]
 
 
@@ -60,7 +60,7 @@ def _kb(root: Path, *, explanations: bool) -> None:
     conn.executescript(SIMULATIONS_DDL + (EXPLANATIONS_DDL if explanations else ""))
     conn.execute(
         "INSERT INTO datasets VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (DATASET, "", "A toy damping problem.", "[]", json.dumps(["u"]), "[]", json.dumps(["rejected toy-s003: no change"]),
+        (DATASET, "", "A wave damping problem.", "[]", json.dumps(["u"]), "[]", json.dumps(["rejected wave-s003: no change"]),
          json.dumps(["damping near 0.8"]), "[]", None, 8, "Goal: lower RMSE.", json.dumps([{"name": "valRmse", "interpretation": "Validation RMSE"}]), "2026-01-01T00:00:00Z"),
     )
     for n, a in enumerate(a for a in ATTEMPTS if a["admitted"]):
@@ -73,7 +73,7 @@ def _kb(root: Path, *, explanations: bool) -> None:
             conn.execute("INSERT INTO lineage VALUES (?,?,?,?)", (a["sim"], a["parent"], "refinement", "lower damping"))
         conn.execute(
             "INSERT INTO analyses (id, datasetId, hypothesis, proposedChange, producedSimulationId, status, createdAt) VALUES (?,?,?,?,?,?,?)",
-            (f"toy-a00{n + 1}", DATASET, f"Hypothesis for {a['sim']}", f"Change for {a['sim']}", a["sim"], "active", "2026-01-01T00:00:00Z"),
+            (f"wave-a00{n + 1}", DATASET, f"Hypothesis for {a['sim']}", f"Change for {a['sim']}", a["sim"], "active", "2026-01-01T00:00:00Z"),
         )
     if explanations:
         for a in ATTEMPTS:
@@ -96,7 +96,7 @@ def _kb(root: Path, *, explanations: bool) -> None:
                 )
         conn.execute(
             "INSERT INTO comparisons VALUES (?,?,?,?,?,?,?)",
-            ("a-0002", "toy-s001", DATASET, "--- s001\n+++ s002\n@@ -5 +5 @@\n-    damping = 1.0\n+    damping = 0.9", "Stored change text.",
+            ("a-0002", "wave-s001", DATASET, "--- s001\n+++ s002\n@@ -5 +5 @@\n-    damping = 1.0\n+    damping = 0.9", "Stored change text.",
              json.dumps({"valRmse": {"parent": 0.9, "child": 0.5, "delta": -0.4}, "valPersistenceReference": {"parent": 1.0, "child": 1.0, "delta": 0}}), "2026-01-01T00:00:00Z"),
         )
     conn.commit()
@@ -111,7 +111,7 @@ def _trace(root: Path) -> None:
                 "attemptId": a["attempt"],
                 "ts": f"2026-01-01T00:0{a['iteration']}:00Z",
                 "datasetId": DATASET,
-                "agent": "toy-agent",
+                "agent": "wave-agent",
                 "simulationId": a["sim"],
                 "declaredParents": [a["parent"]] if a["parent"] else [],
                 "decision": {"admitted": a["admitted"], "tier": "error" if a["admitted"] else "rejected"},
@@ -135,8 +135,8 @@ def make_paper_run(root: Path) -> Path:
     (root / "attempts" / "a-0003" / "candidate.py").write_text(source_of(9))
     (root / "viz").mkdir()
     for case in (0, 1):
-        (root / "viz" / f"toy-s002.{case}.mp4").write_bytes(b"\x00")
-    (root / "run.json").write_text(json.dumps({"runId": "toy-run", "spec": {"agents": ["toy-agent"]}}))
+        (root / "viz" / f"wave-s002.{case}.mp4").write_bytes(b"\x00")
+    (root / "run.json").write_text(json.dumps({"runId": "wave-run", "spec": {"agents": ["wave-agent"]}}))
     (root / "metrics.json").write_text(json.dumps({"status": "ok", "iterations": 4, "admitted": 3}))
     return root
 
@@ -165,7 +165,7 @@ def _index(root: Path, directory: str, schema: str) -> None:
             "metrics": [{"key": "valRmse", "label": "Validation RMSE (index)", "value": a["val"]}] if a["val"] is not None else [],
             "explanation": {"model": f"Index model of {vid}", "changes": "Index changes", "evidence": "", "limits": "", "codeReferences": []},
             "media": {"cases": [{"id": "case-0", "label": "Case 0", "video": f"versions/{vid}/media/case-0.mp4"}]} if a["admitted"] else {"cases": []},
-            "protocol": {"objectiveName": "toy objective", "objectiveScore": a["val"]},
+            "protocol": {"objectiveName": "wave objective", "objectiveScore": a["val"]},
         }
         if a["admitted"]:
             (folder / "media" / "case-0.mp4").write_bytes(b"\x00")

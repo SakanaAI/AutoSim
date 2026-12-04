@@ -361,6 +361,8 @@ def main(argv: list[str] | None = None) -> int:
     mc.add_argument("--dataset", default=None, help="dataset id of --seed")
     sub.add_parser("goal-check",
                    help="check the goal metrics of a problem directory on training cases (JSON request on stdin)")
+    sub.add_parser("app-check", help="check the application code of datasets before a run (metric files and "
+                   "objective; JSON request on stdin, report on stdout)")
     sub.add_parser("metric-preflight", help="start one sandboxed metric worker as an evaluation would and "
                    "check that it answers (JSON on stdout; exit 1 with the worker's error)")
     # Internal: the sandboxed metric worker, spawned by metric_sandbox.py (not for humans).
@@ -398,6 +400,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_metrics_check(args.app_dir, args.kind, args.cases, args.seed, args.dataset)
     if args.command == "goal-check":
         return _cmd_goal_check()
+    if args.command == "app-check":
+        from .app_checks import main as app_check_main  # noqa: PLC0415
+
+        return app_check_main()
     if args.command == "metric-preflight":
         from .metric_sandbox import preflight  # noqa: PLC0415
 

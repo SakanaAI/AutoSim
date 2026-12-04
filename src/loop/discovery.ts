@@ -45,10 +45,19 @@ import {
 } from "./inertIncrement.js";
 import { IterationUndo, PROVIDER_USAGE_LIMIT_STATUS, ProviderUsageLimitError, usageLimitOf, type UsageLimitStop } from "../analysis/usageLimit.js";
 import { callUsage } from "../analysis/callUsage.js";
+import type { PhaseContext, PhaseEvent } from "./progress.js";
+import { AGENT_FAILURE_STATUS, AgentFailureError } from "../agents/failure.js";
+import {
+  afterIterationError, agentFailureRunError, evaluatorRunError, failedCallsRunError, formatRunError, stalledSearchRunError,
+  usageLimitRunError,
+  withContinuation,
+  type RunError,
+} from "./runError.js";
 import type { FailedCall } from "./types.js";
 import { flattenFitParameters } from "../analysisContent/facts.js";
 import type { WriteupMappingTask } from "../analysisContent/prompts.js";
 import type { WriteupDiscoveriesTask, WriteupMappingPort } from "../analysisContent/writeup.js";
+import { nextVersionNumber, versionId, versionLabel } from "../util/versionIds.js";
 
 /** Iterations in a row that end with a failed agent call before the run stops. */
 const STOP_AFTER_FAILED_CALLS = 2;
@@ -56,7 +65,7 @@ export const FAILED_AGENT_CALLS_STATUS = "failedAgentCalls" as const;
 /** Exit code of a run stopped by the failed-call stop (23 and 24 are the infrastructure and stall stops). */
 export const FAILED_AGENT_CALLS_EXIT_CODE = 25;
 /** Stops after which the run can continue from its knowledge base (the cursor is not done). */
-const RESUMABLE_STOPS: ReadonlySet<string> = new Set([PROVIDER_USAGE_LIMIT_STATUS, FAILED_AGENT_CALLS_STATUS]);
+const RESUMABLE_STOPS: ReadonlySet<string> = new Set([PROVIDER_USAGE_LIMIT_STATUS, FAILED_AGENT_CALLS_STATUS, AGENT_FAILURE_STATUS]);
 import { controlsInfrastructureFailure, controlsMetricWorkerFailure, evaluateInBandControls, type InBandControls } from "./inBandControls.js";
 import { REJECTED_ROLLOUT_RETENTION, retainRejectedRollout, stagedRolloutPath } from "./rolloutStaging.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -142,6 +151,9 @@ export interface IterationParams {
   emitTrace?: (e: TraceEvent) => void;
   /** Called when each agent call of the iteration starts (progress output). */
   onCall?: (kind: AgentCallKind) => void;
+  /** Called when each step of the iteration (selection, generation, evaluation, write-up) starts and
+   *  ends, with its wall time, its cause when it failed, and an agent call's usage (`progress.ts`). */
+  onPhase?: (e: PhaseEvent) => void;
   /** In-band trivial controls: the persistence + homogenizer readings for THIS dataset,
    *  evaluated once per run and passed in so every iteration surfaces them as reference points in the
    *  prompt and trace. Undefined = controls off (byte-identical to before). */
@@ -338,7 +350,7 @@ function relatedSimulations(kb: KB, datasetId: string, queryText: string, k = 5)
 /** The per-metric reference bests. For a curated set of key metrics, the active node that scores
  *  best on THAT metric alone, with its id and value — surfaced as REFERENCE POINTS, never a scalar
  *  objective. Without a single "best", a run can end worse than its own best with no signal that it
- *  regressed. This gives the signal WITHOUT a scalar to optimize: it says "the lowest val RMSE so far was on sNNN", per metric,
+ *  regressed. This gives the signal WITHOUT a scalar to optimize: it says "the lowest val RMSE so far was on <dataset>-v<n>", per metric,
  *  so the agent can choose to return to a better ancestor — a decision, not a target. */
 const METRIC_BESTS: { metric: string; label: string; kind: "min" | "max" | "toward1" }[] = [
   { metric: "valRmse", label: "lowest val RMSE", kind: "min" },
@@ -454,6 +466,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     && deps.selector !== undefined;
   if (runSelection) {
     p.onCall?.("selection");
+    p.onPhase?.({ phase: "selection", state: "start" });
     const out = await deps.selector!.select({
       agent: p.agent,
       attemptId,
@@ -509,6 +522,9 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     }
   }
   const selectionMs = runSelection ? Date.now() - selectionT0 : 0;
+  if (runSelection) {
+    p.onPhase?.({ phase: "selection", state: "end", ms: selectionMs, failure: selectionCall?.failure ?? null, usage: selectionCall?.usage ?? null });
+  }
   // A selection call that returned nothing usable must not cost the iteration its lineage.
   //
   // The call exists to LIGHTEN call 2 — an analysis of the whole KB done up front, so the turn that
@@ -531,6 +547,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // ═══ CALL 2 of 3 — MODIFICATION ═══════════════════════════════════════════════════════════════
   const agentT0 = Date.now();
   p.onCall?.("generation");
+  p.onPhase?.({ phase: "generation", state: "start" });
   const result = await method.run({
     attemptId,
     datasetId: p.datasetId,
@@ -597,6 +614,11 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     ...(dataset.promptContract ? { promptContract: dataset.promptContract } : {}),
   });
   const agentMs = Date.now() - agentT0;
+  p.onPhase?.({
+    phase: "generation", state: "end", ms: agentMs,
+    failure: result.candidate.runCode.trim() ? null : (result.candidate.notes ?? "the agent produced no candidate"),
+    usage: callUsage("generation", p.agent, result.candidate.providerRounds ?? [], result.candidate.tokens ?? null, agentMs),
+  });
   // A usage-limit refusal of the generation call stops the run before anything of it is recorded.
   const generationLimit = usageLimitOf({
     stdout: result.candidate.transcript ?? null,
@@ -647,8 +669,8 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     selectedParents = [{ id: bestSimulation.id }];
   }
 
-  const seq = kb.listSimulations({ datasetId: p.datasetId }).length + 1;
-  const simulationId = `${p.datasetId}-s${String(seq).padStart(3, "0")}`;
+  const simulationId = versionId(p.datasetId,
+    nextVersionNumber(kb.listSimulations({ datasetId: p.datasetId }).map((s) => s.id)));
 
   // Change kind against the parent (a measurement, never a refusal).
   const change = attemptChangeKind(bestSimulation?.runCode, result.candidate.runCode,
@@ -671,6 +693,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // Set by the rejection branch: the ring-relative path of the retained artifact, or null. Read by
   // `emitTrace`, which runs after the keep/retain decision.
   let retainedRejected: string | null = null;
+  if (!lineageError) p.onPhase?.({ phase: "evaluation", state: "start" });
   if (lineageError) {
     process.stderr.write(`[lineage] ${attemptId}: ${lineageError} — rejected before evaluation\n`);
     ev = EvalResponse.parse({ ran: false, shapeOk: false, finite: false, message: lineageError });
@@ -820,6 +843,11 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     };
   }
   const evalMs = Date.now() - evalT0;
+  // No candidate: the generation call's end already printed the cause.
+  if (result.candidate.runCode.trim() || !lineageError) p.onPhase?.({
+    phase: "evaluation", state: "end", ms: evalMs,
+    failure: lineageError ? `rejected before evaluation: ${lineageError}` : ev.ran ? null : (ev.message || "the simulation did not run"),
+  });
 
   // Discovery channel: grow what's known about this (cold) dataset from
   // whatever the simulation's fit() reported about the data — available to next iters.
@@ -835,7 +863,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   const workerRefused = ev.metricWorkerFailure?.primaryAffected === true && evaluatedMc.admit;
   if (ev.metricWorkerFailure) {
     const f = ev.metricWorkerFailure;
-    process.stderr.write(`[metrics] ${simulationId}: the metric worker failed (${f.metrics.join(", ") || "no metric"} without a value`
+    process.stderr.write(`[metrics] ${p.datasetId} ${versionLabel(simulationId)}: the metric worker failed (${f.metrics.join(", ") || "no metric"} without a value`
       + `${f.primaryAffected ? "; the objective depends on them, not admitted" : ""}): ${f.error.slice(0, 300)}\n`);
     if (workerRefused) ev = { ...ev, message: `not admitted: the metric worker failed, so the objective has no value (${f.error.slice(0, 300)}); ${ev.message ?? ""}`.trim() };
   }
@@ -900,6 +928,9 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     valRmsePerChannel: ev.valRmsePerChannel ?? null,
     persistenceValRmse: p.referenceControls?.persistence.valRmse ?? null,
     persistenceValRmsePerChannel: p.referenceControls?.persistence.valRmsePerChannel ?? null,
+    ...(ev.valForecastSkill ? { valMetrics: forecastSkillMetrics(ev.valForecastSkill) } : {}),
+    ...(p.referenceControls?.persistence.forecastSkill ? { persistenceValMetrics: p.referenceControls.persistence.forecastSkill } : {}),
+    objectiveScore: ev.objectiveScore ?? null,
     superseded: [],
     analysisId: null,
     preflightRepairs: result.candidate.preflightRepairs?.length ?? 0,
@@ -946,6 +977,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     if (!deps.summarizer) return null;
     const t0 = Date.now();
     p.onCall?.("write-up");
+    p.onPhase?.({ phase: "write-up", state: "start" });
     let mappingTask: WriteupMappingTask | undefined;
     if (admitted && storedSimulationId && p.writeupMapping) {
       const parentId = parentEdges[0]?.id ?? null;
@@ -1027,6 +1059,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     });
     summaryMs = Date.now() - t0;
     summaryCall = out.call;
+    p.onPhase?.({ phase: "write-up", state: "end", ms: summaryMs, failure: out.call.failure, usage: out.call.usage ?? null });
     if (mappingTask && storedSimulationId && p.writeupMapping) {
       p.writeupMapping.accept({
         simulationId: storedSimulationId,
@@ -1043,6 +1076,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
         attemptId,
         iteration: p.iteration,
         text: out.discoveries ?? null,
+        plainSummary: out.plainSummary ?? null,
         ...(out.call.failure ? { failure: out.call.failure } : {}),
         prompt: out.call.prompt,
         attempts: out.call.attempts,
@@ -1254,6 +1288,8 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
         // alone (a constant field that wins is then visible).
         controlPersistenceValRmse: p.referenceControls?.persistence.valRmse ?? null,
         controlPersistenceValRmsePerChannel: p.referenceControls?.persistence.valRmsePerChannel ?? null,
+        ...(p.referenceControls?.persistence.forecastSkill
+          ? { controlPersistenceValMetrics: p.referenceControls.persistence.forecastSkill } : {}),
         controlHomogenizerValRmse: p.referenceControls?.homogenizer.valRmse ?? null,
         // THE FIT LIFECYCLE, per attempt. `fitDefined` ORs the child's namespace reading with the
         // parent's source detector so the two disagreeing is itself visible: child-yes/parent-no is
@@ -1694,7 +1730,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     // `score_splits` always reports >=1. If it happens, `admissionHorizon` silently stays unset on an
     // ADMITTED sim (the onset-vs-admission facet then reads a false absence). Never silent: name it.
     process.stderr.write(
-      `[horizon] ${simulationId}: scorable admit (shapeOk+finite, valRmse=${ev.valRmse}) but ` +
+      `[horizon] ${p.datasetId} ${versionLabel(simulationId)}: scorable admit (shapeOk+finite, valRmse=${ev.valRmse}) but ` +
       `rolloutHorizon===0 — admissionHorizon left UNSET (the evaluator did not report rollout_horizon).\n`,
     );
   }
@@ -1875,14 +1911,18 @@ export interface DiscoveryOptions {
    *  budget: the form the progress lines and `summary.md` print (the trace counts from 0). */
   onIteration?: (log: IterationLog, at: { iteration: number; of: number }) => void;
   /** Awaited after each iteration, after its trace line and before the run's guards: validates and
-   *  stores `analysis-content/` written by the write-up call. Must not throw. */
-  afterIteration?: (log: IterationLog) => Promise<void>;
+   *  stores `analysis-content/` written by the write-up call. Must not throw. `at` as for `onIteration`. */
+  afterIteration?: (log: IterationLog, at: { iteration: number; of: number }) => Promise<void>;
   /** Analysis-content port passed to each iteration's write-up call (on by default unless
    *  `--no-analysis-content`). */
   writeupMapping?: WriteupMappingPort;
   /** Hook for progress logging (stderr): an agent call of an iteration starts. `iteration` counts
    *  from 1 within the dataset, as `onIteration`'s `at`. */
   onCall?: (call: { datasetId: string; iteration: number; of: number; kind: AgentCallKind; agent: string }) => void;
+  /** Hook for progress output and the run's status file: a step starts or ends. The iteration steps
+   *  carry the dataset iteration counted from 1; the dataset steps (reference controls, held-out
+   *  test) carry null. */
+  onPhase?: (at: PhaseContext, e: PhaseEvent) => void;
   /** Per-iteration audit sink; receives every iteration's TraceEvent. */
   onTrace?: (e: TraceEvent) => void;
   /** Fired once per dataset, at the moment the solved stop fires, with the verdict that fired it. The
@@ -1910,6 +1950,10 @@ export interface DiscoveryOptions {
    *  dataset's last iteration, so `init` followed by N single-iteration calls performs the same
    *  operations in the same order as one unlimited call. */
   maxIterations?: number;
+  /** How the run continues from its KB after the resumable stop `error` (`continuationCommand` in
+   *  `runError.ts`, `stoppedRunCommand` in `cli/runDirCollision.ts`): the end of its fix, read when the
+   *  run stops. Absent: the fix says "continue the run". */
+  continueWith?: (error: RunError) => string;
 }
 
 /**
@@ -2041,7 +2085,7 @@ export async function scoreHeldOutTest(
               : !ev.shapeOk ? "candidate output shape mismatch on test split"
               : "evaluator returned no testRmse");
           report = { status: "failed", testRmse: null, fitFallback: false, reason };
-          process.stderr.write(`[test] ${datasetId}/${sim.id}: held-out test failed — ${reason}\n`);
+          process.stderr.write(`[test] ${datasetId} ${versionLabel(sim.id)}: held-out test failed — ${reason}\n`);
         }
         recordHeldOutTest(kb, sim.id, report);
         continue;
@@ -2110,7 +2154,7 @@ export async function scoreHeldOutTest(
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      process.stderr.write(`[test] ${datasetId}/${sim.id}: held-out test threw — ${reason}\n`);
+      process.stderr.write(`[test] ${datasetId} ${versionLabel(sim.id)}: held-out test threw — ${reason}\n`);
       try {
         recordHeldOutTest(kb, sim.id, { status: "failed", testRmse: null, fitFallback: false, reason });
       } catch { /* KB write itself is best-effort */ }
@@ -2287,7 +2331,13 @@ export async function runDiscovery(
   /** Set when a provider usage limit stopped the run (`usageLimit.ts`). */
   let usageLimitStop: UsageLimitStop | undefined;
   /** Set when the failed-call stop fired. */
-  let failedCallsStop: Extract<NonNullable<DiscoveryResult["stopped"]>, { reason: "failed agent calls" }> | undefined;
+  let failedCallsStopped: Extract<NonNullable<DiscoveryResult["stopped"]>, { reason: "failed agent calls" }> | undefined;
+  /** The error that ended the run (`runError.ts`), printed on stderr when it is set. */
+  let stopError: RunError | undefined;
+  const halt = (e: RunError): void => {
+    stopError = withContinuation(e, opts.continueWith?.(e));
+    try { process.stderr.write(formatRunError(stopError)); } catch { /* a full disk loses the report line only */ }
+  };
 
   const start = opts.cursor ?? { datasetIndex: 0, datasetIteration: 0, globalIteration: 0, done: false };
   globalIter = start.globalIteration;
@@ -2303,7 +2353,15 @@ export async function runDiscovery(
     const datasetId = entry.id;
     ensureDataset(datasetId);
     const selectionHorizon = windowFor(datasetId);
+    const datasetAt: PhaseContext = { datasetId, iteration: null, of: run.iterations, agent };
+    const scoreControls = !controlCache.has(datasetId);
+    const controlsT0 = Date.now();
+    if (scoreControls) opts.onPhase?.(datasetAt, { phase: "controls", state: "start" });
     const datasetControls = await controlsFor(datasetId, selectionHorizon);
+    if (scoreControls) {
+      opts.onPhase?.(datasetAt, { phase: "controls", state: "end", ms: Date.now() - controlsT0,
+        failure: controlsInfrastructureFailure(datasetControls) ?? controlsMetricWorkerFailure(datasetControls) });
+    }
     // STARTUP HEALTH SIGNAL — before iteration 0, and before a single agent call is spent. The two
     // framework controls are parameter-free programs the framework itself wrote; if they cannot be
     // evaluated, no candidate can be either, and the condition demonstrably precedes anything the
@@ -2318,9 +2376,10 @@ export async function runDiscovery(
       runStatusDetail = `startup: ${controlFailure}`;
       process.stderr.write(`[infra] ${datasetId}: ${runStatusDetail}\n`);
       process.stderr.write(
-        `[infra] aborting before iteration 0 — status=${INFRASTRUCTURE_FAILURE_STATUS}. `
+        `[infra] aborting before the first iteration — status=${INFRASTRUCTURE_FAILURE_STATUS}. `
         + "This is an environment failure, NOT a statement about the agent.\n",
       );
+      halt(evaluatorRunError(controlFailure, { step: "startup", datasetId }));
       break;
     }
     // In-run guard state. Per dataset: a fresh dataset may land on a different node-local condition,
@@ -2355,6 +2414,7 @@ export async function runDiscovery(
       try {
       log = await runIteration(deps, {
         ...(opts.onCall ? { onCall: (kind: AgentCallKind) => opts.onCall!({ datasetId, iteration: i + 1, of: run.iterations, kind, agent }) } : {}),
+        ...(opts.onPhase ? { onPhase: (e: PhaseEvent) => opts.onPhase!({ datasetId, iteration: i + 1, of: run.iterations, agent }, e) } : {}),
         undo,
         selectionHorizon,
         datasetId,
@@ -2379,16 +2439,26 @@ export async function runDiscovery(
         ...(opts.writeupMapping ? { writeupMapping: opts.writeupMapping, lastOfDataset: i === run.iterations - 1 } : {}),
       });
       } catch (error) {
-        if (!(error instanceof ProviderUsageLimitError)) throw error;
+        if (!(error instanceof ProviderUsageLimitError) && !(error instanceof AgentFailureError)) throw error;
         const undone = undo.run();
         globalIter = globalAtStart;
         cursor = { datasetIndex, datasetIteration: i, globalIteration: globalIter, done: false };
+        if (error instanceof AgentFailureError) {
+          // Authentication refused, or the agent CLI missing or crashing: no later call can succeed.
+          datasetFinished = false;
+          runStatus = AGENT_FAILURE_STATUS;
+          runStatusDetail = error.message;
+          halt(agentFailureRunError(error, { datasetId, iteration: i + 1 }));
+          process.stderr.write(`[agent] run stopped at iteration ${i + 1} of ${datasetId}; ${undone} knowledge-base write(s) undone\n`);
+          break;
+        }
+        halt(usageLimitRunError(error, { datasetId, iteration: i + 1 }));
         runStatus = PROVIDER_USAGE_LIMIT_STATUS;
         runStatusDetail = error.message;
         usageLimitStop = { callKind: error.callKind, agent: error.agent, ...error.refusal, datasetId, datasetIteration: i,
           ...(error.usage ? { usage: error.usage } : {}) };
         process.stderr.write(`[limit] ${error.message}\n`);
-        process.stderr.write(`[limit] run stopped at iteration ${i} of ${datasetId}; the unfinished iteration is not ` +
+        process.stderr.write(`[limit] run stopped at iteration ${i + 1} of ${datasetId}; the unfinished iteration is not ` +
           `recorded (${undone} knowledge-base write(s) undone)\n`);
         datasetFinished = false;
         break;
@@ -2398,14 +2468,23 @@ export async function runDiscovery(
       cursor = { datasetIndex, datasetIteration: i + 1, globalIteration: globalIter, done: false };
       if (opts.afterIteration) {
         try {
-          await opts.afterIteration(log);
+          await opts.afterIteration(log, { iteration: i + 1, of: run.iterations });
         } catch (error) {
-          if (!(error instanceof ProviderUsageLimitError)) throw error;
+          if (!(error instanceof ProviderUsageLimitError) && !(error instanceof AgentFailureError)) throw error;
+          // The iteration is recorded: the error is the content step's, after it (`afterIterationError`).
+          if (error instanceof AgentFailureError) {
+            datasetFinished = false;
+            runStatus = AGENT_FAILURE_STATUS;
+            runStatusDetail = error.message;
+            halt(afterIterationError(agentFailureRunError(error, { datasetId, iteration: i + 1 })));
+            break;
+          }
+          halt(afterIterationError(usageLimitRunError(error, { datasetId, iteration: i + 1 })));
           runStatus = PROVIDER_USAGE_LIMIT_STATUS;
           runStatusDetail = error.message;
           usageLimitStop = { callKind: error.callKind, agent: error.agent, ...error.refusal, datasetId, datasetIteration: i + 1,
             ...(error.usage ? { usage: error.usage } : {}) };
-          process.stderr.write(`[limit] ${error.message}\n[limit] run stopped after iteration ${i} of ${datasetId} (recorded)\n`);
+          process.stderr.write(`[limit] ${error.message}\n[limit] run stopped after iteration ${i + 1} of ${datasetId} (recorded)\n`);
           datasetFinished = false;
           break;
         }
@@ -2422,9 +2501,10 @@ export async function runDiscovery(
             + `evaluated for infrastructure reasons: ${log.message}`;
           process.stderr.write(`[infra] ${runStatusDetail}\n`);
           process.stderr.write(
-            `[infra] aborting at iteration ${i} — status=${INFRASTRUCTURE_FAILURE_STATUS}. `
+            `[infra] aborting at iteration ${i + 1} — status=${INFRASTRUCTURE_FAILURE_STATUS}. `
             + "This is an environment failure, NOT a statement about the agent.\n",
           );
+          halt(evaluatorRunError(log.message, { step: "evaluation", datasetId, iteration: i + 1 }));
           break;
         }
       } else {
@@ -2443,27 +2523,31 @@ export async function runDiscovery(
       failedStreak = log.failedCalls?.length ? [...failedStreak, { datasetIteration: i, calls: log.failedCalls }] : [];
       guards[datasetId] = { consecutiveInfra, stall: stallGuard.snapshot(), ...(failedStreak.length ? { failedCalls: failedStreak } : {}) };
       if (log.failedCalls?.length) {
-        process.stderr.write(`[calls] iteration ${i} of ${datasetId}: failed ${log.failedCalls.map((c) => c.kind).join(", ")} ` +
+        process.stderr.write(`[calls] iteration ${i + 1} of ${datasetId}: failed ${log.failedCalls.map((c) => c.kind).join(", ")} ` +
           `(${failedStreak.length} of ${STOP_AFTER_FAILED_CALLS} in a row)\n`);
+        // Each failed call with its cause, every time: the cause is otherwise only in the attempt record.
+        for (const c of log.failedCalls) process.stderr.write(`[calls]   ${c.kind}: ${c.cause.replace(/\s+/g, " ").slice(0, 500)}\n`);
       }
       if (failedStreak.length >= STOP_AFTER_FAILED_CALLS) {
         runStatus = FAILED_AGENT_CALLS_STATUS;
         runStatusDetail = `${failedStreak.length} consecutive iterations on ${datasetId} ended with failed agent calls: ` +
-          failedStreak.map((f) => `iteration ${f.datasetIteration}: ${f.calls.map((c) => `${c.kind} (${c.cause.slice(0, 160)})`).join("; ")}`).join(" | ");
-        failedCallsStop = { reason: "failed agent calls", datasetId, datasetIteration: i + 1, iterations: failedStreak };
-        process.stderr.write(`[calls] ${runStatusDetail}\n[calls] run stopped after iteration ${i} of ${datasetId}\n`);
+          failedStreak.map((f) => `iteration ${f.datasetIteration + 1}: ${f.calls.map((c) => `${c.kind} (${c.cause.slice(0, 160)})`).join("; ")}`).join(" | ");
+        failedCallsStopped = { reason: "failed agent calls", datasetId, datasetIteration: i + 1, iterations: failedStreak };
+        process.stderr.write(`[calls] ${runStatusDetail}\n[calls] run stopped after iteration ${i + 1} of ${datasetId}\n`);
+        halt(failedCallsRunError(log.failedCalls ?? [], { datasetId, iteration: i + 1 }, FAILED_AGENT_CALLS_EXIT_CODE));
         break;
       }
       if (stallStreak >= STALL_ABORT_AFTER) {
         runStatus = STALLED_SEARCH_STATUS;
         runStatusDetail = `${stallStreak} consecutive iterations on ${datasetId} rejected `
-          + `${log.simulationId} without evaluation ever running; last message: ${log.message}`;
+          + `${versionLabel(log.simulationId)} without evaluation ever running; last message: ${log.message}`;
         process.stderr.write(`[stall] ${runStatusDetail}\n`);
         process.stderr.write(
-          `[stall] aborting at iteration ${i} — status=${STALLED_SEARCH_STATUS}. `
+          `[stall] aborting at iteration ${i + 1} — status=${STALLED_SEARCH_STATUS}. `
           + "Every remaining iteration would repeat this rejection; the row must not read as an "
           + "ordinary completed run.\n",
         );
+        halt(stalledSearchRunError(log.message, { datasetId, iteration: i + 1 }));
         break;
       }
 
@@ -2487,10 +2571,13 @@ export async function runDiscovery(
     // The in-run guard broke the iteration loop; do not start another dataset on the same node.
     if (runStatus) break;
     // Held-out test on this dataset's reported best version.
+    const testT0 = Date.now();
+    opts.onPhase?.(datasetAt, { phase: "test", state: "start" });
     await scoreHeldOutTest(
       kb, deps.evalClient, datasetId, TERMINAL_HORIZON,
       run.nScoredFieldsBy?.[datasetId],
     );
+    opts.onPhase?.(datasetAt, { phase: "test", state: "end", ms: Date.now() - testT0 });
     cursor = {
       datasetIndex: datasetIndex + 1, datasetIteration: 0, globalIteration: globalIter,
       done: datasetIndex + 1 >= run.datasets.length,
@@ -2508,10 +2595,14 @@ export async function runDiscovery(
     result.stopped = { reason: "provider usage limit", ...usageLimitStop };
     // The cursor of the stopped iteration, also for an unlimited call: a continuation reads it.
     result.cursor = cursor;
-  } else if (failedCallsStop) {
-    result.stopped = failedCallsStop;
+  } else if (failedCallsStopped) {
+    result.stopped = failedCallsStopped;
+    result.cursor = cursor;
+  } else if (runStatus === AGENT_FAILURE_STATUS) {
+    // The cursor of the stopped iteration, as for a usage limit.
     result.cursor = cursor;
   }
+  if (stopError) result.error = stopError;
   if (stepped) {
     result.carry = {
       vision: Object.fromEntries(visionStates), horizon: Object.fromEntries(horizonStates),

@@ -49,8 +49,8 @@ describe("context levers and declared parents", () => {
     class DeclaringAnalysis implements AnalysisMethod {
       readonly name = "declaring";
       async run(ctx: AnalysisContext): Promise<AnalysisResult> {
-        const declared = ctx.iteration === 0 ? [] : [{ id: "cyl-s001" }];
-        const parentHeader = ctx.iteration === 0 ? "" : "# PARENT: cyl-s001\n";
+        const declared = ctx.iteration === 0 ? [] : [{ id: "cyl-v1" }];
+        const parentHeader = ctx.iteration === 0 ? "" : "# PARENT: cyl-v1\n";
         return {
           candidate: {
             tags: ["agent", "codex"],
@@ -67,11 +67,11 @@ describe("context levers and declared parents", () => {
       iterations: 2,
     });
     await runDiscovery({ kb, evalClient: new StubEvalClient(), method: new DeclaringAnalysis() }, spec);
-    // iter1's child (cyl-s002) has a lineage edge to its declared parent.
-    expect(kb.parentsOf("cyl-s002")).toEqual(["cyl-s001"]);
+    // iter1's child (cyl-v2) has a lineage edge to its declared parent.
+    expect(kb.parentsOf("cyl-v2")).toEqual(["cyl-v1"]);
     // the analysis persists the resolved compared id + the DECLARED operator (not the heuristic default).
-    const a = kb.listAnalyses({ datasetId: "cyl" }).find((x) => x.producedSimulationId === "cyl-s002");
-    expect(a?.comparedSimulationIds).toEqual(["cyl-s001"]);
+    const a = kb.listAnalyses({ datasetId: "cyl" }).find((x) => x.producedSimulationId === "cyl-v2");
+    expect(a?.comparedSimulationIds).toEqual(["cyl-v1"]);
     expect(a?.recommendedOperator).toBe("tune");
     kb.close();
   });

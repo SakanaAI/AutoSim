@@ -23,7 +23,8 @@ import { extractRollout, parseParentDeclarations } from "./extract.js";
 import { parseAgentUsage } from "./tokens.js";
 import { agentScratchDir, wrapAgentCommand, agentObserveReadsData } from "./agentSandbox.js";
 import { agentTarget, harnessBinary, targetEnv, type AgentTarget } from "../agents/spec.js";
-import { callTimeoutMs } from "../agents/budget.js";
+import { BUDGET_VARIABLE, CALL_TIMEOUT_MARGIN_S, callTimeoutMs, wrapperStopReason } from "../agents/budget.js";
+import { AgentFailureError, agentFailureOf } from "../agents/failure.js";
 import { shimScript, TOOL_CALLS_LOG } from "./shimGuard.js";
 import { renderCandidatePanel } from "../viz/errorPanel.js";
 import { collectImageFeedback } from "./imageFeedback.js";
@@ -875,7 +876,9 @@ export function spawnProvenancedCommand(opts: {
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       logProviderArgv(cwd, env.AUTOSIM_INTERNAL_AGENT_CALL ?? "generation");
-      const failure = didTimeout ? `agent '${agent}' timed out after ${timeoutMs}ms`
+      const failure = didTimeout ? `agent '${agent}' timed out after ${timeoutMs}ms (the call budget ` +
+        `${BUDGET_VARIABLE}${env.AUTOSIM_AGENT_BUDGET_SECONDS ? `=${env.AUTOSIM_AGENT_BUDGET_SECONDS}` : " (default)"} plus ` +
+        `${CALL_TIMEOUT_MARGIN_S} s; raise ${BUDGET_VARIABLE} to give each agent call more time)`
         : code === 0 ? null : `agent '${agent}' exited ${code}`;
       finish(stdout, code, signal, didTimeout, failure);
     });
@@ -1141,16 +1144,32 @@ export class AgentAnalysis implements AnalysisMethod {
     if (precheck) {
       rmSync(workdir, { recursive: true, force: true });
       if (binDir) rmSync(binDir, { recursive: true, force: true });
-      throw new Error(
-        `agent '${ctx.agent}' cannot authenticate: its provider` +
-        `${precheck.provider ? ` '${precheck.provider}'` : ""}` +
-        `${precheck.profile && precheck.profile !== "none" ? ` (profile '${precheck.profile}')` : ""}` +
-        ` reads credentials from the environment variable ${precheck.variable}, which is not set in ` +
-        "the agent environment. Export it in the parent process AND make sure the framework forwards " +
-        "it — SECRET_ENV in src/analysis/agent.ts, or AgentOptions.secretEnv for a non-standard name. " +
-        "No prompt was answered; aborting the run rather than repeating this every iteration.",
-      );
+      throw new AgentFailureError("generation", ctx.agent, {
+        kind: "agentAuthentication",
+        message: `its provider${precheck.provider ? ` '${precheck.provider}'` : ""}` +
+          `${precheck.profile && precheck.profile !== "none" ? ` (profile '${precheck.profile}')` : ""}` +
+          ` reads credentials from the environment variable ${precheck.variable}, which is not set in ` +
+          "the agent environment; no prompt was answered",
+        fix: `export ${precheck.variable} in the environment that starts autosim (list a name that is not a ` +
+          "standard provider variable under secret_env in the application's agent.yaml), then continue the run",
+      });
     }
+    // An agent failure (authentication refused, the agent CLI missing or crashing) ends the call and
+    // the run before a repair round: every later call would fail the same way (`agents/failure.ts`).
+    const stopOnAgentFailure = (s: SpawnResult): void => {
+      const redactText = (text: string): string => redactSecrets(text, env, explicitSecretNames) ?? "";
+      const f = agentFailureOf({
+        agent: ctx.agent, stdout: s.stdout, exitCode: s.provenance.exitCode,
+        failure: s.provenance.failure, stderrTail: redactText(s.stderrTail ?? ""),
+      });
+      if (!f) return;
+      if (!this.opts.keepWorkdir) {
+        rmSync(workdir, { recursive: true, force: true });
+        if (binDir) rmSync(binDir, { recursive: true, force: true });
+      }
+      throw new AgentFailureError("generation", ctx.agent, { ...f, message: redactText(f.message) });
+    };
+    stopOnAgentFailure(spawned);
     let rawStdout = spawned.stdout;
     let failure = spawned.provenance.failure ?? "";
     // Every framework round of this call is harvested on its own. The preflight repair round below
@@ -1319,6 +1338,7 @@ export class AgentAnalysis implements AnalysisMethod {
         const repaired = await this.spawnAgent(
           ctx.agent, workdir, correctionPrompt, env, explicitSecretNames,
         );
+        stopOnAgentFailure(repaired);
         rawStdout = `${rawStdout}\n\n--- PREFLIGHT REPAIR ---\n${repaired.stdout}`;
         spawned = repaired;
         failure = repaired.provenance.failure ?? "";
@@ -1387,6 +1407,10 @@ export class AgentAnalysis implements AnalysisMethod {
     }
 
     const ok = source !== null && source.length > 0;
+    // A call that ended without a program because the wrapper stopped its last attempt (stall or
+    // attempt cap) names that cause and the budget variable first.
+    const stopped = ok ? null : wrapperStopReason(providerRounds, env, "a program");
+    if (stopped) failure = failure ? `${stopped}; ${failure}` : stopped;
     // "The provider was never reached" is a different fact from "the agent produced nothing", and
     // conflating them makes a run retry a deterministic exec failure on every iteration: name it
     // in the failure that reaches the trace, the dead-end record, and the job log. The wording is

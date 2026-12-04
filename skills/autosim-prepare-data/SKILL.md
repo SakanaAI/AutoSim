@@ -7,6 +7,26 @@ description: Prepare scientific trajectory data and scaffold an AutoSim applicat
 
 Turn a scientist's raw trajectory data into a validated AutoSim application directory. Ask the user for domain facts before guessing.
 
+## Rules for every step
+
+- **Ask, then act.** When the data, the fields, the split, the metrics or the scientific question are unclear, ask the user. Do not fill gaps with guesses.
+- **No launch without approval.** This skill prepares data; it never starts `autosim run`, `autosim init` or `autosim iter`, a 1-iteration smoke run included. Launching belongs to the `autosim-search` skill, which shows the user a launch summary and waits for an explicit yes.
+- **Say before writing.** Before `autosim problem new` (without `--check`), `autosim skills install` or `git init`, tell the user which files and folders will be written and where, and wait for a yes. For `autosim skills install`, show the directories that `autosim skills install --dry-run` prints (the home directory of every detected agent, or with `--project` the top level of the enclosing Git repository).
+- **Errors stop the work.** When an `autosim` command exits with a non-zero status, or prints a line that says it refused, failed or halted, show the user the error text verbatim and the fix it names, then stop. Do not retry, work around the error, or edit the installed AutoSim package, the application or the data to get past it, unless the user approves that step.
+- **Plain words.** Explain AutoSim terms when you use them. The glossary is `docs/glossary.md` of the AutoSim package (the `docs/` folder beside the `skills/` folder that `autosim skills list` prints).
+
+## 0. Check that the task fits AutoSim
+
+AutoSim searches for a simulation program that predicts how a system evolves. Before any data work, check the task against these conditions and tell the user the result:
+
+- **Sequential data:** each sample is a trajectory ordered in time (or another ordered axis), with a constant step `dt` inside a trajectory, and long enough for an input window plus a prediction horizon (for example 4 + 8 frames).
+- **Supported shapes:** numeric arrays with the trajectory axis first: a time series per trajectory (0D), or fields on a fixed regular 1D, 2D or 3D grid. All trajectories of one array have the same length and grid. Optional per-trajectory constants (`scalars`) and time-invariant inputs (`staticFields`) are allowed.
+- **One candidate file:** the answer is a program in one Python file (or one Julia file on Linux with `bubblewrap`) that defines `rollout(initial_window, scalars, dt, n_steps, static_fields=None)` and predicts future frames from the input window.
+
+Tasks that do not fit include independent samples without time order (classification or regression on a table), a single snapshot per system, irregular event logs, and questions answered by a statistic or a plot of the data.
+
+When the task does not fit, say which condition fails and why, then ask the user what to do: reshape the task so it fits (for example cut one long record into equal blocks, resample to a constant step, or interpolate onto a regular grid), or continue with ordinary analysis without AutoSim. Never solve the task yourself without AutoSim and present the result as an AutoSim result, and never switch to ordinary analysis without the user's answer.
+
 ## 1. Gather domain information from the user
 
 Ask for:
@@ -16,12 +36,13 @@ Ask for:
 - Spatial layout: 0D time series, 1D/2D/3D grid, grid spacing, and boundary conditions.
 - Optional constant per-trajectory `scalars` and time-invariant `staticFields`.
 - Natural split boundary that prevents leakage (whole trajectories, groups/experiments, time blocks with a gap, or explicit split column; whether a held-out `test` split is wanted or validation-only).
-- Scientific question (`goal`) and any domain agreement metrics beyond RMSE.
+- Scientific question (`goal`) and how a scientist would judge a good prediction, so you can propose domain metrics beyond RMSE (see section 3).
 
 ## 2. Pack trajectories into `.npz`
 
 Store arrays with the trajectory axis first:
-- Dynamic fields: one array `[n_traj, time, *space]` per field, or `[n_traj, time]` for 0D time series (no spatial axes needed). Alternatively, one stacked array `[n_traj, time, *space, n_fields]` named by `fieldsArray`.
+- Dynamic fields: one array `[n_traj, time, *space]` per field, or one stacked array `[n_traj, time, *space, n_fields]` named by `fieldsArray`.
+- 0D time series: one array `[n_traj, time]` per field, with no spatial axes. The candidate then receives `initial_window` as `[T, F]` and returns `[n_steps, F]`, and the search agent's prompt states these shapes. Do not add singleton spatial axes such as `[n_traj, time, 1, 1]`.
 - Optional constant scalars: `[n_traj]` per scalar.
 - Optional static fields: `[n_traj, *space]` per static field.
 - Single long recording: set `n_traj = 1` and use `"rule": "block"` with a non-zero `gap` (at least `input + horizon` frames).
@@ -41,14 +62,64 @@ Store arrays with the trajectory axis first:
 }
 ```
 
-Key split and extension rules:
-- `split.rule`: `"trajectory"`, `"group"` (`"by": "<array>"`), `"block"` (`"gap": <frames>`), or `"column"` (`"by": "<array>"` with values `train`, `val`, `test`, `ood`, or `none`).
+Split rules (`split`), one object per rule:
+
+```json
+[
+  { "rule": "trajectory", "seed": 0, "fractions": { "val": 0.25, "test": 0.25 } },
+  { "rule": "group", "key": "experiment_id", "seed": 0, "fractions": { "val": 0.25, "test": 0.25 } },
+  { "rule": "block", "gap": 12, "fractions": { "val": 0.2, "test": 0.2 } },
+  { "rule": "column", "key": "split_label" }
+]
+```
+
+- `trajectory`: whole trajectories go to train, validation or test.
+- `group`: whole groups go to one split; `key` names an array `[n_traj]` of group labels in the `.npz`.
+- `block`: each trajectory's time axis is cut into train, validation and test blocks, with `gap` frames dropped at each boundary.
+- `column`: `key` names an array `[n_traj]` of split labels (`train`, `val`, `test`, `ood`); trajectories with any other label are not used.
 - Cross-split identical windows are blocked by default (`"allowDuplicates": true` overrides only if explicitly intended).
-- Validation-only dataset: set `"fractions": { "val": 0.25, "test": 0 }` (or omit `test` labels in a `column` split).
-- Optional `goal`: `{ "question": "...", "hypothesis": "...", "criteria": ["..."] }`. To steer the search toward a custom metric, name that metric (key and title) in `criteria`; the agent reads the goal and metric values in all three calls and never sees `objective(values)`.
-- Optional `metrics`: `{ "file": "metrics.py", "functions": [{ "name": "valMyMetric", "function": "my_metric", "direction": "lower", "unit": "...", "description": "..." }] }`. Each function has signature `fn(pred, truth, sample, profile) -> float | None`. Optional `objective(values) -> (score, note)` changes only which version is reported (not what the agent optimizes); `values` holds only the problem's own metrics (not `valRmse`), so combine accuracy with constraint metrics (for example by adding a custom RMSE function) to prevent trivial programs from winning.
+- Validation-only dataset: set `"fractions": { "val": 0.25, "test": 0 }` (or give no trajectory the label `test` in a `column` split).
+
+Optional scientific goal (`goal`), shown to the search agent in every call:
+
+```json
+{ "question": "Which mechanism limits the growth?", "hypothesis": "Grazing balances growth at high density.", "criteria": ["valPhaseError below 0.1"] }
+```
+
+To steer the search toward a custom metric, name that metric (key and title) in `criteria`; the agent reads the goal and the metric values in all three calls and never sees `objective(values)`.
+
+Optional custom metrics (`metrics`), computed by functions in a Python file beside the draft:
+
+```json
+{ "file": "metrics.py", "functions": [{ "name": "valMyMetric", "function": "my_metric", "direction": "lower", "unit": "1", "description": "what the metric measures" }] }
+```
+
+- Each function has the signature `fn(pred, truth, sample, profile) -> float | None`. Metric names start with `val` and an upper-case letter.
+- An optional `objective(values) -> (score, note)` in the same file changes only which version is reported (not what the agent optimizes); `values` holds only the problem's own metrics (not `valRmse`), so combine accuracy with constraint metrics (for example by adding a custom RMSE function) to prevent trivial programs from winning.
+- `autosim run` and `autosim init` check these files once before the first iteration: the module imports, the functions accept their arguments, and each metric and `objective(values)` runs on 4 training cases. An error stops the start with the file, the function and the fix (`docs/applications.md` of the AutoSim package, section "Check before each run"): show it to the user (rules above) and propose the change to the metric file.
+- An optional `defaultMetric` at the top of `metrics/<id>.json` (or in `draft.json`) names the metric viewers show first. No prompt reads it, and it does not change the reported version.
+
+### Propose metrics with the user
+
+AutoSim scores every version by validation RMSE beside the persistence baseline (repeat the last input frame). It does not ask for other metrics. Ask the user how they judge a prediction and propose metrics with a direction (`lower` or `higher`) and, where the user has one, a threshold for "good enough". Write them down in the launch summary of the `autosim-search` skill.
+
+- **Oscillating or cyclic dynamics** (seasons, predator-prey cycles, waves, tides): RMSE alone rewards a flat prediction near the mean: a forecast with the right period and amplitude but a phase error above 60 degrees scores worse than a flat line at the mean, so the search can settle on flat programs. Propose metrics that measure the oscillation as well, for example amplitude ratio, dominant period or spectral peak error, phase error, or correlation over the horizon, and name them in the goal criteria.
+- **Conserved quantities, positivity or bounds:** a metric for the drift of the conserved quantity or the fraction of negative values.
+- **Events:** timing or size error of peaks, fronts or extinctions.
+
+### Custom plots and animations (views)
+
+When the user asks for a plot, an animation or a data series of the results (a phase portrait, a transect, a spectrum), write it as view code at setup, beside the metrics code: `autosim/views/<dataset id>.py`.
+
+- Each top-level function `view_<name>(data, out)` is one view. It reads `data.cases` (per case `truth` and `pred` as float64 `[steps, *spatial, field]`, `input`, `scalars`, `dt`), `data.fields`, `data.label` and `data.metrics`, writes its files (PNG, GIF, MP4, SVG, JSON, CSV) into the directory `out`, and may return a caption; the first docstring line is the title.
+- Write one function per plot and import matplotlib inside the function with the Agg backend. Compute metrics in `metrics/`, never in a view.
+- Describe each view to the user (what it draws, its axes, its files) and confirm it before the run. Do not start a run to test a view: views are checked when the next run the user approved starts.
+- `autosim run` dry-runs every view on training cases before the first iteration and refuses to start when one fails. Show the user the cause it prints (error rule above) and propose the fix to the view file.
+- After a run, `autosim viz views <run dir>` regenerates the outputs with an edited view file. Outputs: `<run dir>/views/<version id>/<view name>/` and `views/manifest.json`. Reference: `docs/views.md` of the AutoSim package.
 
 ## 4. Scaffold, verify, and isolate raw data
+
+After the user agreed on the files and folders to write:
 
 ```sh
 mkdir -p my-project && git -C my-project init
@@ -58,17 +129,22 @@ git -C my-project add autosim && git -C my-project commit -m "application: my_pr
 autosim doctor --app my-project/autosim
 ```
 
+- `--check` writes nothing: show the user the window counts per split, the shapes, the leakage warnings and the persistence baseline RMSE it prints.
+- A `refused:` line or a `FAILED` check is an error: show it verbatim with the fix it names and stop (rules above).
 - Pass `--data-root` to `problem new` to reference `data.npz` in place instead of copying it into `autosim/data/`.
-- Keep raw data inside the application repository or declared `--data-root` so Linux `bubblewrap` hides it from the search agent.
+- Keep raw data inside the application repository or the declared data root: on Linux with `bubblewrap` AutoSim hides those folders from the coding agent, and a copy elsewhere stays readable (see `docs/sandbox.md` of the AutoSim package).
 - Never place ground-truth solvers or held-out validation/test targets in `descriptions/` or `references/`.
-- Stop and confirm window counts, persistence baseline RMSE, and metric checks (`ok`) with the user before running AutoSim.
+- Stop and confirm the window counts, the persistence baseline RMSE, and the metric checks (`ok`) with the user. Then hand over to the `autosim-search` skill, which prepares the launch summary.
 
 ## 5. Refine an existing application
 
 After a sanity run, edit the live files directly:
 - `descriptions/<id>.md` (domain context shown to the agent)
 - `goals/<id>.json` and `rubrics/<id>.json`
+- `views/<id>.py` (plots and animations of each version; see section 3)
 - `metrics/<id>.py` and `metrics/<id>.json` (verify with `autosim evaluate --app my-project/autosim --datasets <id> --program <candidate.py>` or `eval "$(autosim setup --show)" && PYTHONPATH="$AUTOSIM_EVAL_PYDIR" "$AUTOSIM_EVAL_PYTHON" -m autosim_eval metrics-check --app-dir my-project/autosim --kind <id> --cases cases.npz`)
 - `references/` (context snippets, never seed code or hidden ground truth)
 
-Do not edit `problem.json`; it is a write-only provenance record. If the underlying `.npz` or split manifest changes, delete `my-project/autosim` (or use a new output path) and re-run `autosim problem new`.
+A run continued with `--previous-kb` picks up these edits and evaluates the earlier versions again when the metrics or the goal changed (skill `autosim-search`, section 4).
+
+Do not edit `problem.json`; it is a write-only provenance record. If the underlying `.npz` or split manifest changes, delete `my-project/autosim` (or use a new output path) and re-run `autosim problem new`; such a change also needs a new run without `--previous-kb`.

@@ -1,5 +1,6 @@
 // `autosim analyze --kb <path>`: write the analysis content (math-to-code mappings, parameter and
-// term tracking, discoveries text) for every admitted version of a knowledge base that lacks it.
+// term tracking, discoveries text and plain summary) for every admitted version of a knowledge base
+// that lacks it.
 // Serves runs made with `--no-analysis-content`, finished runs, and versions whose write-up
 // mapping failed validation (`--retry-failed`).
 
@@ -16,7 +17,7 @@ import { generateAnalysisContent } from "../../analysisContent/generate.js";
 import { contentCallerFor, describeReport } from "../../analysisContent/hook.js";
 import { namedSecretEnv, STEP_META } from "./run.js";
 
-/** Exit code when a mapping or the discoveries text could not be written. */
+/** Exit code when a mapping, the discoveries text or the plain summary could not be written. */
 export const ANALYZE_INCOMPLETE_EXIT_CODE = 4;
 
 export interface AnalyzeOptions {
@@ -92,7 +93,9 @@ export async function analyzeCommand(o: AnalyzeOptions): Promise<void> {
     });
     if (!o.quiet) process.stderr.write(`[content] ${describeReport(report)}\n`);
     process.stdout.write(JSON.stringify({ kb: kbPath, contentDir: join(bundleDir, "analysis-content"), ...report }, null, 2) + "\n");
-    if (report.failed.length > 0 || report.discoveries === "failed") process.exitCode = ANALYZE_INCOMPLETE_EXIT_CODE;
+    if (report.failed.length > 0 || report.discoveries === "failed" || report.plainSummary === "failed") {
+      process.exitCode = ANALYZE_INCOMPLETE_EXIT_CODE;
+    }
   } finally {
     kb.close();
   }

@@ -4,7 +4,7 @@
 #   1. install the package into a fresh npm prefix (from `npm pack` of this checkout, a given .tgz,
 #      or a Git URL) and record a checksum of every installed file;
 #   2. autosim --version, autosim setup, autosim doctor;
-#   3. copy the example application out of the package, make its toy data, and write a new
+#   3. copy the example application out of the package, make its wave data, and write a new
 #      application directory from that data with autosim problem new;
 #   4. autosim run --app on it: two iterations, the scripted agent of examples/agents/ (no provider call), the
 #      subprocess evaluator; autosim doctor --app; the example application's reference program
@@ -30,7 +30,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 log() { printf '[smoke] %s\n' "$*"; }
 
 prefix="$work/prefix"
-rm -rf "$prefix" "$work/app-template" "$work/project" "$work/run" "$work/config" "$work/skills-out"
+rm -rf "$prefix" "$work/damped-wave" "$work/project" "$work/run" "$work/config" "$work/skills-out"
 mkdir -p "$prefix"
 # Configuration, caches and the Python environment stay inside the work directory.
 export XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" npm_config_cache="$work/npm-cache"
@@ -68,26 +68,26 @@ else
 fi
 "$autosim" doctor
 
-# 3. The example application, copied out of the package, makes the toy data; problem new writes a
+# 3. The example application, copied out of the package, makes the wave data; problem new writes a
 #    new application directory from that data.
-"$autosim" example copy "$work/app-template" >/dev/null
-[ -f "$work/app-template/.gitignore" ] || { echo "autosim example copy wrote no .gitignore" >&2; exit 1; }
+"$autosim" example copy "$work/damped-wave" >/dev/null
+[ -f "$work/damped-wave/.gitignore" ] || { echo "autosim example copy wrote no .gitignore" >&2; exit 1; }
 python="$(node -p "JSON.parse(require('fs').readFileSync('$XDG_CONFIG_HOME/autosim/python.json','utf8')).python" 2>/dev/null || true)"
 python="${AUTOSIM_EVAL_PYTHON:-$python}"
 mkdir -p "$work/data"
-"$python" - "$work/app-template/autosim/tools/stage_toy.py" "$work/data/toy.npz" <<'PY'
+"$python" - "$work/damped-wave/autosim/tools/stage_damped_wave.py" "$work/data/wave.npz" <<'PY'
 import importlib.util, sys
 import numpy as np
-spec = importlib.util.spec_from_file_location("stage_toy", sys.argv[1])
-toy = importlib.util.module_from_spec(spec); spec.loader.exec_module(toy)
-fields, scalars = zip(*(toy.trajectories(split, n) for split, n in toy.SPLITS.items()))
+spec = importlib.util.spec_from_file_location("stage_damped_wave", sys.argv[1])
+wave = importlib.util.module_from_spec(spec); spec.loader.exec_module(wave)
+fields, scalars = zip(*(wave.trajectories(split, n) for split, n in wave.SPLITS.items()))
 u = np.concatenate(fields)[..., 0]           # [trajectory, time, y, x]
 s = np.concatenate(scalars)
 np.savez(sys.argv[2], u=u, damping=s[:, 0], speed=s[:, 1])
-print(f"[smoke] toy data {u.shape} -> {sys.argv[2]}")
+print(f"[smoke] wave data {u.shape} -> {sys.argv[2]}")
 PY
 cat >"$work/data/draft.json" <<'JSON'
-{"schema": "autosim-problem/1", "id": "toy_wave",
+{"schema": "autosim-problem/1", "id": "custom_wave",
  "description": "A damped wave travelling along x on a 4 x 16 grid; one trajectory per damping and speed.",
  "fields": {"u": {"unit": "1", "description": "wave amplitude"}},
  "scalars": {"damping": {"unit": "1/s", "description": "damping rate"}, "speed": {"unit": "rad/s", "description": "phase speed"}},
@@ -97,30 +97,30 @@ cat >"$work/data/draft.json" <<'JSON'
 JSON
 mkdir -p "$work/project"
 app="$work/project/autosim"
-"$autosim" problem new --data "$work/data/toy.npz" --draft "$work/data/draft.json" --out "$app"
+"$autosim" problem new --data "$work/data/wave.npz" --draft "$work/data/draft.json" --out "$app"
 grep -qx 'data/\*/trajectories.npz' "$app/.gitignore" || { echo "problem new wrote no .gitignore for its data" >&2; exit 1; }
 
 # 4. A short run with a scripted agent on PATH: it answers each call kind with a fixed reply and
 #    writes a persistence program; no provider is called.
 # The scripted agent that `autosim example copy` placed in the copy answers every call; no provider
 # is called. AUTOSIM_AGENT_SANDBOX=on (the CI sandbox job) runs it inside the agent sandbox.
-agent="$work/app-template/agents/persistence-agent.cjs"
+agent="$work/damped-wave/agents/persistence-agent.cjs"
 [ -x "$agent" ] || { echo "autosim example copy wrote no executable agents/persistence-agent.cjs" >&2; exit 1; }
 export AUTOSIM_AGENT_SANDBOX="${AUTOSIM_AGENT_SANDBOX:-none}"
-"$autosim" run --app "$app" --datasets toy_wave --agent "$agent" --iterations 2 --kb "$work/run/kb.sqlite"
+"$autosim" run --app "$app" --datasets custom_wave --agent "$agent" --iterations 2 --kb "$work/run/kb.sqlite"
 "$autosim" doctor --app "$app"
 
 # 4a. The example application itself, on the core profile: its data staged into its copy, its
 #     reference program scored by the evaluator at a near-zero error.
-template="$work/app-template/autosim"
+example="$work/damped-wave/autosim"
 eval "$("$autosim" setup --show)"
-"$AUTOSIM_EVAL_PYTHON" "$template/tools/stage_toy.py" "$template/data" >/dev/null
-"$autosim" doctor --app "$template" | grep -E "^(pass|warn|fail) +application"
-"$autosim" evaluate --app "$template" --datasets app_template_toy \
-  --program "$template/tools/reference_toy.py" >"$work/template-eval.json" || true
+"$AUTOSIM_EVAL_PYTHON" "$example/tools/stage_damped_wave.py" "$example/data" >/dev/null
+"$autosim" doctor --app "$example" | grep -E "^(pass|warn|fail) +application"
+"$autosim" evaluate --app "$example" --datasets damped_wave \
+  --program "$example/tools/reference_damped_wave.py" >"$work/example-eval.json" || true
 node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const v=r.scored ? r.evaluation?.valRmse : undefined;
-  if (!(v < 1e-3)) { console.error("[smoke] template reference not scored near zero: " + JSON.stringify(r).slice(0, 400)); process.exit(1); }
-  console.log("[smoke] template: reference program scored, valRmse " + v.toExponential(2));' "$work/template-eval.json"
+  if (!(v < 1e-3)) { console.error("[smoke] example reference not scored near zero: " + JSON.stringify(r).slice(0, 400)); process.exit(1); }
+  console.log("[smoke] example: reference program scored, valRmse " + v.toExponential(2));' "$work/example-eval.json"
 unset AUTOSIM_EVAL_PYDIR
 [ -n "${SMOKE_PYTHON:-}" ] || unset AUTOSIM_EVAL_PYTHON
 
@@ -140,7 +140,7 @@ function rollout(initial_window, scalars, dt, n_steps)
     return repeat(last, n_steps, ntuple(_ -> 1, ndims(initial_window) - 1)...)
 end
 JL
-  "$autosim" evaluate --app "$app" --datasets toy_wave \
+  "$autosim" evaluate --app "$app" --datasets custom_wave \
     --program "$work/persist.jl" >"$work/julia-eval.json" || true
   node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); const v=r.scored ? r.evaluation?.valRmse : undefined;
     if (!Number.isFinite(v)) { console.error("[smoke] the Julia program was not scored: " + JSON.stringify(r).slice(0, 400)); process.exit(1); }
@@ -156,7 +156,7 @@ fi
 log "installed package unchanged ($(wc -l <"$work/manifest-after.txt" | tr -d ' ') files)"
 # Files that setup, doctor, skills and the agent resolution read from the installed package.
 for f in py/requirements.txt py/requirements-media.txt py/requirements-julia.txt py/julia-packages.json \
-         py/autosim_viz/notebooks/analysis.py adapters/headless.sh examples/application-template/autosim/__init__.py \
+         py/autosim_viz/notebooks/analysis.py adapters/headless.sh examples/damped-wave/autosim/__init__.py \
          skills/autosim-quickstart/SKILL.md skills/autosim-prepare-data/SKILL.md skills/autosim-search/SKILL.md LICENSE; do
   [ -f "$pkg/$f" ] || { echo "the installed package lacks $f" >&2; exit 1; }
 done

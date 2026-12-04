@@ -62,7 +62,7 @@ def _trajectories(tmp_path, n=12, t=40, nx=8, name="traj.npz"):
 
 
 def _draft(tmp_path, **over):
-    d = {"schema": "autosim-problem/1", "id": "toy_decay",
+    d = {"schema": "autosim-problem/1", "id": "wave_decay",
          "fields": {"u": {"unit": "m/s"}, "v": {"unit": "m/s"}}, "scalars": {"k": {"unit": "1/s"}},
          "dt": 0.1, "description": "Decaying fields.",
          "windows": {"input": 2, "horizon": 6, "stride": 8},
@@ -99,11 +99,11 @@ def test_trajectory_split_writes_a_loadable_rollout_problem(tmp_path):
     assert spec.field_names == ["u", "v"] and spec.n_steps_input == 2 and spec.max_horizon == 6
     s = data["val"][0]
     assert s["data_in"].shape == (2, 8, 2) and s["data_out"].shape == (6, 8, 2) and s["scalars"].shape == (1,)
-    m = json.loads((out / "data" / "toy_decay" / "split_manifest.json").read_text())
+    m = json.loads((out / "data" / "wave_decay" / "split_manifest.json").read_text())
     labels = m["trajectoryLabels"]
     for split, wins in m["windows"].items():
         assert {labels[i] for i, _ in wins} == {split}
-    display = json.loads((out / "metrics" / "toy_decay.json").read_text())
+    display = json.loads((out / "metrics" / "wave_decay.json").read_text())
     assert display["penalties"] == {"dynamics": True, "variance": True}
 
 
@@ -212,8 +212,8 @@ def test_metric_draft_is_copied_and_checked(tmp_path):
     assert report["status"] == "written", report
     check = report["check"]["metricsCheck"]["valWeightedError"]
     assert check["ok"] is True and check["readings"]["identity"] == pytest.approx(0.0)
-    assert (out / "metrics" / "toy_decay.py").read_text() == WEIGHTED_METRICS
-    display = json.loads((out / "metrics" / "toy_decay.json").read_text())
+    assert (out / "metrics" / "wave_decay.py").read_text() == WEIGHTED_METRICS
+    display = json.loads((out / "metrics" / "wave_decay.json").read_text())
     assert [m["name"] for m in display["metrics"]] == ["valRmse", "valWeightedError"]
 
 
@@ -260,7 +260,7 @@ def test_rollout_metric_draft_is_checked(tmp_path):
     report = scaffold.run(str(_trajectories(tmp_path)), str(draft), str(out))
     assert report["status"] == "written", report
     assert report["check"]["metricsCheck"]["valFinalError"]["ok"] is True
-    display = json.loads((out / "metrics" / "toy_decay.json").read_text())
+    display = json.loads((out / "metrics" / "wave_decay.json").read_text())
     assert display["penalties"] == {"dynamics": False, "variance": True}
 
 
@@ -358,7 +358,7 @@ def test_0d_time_series_description_avoids_empty_grid(tmp_path):
     x = rng.normal(size=(12, 40))
     path = tmp_path / "ts0d.npz"
     np.savez(path, x=x)
-    draft = {"schema": "autosim-problem/1", "id": "toy_0d",
+    draft = {"schema": "autosim-problem/1", "id": "wave_0d",
              "fields": {"x": {"unit": "1"}}, "dt": 1.0, "description": "Scalar series.",
              "windows": {"input": 2, "horizon": 6, "stride": 8},
              "split": {"rule": "trajectory", "seed": 0, "fractions": {"val": 0.25, "test": 0.25}}}
@@ -367,6 +367,6 @@ def test_0d_time_series_description_avoids_empty_grid(tmp_path):
     out = tmp_path / "app0d"
     report = scaffold.run(str(path), str(draft_path), str(out))
     assert report["status"] == "written", report
-    desc = (out / "descriptions" / "toy_0d.md").read_text()
+    desc = (out / "descriptions" / "wave_0d.md").read_text()
     assert "on a grid []" not in desc
     assert "time series (no spatial grid)" in desc

@@ -24,7 +24,7 @@ export function rotationSeed(dir: string): string {
  *  parent. Run them in the call's working directory, where the prompt is `PROMPT.md`. */
 export const WRITE_PROPOSAL_SH: readonly string[] = [
   'obs=$(grep -oE "[a-z0-9_]+-o-[0-9a-f]{8,}" PROMPT.md | sort -u | head -n 1)',
-  'parent=$(grep -oE "[a-z0-9_]+-s[0-9]{3}" PROMPT.md | sort -u | tail -n 1)',
+  'parent=$(grep -oE "[a-z0-9_]+-[sv][0-9]+" PROMPT.md | sort -V -u | tail -n 1)',
   'if [ -n "$parent" ]; then parents="[\\"$parent\\"]"; else parents="[]"; fi',
   'printf \'{"parentSimulationIds":%s,"observationIds":["%s"],"hypothesis":"The field changes slowly, so the last frame predicts the next ones.","change":"Repeat the last observed frame.","expectedChanges":{"valRmse":"decrease"}}\' "$parents" "$obs" > proposal.json',
 ];

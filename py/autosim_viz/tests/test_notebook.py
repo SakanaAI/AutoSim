@@ -67,7 +67,7 @@ def test_analysis_notebook_single_run_with_staged_npz(tmp_path):
     rng = np.random.default_rng(7)
     truth = rng.uniform(0, 1, size=(6, 8, 8, 2)).astype(np.float16)
     pred = (truth.astype(np.float32) + 0.02).astype(np.float16)
-    for vid in ("toy-s001", "toy-s002", "toy-s003"):
+    for vid in ("wave-s001", "wave-s002", "wave-s003"):
         np.savez_compressed(
             root / "rollouts" / f"{vid}@deadbeef.npz",
             truth_0=truth,
@@ -96,7 +96,7 @@ def test_analysis_notebook_single_run_with_staged_npz(tmp_path):
 def _early_run(root: Path, admitted: int) -> Path:
     """A run at its first iterations: the explanation fixture cut to ``admitted`` admitted versions."""
     make_explanation_run(root)
-    keep = ["toy-s001", "toy-s002"][:admitted]
+    keep = ["wave-s001", "wave-s002"][:admitted]
     conn = sqlite3.connect(root / "kb.sqlite")
     conn.execute(f"DELETE FROM simulations WHERE id NOT IN ({','.join('?' * len(keep)) or 'NULL'})", keep)
     conn.execute("DELETE FROM explanations WHERE simulationId IS NULL OR simulationId NOT IN (%s)" % (",".join("?" * len(keep)) or "NULL"), keep)
@@ -127,4 +127,4 @@ def test_analysis_notebook_on_each_run_kind(tmp_path, first):
     if first == "no-version":
         assert "Waiting for the first evaluated model" in html
     else:
-        assert "Search Lineage Tree" in html and ("toy-s00" in html or "s00" in html)
+        assert "Search Lineage Tree" in html and ("wave-s00" in html or "s00" in html)

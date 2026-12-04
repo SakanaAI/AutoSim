@@ -25,7 +25,8 @@ import numpy as np
 SCHEMA = "autosim-problem/1"
 _ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 DRAFT_KEYS = {"schema", "id", "name", "description", "displayName", "allowDuplicates", "goal", "metrics", "aux",
-              "split", "fields", "fieldsArray", "scalars", "staticFields", "dt", "windows", "penalties"}
+              "split", "fields", "fieldsArray", "scalars", "staticFields", "dt", "windows", "penalties",
+              "defaultMetric"}
 METRIC_DRAFT_KEYS = {"file", "helpers", "functions"}
 METRIC_ENTRY_KEYS = {"name", "function", "direction", "unit", "description", "title", "aggregate"}
 #: Keys of an earlier draft format, refused with the reason so the owner can delete them.
@@ -143,6 +144,13 @@ def _parse_common(draft: dict[str, Any], base_dir: str) -> dict[str, Any]:
         out["goal"] = {"question": str(goal["question"]), "hypothesis": str(goal["hypothesis"]),
                        "criteria": [str(c) for c in criteria]}
     out["metrics"] = _parse_metrics(draft.get("metrics"), base_dir)
+    default = draft.get("defaultMetric")
+    if default is not None:
+        # The metric a viewer shows by default; no prompt reads it (problem_metrics.default_metric).
+        names = ["valRmse", "objectiveScore"] + [f["name"] for f in out["metrics"].get("functions", [])]
+        if default not in names:
+            raise ScaffoldError(f"defaultMetric {default!r} must be one of {names}")
+        out["defaultMetric"] = default
     aux = draft.get("aux") or {}
     if not isinstance(aux, dict) or any(not _ID.match(str(k)) or not isinstance(v or {}, dict)
                                         or set(v or {}) - {"description"} for k, v in aux.items()):
@@ -236,6 +244,8 @@ def _metric_files(draft: dict[str, Any], out: Path) -> None:
                 "description": "Root mean square error over the scored fields and steps of the validation windows"}]
     display: dict[str, Any] = {"schema": "autosim-metrics/1", "metrics": builtin + list(md.get("functions", [])),
                                "penalties": dict(draft["penalties"])}
+    if draft.get("defaultMetric"):
+        display["defaultMetric"] = draft["defaultMetric"]
     (out / "metrics" / f"{pid}.json").write_text(json.dumps(display, indent=1))
     if md:
         # Problem-owner code: copied unchanged, checked below, and run by the evaluator in the metric
