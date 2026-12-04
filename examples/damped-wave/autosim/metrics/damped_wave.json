@@ -13,21 +13,21 @@
    "function": "corr_mean",
    "direction": "higher",
    "unit": "1",
-   "description": "Pattern correlation of u, mean over the steps of the window (1 is ideal)"
+   "description": "Pattern correlation of the displacement, mean over the steps of the window (1 is ideal)"
   },
   {
    "name": "valDampedWaveCorrLast",
    "function": "corr_last",
    "direction": "higher",
    "unit": "1",
-   "description": "Pattern correlation of u at the last step of the window (1 is ideal)"
+   "description": "Pattern correlation of the displacement at the last step of the window (1 is ideal)"
   },
   {
    "name": "valDampedWaveAmpRatio",
    "function": "amp_ratio",
    "direction": "higher",
    "unit": "1",
-   "description": "Amplitude ratio of u, prediction over truth (1 is ideal)"
+   "description": "Amplitude ratio of the displacement, prediction over truth (1 is ideal)"
   }
  ],
  "penalties": {

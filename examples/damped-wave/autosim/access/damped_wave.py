@@ -33,6 +33,11 @@ def load_samples():
         if split not in want:
             continue
         with h5py.File(_split_file(split), "r") as f:
+            missing = [name for name in FIELD_NAMES if name not in f["t0_fields"]]  # noqa: F821
+            if missing:  # data staged by an earlier version of tools/stage_damped_wave.py
+                raise RuntimeError(f"{DATASET_ID}: {f.filename} has no field {', '.join(missing)} (it holds "  # noqa: F821
+                                   f"{', '.join(f['t0_fields'])}); stage the data again: "
+                                   f"run tools/stage_damped_wave.py {DATA_ROOT}")  # noqa: F821
             fields = np.stack([f["t0_fields"][name][()] for name in FIELD_NAMES], axis=-1)  # noqa: F821
             names = [n.decode() if isinstance(n, bytes) else str(n) for n in f["scalars"].attrs["field_names"]]
             scalars = np.stack([f["scalars"][n][()] for n in names], axis=1).astype(np.float64)

@@ -20,18 +20,18 @@ def _pattern_corr(p: np.ndarray, t: np.ndarray) -> float | None:
 
 
 def corr_mean(pred, truth, sample, profile):
-    """Pattern correlation of u, mean over the steps of the window."""
+    """Pattern correlation of the displacement, mean over the steps of the window."""
     corr = [_pattern_corr(pred[k, ..., 0], truth[k, ..., 0]) for k in range(truth.shape[0])]
     defined = [c for c in corr if c is not None]
     return float(np.mean(defined)) if defined else None
 
 
 def corr_last(pred, truth, sample, profile):
-    """Pattern correlation of u at the last step of the window."""
+    """Pattern correlation of the displacement at the last step of the window."""
     return _pattern_corr(pred[-1, ..., 0], truth[-1, ..., 0])
 
 
 def amp_ratio(pred, truth, sample, profile):
-    """Amplitude ratio of u over the window, prediction over truth."""
+    """Amplitude ratio of the displacement over the window, prediction over truth."""
     truth_sq = float(np.sum(truth[..., 0] ** 2))
     return math.sqrt(float(np.sum(pred[..., 0] ** 2)) / truth_sq) if truth_sq > 0 else None

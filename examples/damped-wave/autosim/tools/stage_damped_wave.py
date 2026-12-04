@@ -18,6 +18,7 @@ import sys
 import numpy as np
 
 NAME = "damped_wave"
+FIELD = "displacement"  # the one field, as `field_names` of the ProblemSpec in __init__.py names it
 NY, NX, N_T, DT = 4, 16, 24, 0.1
 SPLITS = {"train": 4, "val": 2, "test": 2}
 
@@ -31,9 +32,9 @@ def trajectories(split: str, n: int) -> tuple[np.ndarray, np.ndarray]:
     t = np.arange(N_T)[:, None, None] * DT
     y = np.arange(NY)[None, :, None]
     x = np.arange(NX)[None, None, :] / NX
-    u = np.stack([np.exp(-damping[i] * t) * np.sin(2.0 * np.pi * x - speed[i] * t + phase[i])
-                  * np.cos(np.pi * y / NY) for i in range(n)])
-    return u[..., None].astype(np.float32), np.stack([damping, speed], axis=1)
+    displacement = np.stack([np.exp(-damping[i] * t) * np.sin(2.0 * np.pi * x - speed[i] * t + phase[i])
+                             * np.cos(np.pi * y / NY) for i in range(n)])
+    return displacement[..., None].astype(np.float32), np.stack([damping, speed], axis=1)
 
 
 def write_split(path: pathlib.Path, fields: np.ndarray, scalars: np.ndarray) -> None:
@@ -69,8 +70,8 @@ def write_split(path: pathlib.Path, fields: np.ndarray, scalars: np.ndarray) -> 
             d = sg.create_dataset(name, data=scalars[:, j])
             d.attrs["sample_varying"], d.attrs["time_varying"] = True, False
         t0 = f.create_group("t0_fields")
-        t0.attrs["field_names"] = ["u"]
-        d = t0.create_dataset("u", data=fields[..., 0])
+        t0.attrs["field_names"] = [FIELD]
+        d = t0.create_dataset(FIELD, data=fields[..., 0])
         d.attrs["dim_varying"] = [True, True]
         d.attrs["sample_varying"], d.attrs["time_varying"] = True, True
         for tier in ("t1_fields", "t2_fields"):
@@ -98,7 +99,7 @@ def check(root: pathlib.Path) -> bool:
     for split, n in SPLITS.items():
         fields, scalars = trajectories(split, n)
         with h5py.File(pathlib.Path(root) / NAME / "data" / "valid" / f"{split}.hdf5", "r") as f:
-            ok &= bool(np.array_equal(f["t0_fields"]["u"][()], fields[..., 0]))
+            ok &= bool(np.array_equal(f["t0_fields"][FIELD][()], fields[..., 0]))
             ok &= bool(np.array_equal(np.stack([f["scalars"]["damping"][()], f["scalars"]["speed"][()]], 1), scalars))
     return ok
 

@@ -81,15 +81,15 @@ import numpy as np
 spec = importlib.util.spec_from_file_location("stage_damped_wave", sys.argv[1])
 wave = importlib.util.module_from_spec(spec); spec.loader.exec_module(wave)
 fields, scalars = zip(*(wave.trajectories(split, n) for split, n in wave.SPLITS.items()))
-u = np.concatenate(fields)[..., 0]           # [trajectory, time, y, x]
+displacement = np.concatenate(fields)[..., 0]  # [trajectory, time, y, x]
 s = np.concatenate(scalars)
-np.savez(sys.argv[2], u=u, damping=s[:, 0], speed=s[:, 1])
-print(f"[smoke] wave data {u.shape} -> {sys.argv[2]}")
+np.savez(sys.argv[2], displacement=displacement, damping=s[:, 0], speed=s[:, 1])
+print(f"[smoke] wave data {displacement.shape} -> {sys.argv[2]}")
 PY
 cat >"$work/data/draft.json" <<'JSON'
 {"schema": "autosim-problem/1", "id": "custom_wave",
  "description": "A damped wave travelling along x on a 4 x 16 grid; one trajectory per damping and speed.",
- "fields": {"u": {"unit": "1", "description": "wave amplitude"}},
+ "fields": {"displacement": {"unit": "1", "description": "wave displacement"}},
  "scalars": {"damping": {"unit": "1/s", "description": "damping rate"}, "speed": {"unit": "rad/s", "description": "phase speed"}},
  "dt": 0.1,
  "windows": {"input": 4, "horizon": 8, "perTrajectory": "all"},

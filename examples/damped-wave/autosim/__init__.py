@@ -25,8 +25,8 @@ def problems(registry):
         # Hidden from candidate programs and agents, as every application data root.
         data_root=os.environ.get(DATA_ROOT_ENV) or os.path.join(_HERE, "data"),
         physics_tags=["synthetic", "advection", "damping", "template"],
-        # u(t, y, x) = exp(-damping * t) * sin(2 pi x / L - speed * t + phase) * cos(pi y / Ly)
-        field_names=["u"],
+        # The displacement u(t, y, x) = exp(-damping * t) * sin(2 pi x / L - speed * t + phase) * cos(pi y / Ly)
+        field_names=["displacement"],
         scalar_names=["damping", "speed"],
         n_steps_input=4,
         rollout_horizon=8,
