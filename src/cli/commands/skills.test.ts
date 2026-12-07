@@ -140,4 +140,34 @@ describe("autosim skills", () => {
     expect(existsSync(join(home, ".claude", "skills", "autosim-quickstart", "SKILL.md"))).toBe(true);
     expect(out.join("")).toMatch(/would install 4 skill\(s\)/);
   });
+
+  it("ships consistent Claude and Codex desktop plugin manifests and icons", () => {
+    const root = packageRoot();
+    const readJson = (rel: string): Record<string, unknown> => JSON.parse(readFileSync(join(root, rel), "utf8"));
+    const pkgVersion = readJson("package.json").version;
+
+    const claudePlugin = readJson(".claude-plugin/plugin.json");
+    const claudeMarket = readJson(".claude-plugin/marketplace.json") as { name: string; plugins: Array<Record<string, unknown>> };
+    const agentPlugin = readJson("plugin.json") as Record<string, unknown>;
+    const codexMarket = readJson(".agents/plugins/marketplace.json") as { name: string; plugins: Array<Record<string, unknown>> };
+
+    expect(claudePlugin.name).toBe("autosim");
+    expect(claudePlugin.version).toBe(pkgVersion);
+    expect(existsSync(join(root, String(claudePlugin.icon)))).toBe(true);
+    expect(claudeMarket.name).toBe("sakana-autosim");
+    expect(claudeMarket.plugins).toEqual([expect.objectContaining({ name: "autosim", source: "./", version: pkgVersion })]);
+
+    expect(agentPlugin.name).toBe("autosim");
+    expect(agentPlugin.version).toBe(pkgVersion);
+    const openai = (agentPlugin.extensions as Record<string, Record<string, unknown>>)["com.openai"]!;
+    expect(openai.requires_local_executor).toBe(true);
+    const iface = openai.interface as Record<string, string>;
+    for (const key of ["logo", "logoDark", "composerIcon", "composerIconDark"]) {
+      expect(existsSync(join(root, iface[key]!))).toBe(true);
+    }
+    expect(codexMarket.name).toBe("sakana-autosim");
+    expect(codexMarket.plugins).toEqual([
+      expect.objectContaining({ name: "autosim", source: { source: "local", path: "./" } }),
+    ]);
+  });
 });

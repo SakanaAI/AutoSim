@@ -1,0 +1,26 @@
+{
+  "name": "sakana-autosim",
+  "owner": {
+    "name": "Sakana AI",
+    "url": "https://sakana.ai"
+  },
+  "metadata": {
+    "description": "AutoSim skills for scientific simulation discovery from trajectory data.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "autosim",
+      "source": "./",
+      "description": "Discover executable Python or Julia simulation models from scientific trajectory data with AutoSim.",
+      "version": "0.1.0",
+      "category": "science",
+      "tags": [
+        "autosim",
+        "science",
+        "simulation",
+        "modeling"
+      ]
+    }
+  ]
+}

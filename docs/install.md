@@ -108,6 +108,15 @@ With an option, or when no terminal is attached (for example from a coding agent
 
 `autosim skills list` shows the bundled skills.
 
+### Or install as a desktop plugin (Claude Desktop and Codex)
+
+Instead of `autosim skills install`, you can install the same four skills directly from this repository as a plugin:
+
+- **Claude Desktop (Code tab) / Claude Code:** Add `SakanaAI/AutoSim` under **Customize > Plugins > Add marketplace** and install `autosim`, or run `/plugin install autosim --marketplace SakanaAI/AutoSim` (on earlier Claude Code versions: `claude plugin marketplace add SakanaAI/AutoSim && claude plugin install autosim@sakana-autosim`).
+- **Codex Desktop / Codex CLI:** Run `codex plugin marketplace add SakanaAI/AutoSim --ref main` and `codex plugin add autosim@sakana-autosim`, then restart the desktop app.
+
+The plugin bundles the skills only; steps 2 and 3 (`autosim` CLI and `autosim setup`) still install locally on your machine (`autosim-quickstart` checks for `autosim` and guides the install if it is missing).
+
 ## 5. Check the installation
 
 ```sh

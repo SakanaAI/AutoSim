@@ -26,6 +26,22 @@ autosim doctor --agent claude  # verifies Node, Python, sandbox, and that the ag
 
 `autosim skills install` installs four skills (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, `autosim-find-literature`). In a terminal it asks whether to install them for every project (your home directory: `~/.agents/skills` and each detected agent directory, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`) or for this project only, and for which agents; `--project` installs without asking into the top level of the Git repository that holds the current directory (which can be a parent directory), else into the current directory; add `--dry-run` to print the directories first. Run `autosim skills list` to inspect them. Name the agent you use in `autosim doctor --agent <spec>`: doctor then makes one short call to check the login, and every `fail` or `warn` line has a `fix:` line under it. See [docs/install.md](docs/install.md) for custom Python environments, Julia setup, and optional extras.
 
+### Desktop app plugin (Claude Desktop and Codex)
+
+This repository also acts as a plugin marketplace bundling the same four skills for Claude Desktop (Code tab), Claude Code, and Codex Desktop / Codex CLI:
+
+- **Claude Desktop / Claude Code:** In Claude Desktop open **Customize > Plugins > Add marketplace**, enter `SakanaAI/AutoSim`, and install `autosim`, or run inside Claude Code:
+  ```sh
+  /plugin install autosim --marketplace SakanaAI/AutoSim
+  ```
+- **Codex Desktop / Codex CLI:** Register the marketplace and install the plugin, then restart the Codex desktop app:
+  ```sh
+  codex plugin marketplace add SakanaAI/AutoSim --ref main
+  codex plugin add autosim@sakana-autosim
+  ```
+
+Installing the plugin adds AutoSim's skills to your desktop app. The `autosim` CLI and Python environment still run locally on your machine; if `autosim` is not installed yet, the `autosim-quickstart` skill walks you through installing it.
+
 ## Getting started
 
 Open your coding agent in a dedicated project folder for AutoSim and tell it what you want to do in plain language. With the installed skills, your agent already knows the data formats, split rules, and CLI commands:
