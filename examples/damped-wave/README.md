@@ -13,6 +13,9 @@ autosim evaluate --app autosim --datasets damped_wave --program autosim/tools/re
 
 # 3. Run a 2-iteration search with your coding agent
 autosim run --app autosim --datasets damped_wave --agent claude --iterations 2 --kb ../runs/first/kb.sqlite
+
+# 4. Open the results viewer in your browser
+autosim viz ui ../runs/first
 ```
 
 ### Agent-free check and contract tests

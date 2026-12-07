@@ -116,7 +116,7 @@ describe("KB store", () => {
       kb.addSimulation({ id: "cut", datasetId: "cylinder", metrics: { valRmse: 7.23, valNScoredIc: 0, valNTotalIc: 8 } });
       kb.addSimulation({ id: "finite", datasetId: "cylinder", metrics: { valRmse: 9.54, valNScoredIc: 8, valNTotalIc: 8, valDynamicsPenalty: 0.98 } });
       expect(kb.bestSimulation("cylinder")?.id).toBe("finite");
-      // Under the gate with no version passing (the luna runs of the defect): the fallback argmin ranks
+      // Under the gate with no version passing: the fallback argmin ranks
       // the finite versions only.
       kb.setSelectionGate({ tau: 0.7 });
       expect(kb.bestSimulationGate("cylinder")).toEqual({

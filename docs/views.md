@@ -150,7 +150,9 @@ File paths are relative to `views/`. `kind` is `image`, `video`, `data` or `othe
 
 ## Viewer modules
 
-An application may also ship `views/<dataset id>.js`, an ES module for an HTML viewer that exports `render(host, ctx)`. AutoSim does not run it: it copies the file unchanged to `views/<dataset id>.js` and names it in the manifest (`datasets.<id>.viewer`), so a viewer can load it beside the files the Python views wrote.
+An application may also ship `views/<dataset id>.js`, an ES module for the HTML viewer (`autosim viz ui`) that exports `render(host, ctx)`. AutoSim does not run it: it copies the file unchanged to `views/<dataset id>.js` and names it in the manifest (`datasets.<id>.viewer`), so the Results tab loads it as an option beside the generated views and the standard view.
+
+`ctx` holds `run` (the exported run object), `rollout` (the stored rollout object), `ids` (selected versions, primary first), `primary`, `version(id)`, `colorFor(id)`, `params`, `sample` and `setSample(k)`, `step`, `setStep(t)`, `playing` and `setPlaying(on)` (the playback position and state shared with the standard views, so adding a version keeps the frame and play state), `startTimer(fn, ms)` and `stopTimer()`, and the helpers `lineChart`, `esc` and `fmt` (`lineChart` also takes `xControls`, HTML set on the row of the X-axis label). A module draws only from stored arrays; it never runs candidate code.
 
 ## What the coding agent writes at setup
 

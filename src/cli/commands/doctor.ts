@@ -16,7 +16,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 
-import { agentFailureOf, HARNESS_INSTALL, HARNESS_LOGIN } from "../../agents/failure.js";
+import { agentFailureOf, HARNESS_INSTALL, HARNESS_LOGIN, modelSettingHint } from "../../agents/failure.js";
 import { AgentResolutionError, describeAgentLine, resolveRunAgents } from "../../agents/resolve.js";
 import {
   agentTarget, HARNESS_NAMES, harnessBinary, headlessBinary, isHarness, parseAgentSpec, targetEnv, type Harness,
@@ -321,7 +321,7 @@ const spawnLive: LiveRunner = (command, o) => {
  *  (`adapters/headless.sh`), as a run's write-up call makes it (reply mode), in an empty temporary
  *  directory. A reply passes. The outcome is read as a run reads it (`agents/failure.ts`,
  *  `analysis/usageLimit.ts`): a refused login fails with the provider's words and the harness's
- *  login command; a usage limit, an agent CLI that cannot run, or no reply fail with the step to take
+ *  login command; a model the agent does not know fails with where to list and set models; a usage limit, an agent CLI that cannot run, or no reply fail with the step to take
  *  or the command that repeats the call. */
 export function liveAgentCheck(spec: string, env: NodeJS.ProcessEnv, run: LiveRunner = spawnLive): Check {
   const name = "agent live";
@@ -364,9 +364,12 @@ export function liveAgentCheck(spec: string, env: NodeJS.ProcessEnv, run: LiveRu
   }
   if (failure) {
     const missing = /AUTOSIM_INTERNAL_AGENT_EXEC_FAILED/.test(r.stdout) || / spawn failed: /.test(failure.message);
+    const unknownModel = /^AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND /m.test(r.stdout);
     return {
       name, status: "fail", detail: `${spec}: ${failure.message.slice(0, 400)}`,
-      fix: missing ? HARNESS_INSTALL[harness] : `${repeat}   (repeats the call and shows the agent's error)`,
+      fix: missing ? HARNESS_INSTALL[harness]
+        : unknownModel ? modelSettingHint(spec)
+          : `${repeat}   (repeats the call and shows the agent's error)`,
     };
   }
   if (r.error) {

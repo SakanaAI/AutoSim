@@ -88,6 +88,7 @@ describe("the write-up prompt with a mapping task", () => {
     expect(text).toContain("\"equation\": \"u_{n+1} = u_n\"");
     expect(text).toContain(WRITEUP_MAPPING_HEADING);
     expect(text).toContain("of the numbered listing in `## The candidate`, between 1 and 6.");
+    expect(text).toContain("- `term` is a short name in plain words");
     // Without the explanation task the write-up has no fit record, so the mapping section shows it.
     expect(text).toContain("## The run's fit record of this version");
     // The rules are the separate call's rules.

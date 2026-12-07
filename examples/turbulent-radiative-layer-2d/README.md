@@ -56,9 +56,10 @@ eval "$(autosim setup --show)"
 
 ## Inspecting results
 
-Read `../runs/trl2d-1/summary.md` ([run bundle docs](https://github.com/SakanaAI/AutoSim/blob/main/docs/run-bundle.md)) or inspect from the CLI:
+Open the results viewer in your browser, read `../runs/trl2d-1/summary.md` ([run bundle docs](https://github.com/SakanaAI/AutoSim/blob/main/docs/run-bundle.md)), or inspect from the CLI:
 
 ```sh
+autosim viz ui ../runs/trl2d-1
 autosim simulation best --kb ../runs/trl2d-1/kb.sqlite --dataset turbulent_radiative_layer_2D
 autosim viz rmse ../runs/trl2d-1 --simulation <id>
 autosim viz frames ../runs/trl2d-1 --simulation <id> --steps 0,8,15 --field 0

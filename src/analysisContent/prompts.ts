@@ -9,7 +9,8 @@
 
 import { AUX_REPLY_FILE } from "../analysis/auxCall.js";
 import {
-  CATEGORIES, DISCOVERIES_MAX_LINES, DISCOVERIES_MAX_WORDS, numberedSource, lineCount, type Mapping,
+  CATEGORIES, DISCOVERIES_MAX_LINES, DISCOVERIES_MAX_WORDS, MAPPING_ASK_EQUATION_CHARS, MAPPING_ASK_RANGES,
+  numberedSource, lineCount, type Mapping,
 } from "./format.js";
 import type { DatasetFacts, FitValue, RejectedFacts, RunFacts, VersionFacts } from "./facts.js";
 
@@ -44,7 +45,7 @@ export function parentMappingTerms(mapping: Mapping): Array<{ term: string; cate
   return mapping.entries.map((e) => ({ term: e.term, category: e.category, equation: e.equation }));
 }
 
-const REUSE_RULE = "Reuse rule: for a term that this version implements as the parent does, use the parent's term name and copy its equation string exactly, character for character. Use a new term name only for a term the parent does not have. Write a different equation for a parent term only when this version's code computes something different.";
+const REUSE_RULE = `Reuse rule: for a term that this version implements as the parent does, use the parent's term name and copy its equation string exactly, character for character. Use a new term name only for a term the parent does not have. Write a different equation for a parent term only when this version's code computes something different, and then write it again from the code under the rules below; do not append the change to the parent's equation. A parent equation longer than ${MAPPING_ASK_EQUATION_CHARS} characters is rewritten under these rules even when the code is unchanged.`;
 
 /** The parent's mapping as the child's call sees it: names, categories and equations, no lines. */
 export function parentMappingBlock(parent: { label: string } | null, mapping: Mapping | null): string[] {
@@ -80,9 +81,9 @@ const MAPPING_TEMPLATE = JSON.stringify({
   overview: "One or two sentences: what the program models and how it advances the state.",
   symbols: [{ symbol: "u", meaning: "first predicted channel", unit: "1" }],
   entries: [{
-    term: "short stable name of the term",
+    term: "short name in plain words, for example fit of inflow and decay",
     category: "one of the categories listed below",
-    equation: "LaTeX without dollar signs, for example \\partial_t u = D \\nabla^2 u",
+    equation: "LaTeX without dollar signs, for example u^{n+1} = u^n + \\Delta t\\, D\\, \\Delta_h u^n",
     description: "One sentence for a scientist who does not program.",
     lines: [[12, 20], [31, 31]],
     parameters: ["D"],
@@ -96,11 +97,16 @@ function mappingRules(linesOf: string, n: number, fitRecord: string): string[] {
   return [
     "Rules for `entries`:",
     "",
-    "- 4 to 10 entries: the governing equations (each physical term such as reaction, diffusion, advection, forcing or a closure), the boundary and initial conditions, the numerical scheme (time integrator, spatial operator), and the fitted parameters with how they are fitted. A simple program may need fewer.",
+    "- One entry per block of code that computes one quantity the forecast uses: `rollout` and the functions it calls. 3 to 12 entries; a simple program may need fewer. A longer program gets more entries, and each equation stays short. When there are more blocks than entries, map the ones that change the forecast most.",
     `- \`category\` is exactly one of: ${CATEGORIES.join(", ")}.`,
-    `- \`lines\` are 1-based inclusive ranges [start, end] of ${linesOf}, between 1 and ${n}. Map the lines that compute the term, not its comments.`,
-    "- Write only equations that the mapped lines compute. A formula in a comment or docstring that the code does not compute is left out. Use the program's own constants in the equation when it fixes them.",
-    "- Each `term` name is used once in this mapping.",
+    `- \`lines\` are 1-based inclusive ranges [start, end] of ${linesOf}, between 1 and ${n}. Map the lines that compute the term, not its comments. At most ${MAPPING_ASK_RANGES} ranges per entry, each inside one function.`,
+    "- The equation states what the mapped lines compute, in the order the code computes it. A formula in a comment or docstring that the code does not compute is left out. When the code takes discrete steps, write the discrete update (for example `u^{n+1} = u^n + \\Delta t\\, D\\, \\Delta_h u^n`). Write a derivative or an integral only when the code evaluates that operator; name the discretization in the description.",
+    "- `fit(train)` gets one entry that names the fitted quantities and the objective, for example `\\hat\\theta = \\arg\\min_\\theta \\sum_n \\lVert \\hat y_n(\\theta) - y_n \\rVert^2`. Leave out bounds, starting values, step limits, time budgets, tie-breaks and fallbacks.",
+    "- Code that only prints, logs, checks inputs or computes diagnostics gets no entry.",
+    "- Leave out of the equation: interpolation and padding details, clipping bounds and small numbers that only guard against overflow or division by zero, fallback branches, array shapes and loop indices. Mention one of them in the description only when it changes the result.",
+    "- Write a constant as a number only when the number appears in the mapped lines; otherwise use the name the program gives it. Do not restate a quantity that another entry defines: use its symbol.",
+    `- At most ${MAPPING_ASK_EQUATION_CHARS} characters of LaTeX per equation, and no sentences inside it (\`\\text{...}\` only for a word or two). A block that needs more is two entries.`,
+    "- `term` is a short name in plain words, as the card title for a reader who does not program (for example `upward advection` or `fit of inflow and decay`): words separated by spaces, no underscores and no code identifiers. Each `term` name is used once in this mapping.",
     "",
     "Rules for `parameters` (at most 8, the ones a domain scientist would recognize and that change the result):",
     "",
@@ -122,7 +128,7 @@ export function buildMappingPrompt(input: {
   return [
     `# Math-to-code mapping of program version \`${v.label}\``,
     "",
-    "You write the math-to-code mapping of one program found by an automated simulation search. A scientist who does not program reads it beside the code: each mathematical term of the model, its equation, one sentence on what it does, and the code lines that implement it. You do not run, change or evaluate the program. Use only what this prompt gives you; do not open other files.",
+    "You write the math-to-code mapping of one program found by an automated simulation search. A scientist who does not program reads it beside the code: for each block of code that computes one quantity of the forecast, the equation those lines compute, one sentence on what it does, and the line numbers. The equation is a reading aid for the code: it says what the lines compute and nothing more. You do not run, change or evaluate the program. Use only what this prompt gives you; do not open other files.",
     "",
     ...problemBlock(dataset, v.language),
     `## The program \`${v.label}\` (${n} lines, numbered from 1)`,
@@ -183,7 +189,7 @@ export function writeupMappingLines(task: WriteupMappingTask, place: WriteupMapp
   return [
     "## Math-to-code mapping of this version",
     "",
-    "Also write the math-to-code mapping of this program. A scientist who does not program reads it beside the code: each mathematical term of the model, its equation, one sentence on what it does, and the code lines that implement it. The framework checks it and stores it apart from the write-up.",
+    "Also write the math-to-code mapping of this program. A scientist who does not program reads it beside the code: for each block of code that computes one quantity of the forecast, the equation those lines compute, one sentence on what it does, and the line numbers. The equation is a reading aid for the code: it says what the lines compute and nothing more. The framework checks it and stores it apart from the write-up.",
     "",
     ...problemBlock(task.dataset, task.language),
     ...(task.change ? ["## What its author said the change was", "", clip(task.change, 1500), ""] : []),

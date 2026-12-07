@@ -1,6 +1,6 @@
 ---
 name: autosim-search
-description: Run AutoSim simulation discovery searches, inspect results in the Marimo UI or terminal, and iterate on an application. Use when launching autosim run, choosing --agent, checking held-out test results, opening autosim viz ui, or continuing a run with --previous-kb.
+description: Run AutoSim simulation discovery searches, inspect results in the viewer or the terminal, and iterate on an application. Use when launching autosim run, choosing --agent, checking held-out test results, opening autosim viz ui, or continuing a run with --previous-kb.
 ---
 
 # Run AutoSim and Inspect Results
@@ -18,7 +18,7 @@ Guide a user through a sanity run, collaborative refinement, a full discovery ru
 ## 1. Choose the coding agent, model, and effort with the user
 
 Ask which coding agent, model, and effort to use:
-- List the installed agents: `which claude codex gemini opencode pi cursor`.
+- List the installed agents: `which claude codex gemini opencode pi` (Cursor CLI installs as `agent`).
 - Explicit flag: `--agent <harness>:<model>[@<effort>]` (for example `claude:claude-opus-5-5@high`, `codex:gpt-5.5`, `gemini`, `opencode`, `pi`, `cursor`), or save under `agent:` in `<app>/agent.yaml`. Model names are those the agent's own `--model` flag accepts; effort is `low`, `medium`, `high` or `xhigh`.
 - Match the model to the task: a fast model at effort `low` or `medium` for small systems (0D time series, ODEs, rigid-body or robot dynamics with a few fields); the strongest model of the harness at effort `high` or `xhigh` for fields on 1D to 3D grids (PDEs, several coupled fields, sub-stepped solvers). A faster model costs less time and fewer tokens per iteration.
 - Verify before any launch: `autosim doctor --app <project>/autosim --agent <spec>`; its `agent` line shows the harness, model and effort a run will use, and its `agent live` line makes one short call to the agent (a few tokens) to check that it is logged in. Every `fail` or `warn` line has a `fix:` line under it: show the user both lines and run the fix only after the user agrees. A login command (for example `claude auth login`) runs in the user's own terminal. A `fail` line blocks the launch until it is fixed.
@@ -61,7 +61,7 @@ Summarize `runs/smoke/summary.md` and the best candidate:
 autosim simulation best --dataset <id> --kb runs/smoke
 ```
 
-Give the user the command to inspect rollouts, equations, and metrics interactively:
+Give the user the command to inspect rollouts, equations, metrics and code in the viewer (a local page on `127.0.0.1` that follows a run while it goes); it keeps running until Ctrl+C, so the user starts it in their own terminal, or you start it in the background with `--headless` after the user agrees and give the address it prints:
 
 ```sh
 autosim viz ui runs/smoke
@@ -81,7 +81,7 @@ Ask how many iterations (`N`) to run. Each iteration makes up to 3 agent calls (
   The continuation keeps the earlier versions (code, write-ups, lineage, development log), so the agent can read them and choose one as a parent. It reads the current description, goal, rubric, references and metrics: a changed description, rubric, reference or interface contract replaces the copied one, and when the metrics, the metric code or the goal changed, every earlier version is evaluated again on the validation split under the current definition (CPU only, no agent call) before the first iteration, so earlier and new versions are compared under the same metrics and `objective`. One stderr line per dataset says what was refreshed, for example `previous_kb: refreshed definition of <id> from <project>/autosim (description, goal, metrics); 7 earlier versions re-scored`.
 - AutoSim refuses the continuation when the data of the dataset changed (data file, data location, split, input window, horizon, fields, or trajectory length): start a fresh run without `--previous-kb` then.
 - Useful flags: `--solved-rmse <val>` (default `1e-4`; `0` disables early stop), `--simulation-lang julia` (Linux with `bubblewrap` and `autosim setup --extras julia`), `--no-analysis-content` (skip mappings/discoveries during the run; backfill later with `autosim analyze --kb runs/run-1`, which makes agent calls and needs the user's yes), `--verbose`.
-- A run stops at the first error that every later iteration would repeat, prints an `[error]` block, and exits with: `26` the agent cannot log in or its CLI fails on every attempt; `75` a provider usage limit; `25` two iterations in a row with a failed agent call; `23` the evaluator cannot evaluate (full disk, unreadable data, broken Python environment, three failed evaluations in a row); `24` a stalled search (five rejections in a row for the same reason); `1` the application code check before the run failed, or a command or option error. A candidate that crashes or returns NaN is a search result, and the run goes on.
+- A run stops at the first error that every later iteration would repeat, prints an `[error]` block, and exits with: `26` the agent cannot log in, the model is unknown (HTTP 404, model not found), or its CLI fails on every attempt; `75` a provider usage limit; `25` two iterations in a row with a failed agent call; `23` the evaluator cannot evaluate (full disk, unreadable data, broken Python environment, three failed evaluations in a row); `24` a stalled search (five rejections in a row for the same reason); `1` the application code check before the run failed, or a command or option error. A candidate that crashes or returns NaN is a search result, and the run goes on.
 - Tell the user the exit code and show the `[error]` lines. The fix is the user's step: a login command runs in the user's own terminal. After exit 25, 26 or 75 and the fix, run the command the stop prints on the last log line (a continuation when a version was recorded, otherwise the same command in a new directory; for steps, `autosim iter --kb <kb>`); after exit 1, 23 or 24, the cause must be corrected and the run started again. Either way, relaunch only after a new launch summary and a new yes.
 - When an agent call runs out of time, the message names `AUTOSIM_AGENT_BUDGET_SECONDS` (default 660 s per call). Propose a value to the user (for example 1200 for long tasks) and set it only after the user agrees.
 - For step-by-step control, use `autosim init` and `autosim iter` (each `iter` needs the same approval).
@@ -90,9 +90,11 @@ Ask how many iterations (`N`) to run. Each iteration makes up to 3 agent calls (
 
 Read `runs/run-1/summary.md` and `runs/run-1/metrics.json` and report:
 - Best reported version, validation RMSE beside persistence, custom metrics, and explicit held-out test status (plus any skipped lower-scoring versions).
-- Interactive inspection commands:
+- The viewer, for versions, rollouts, equations, metrics and code (`--headless` prints the address without opening a browser):
   ```sh
-  autosim viz ui runs/run-1          # interactive browser UI
-  autosim viz ui runs/run-1 --edit   # editable Marimo notebook + Python workbench
+  autosim viz ui runs/run-1
   ```
+  Notes the user attaches with **Annotate** copy out as Markdown (**Copy notes for agent**); read them when the user pastes them.
 - Terminal commands: `autosim simulation best`, `autosim simulation show <id>`, `autosim analysis ls`, `autosim kb status`, `autosim viz graph`, `autosim viz rmse`, `autosim viz frames`, `autosim viz animate`.
+
+To check whether the fitted parameter values of a version are physically plausible, or to find reference values and papers to add to the description before the next run, offer the `autosim-find-literature` skill. It searches and reports with checked citations, edits no file, starts no run, and asks before any download.

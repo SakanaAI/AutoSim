@@ -1,2 +1,2 @@
-# Extra `media`: MP4 clips in the explanation media and `autosim viz animate` (without it, GIF).
+# Extra `media`: MP4 output in `autosim viz animate` and custom views (without it, GIF).
 imageio-ffmpeg>=0.4.9

@@ -7,9 +7,9 @@
 // regression in the READ ORDER fails here.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, chmodSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, chmodSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { KB } from "../../kb/store.js";
 
 const captured: Record<string, unknown>[] = [];
@@ -22,6 +22,19 @@ vi.mock("../../viz/animate.js", () => ({
   cachedAnimations: () => [] as string[],
 }));
 
+// The viewer data are written by a stub: an empty run.json that names the run it came from.
+const exported: string[] = [];
+vi.mock("../../viz/viewerData.js", () => ({
+  exportViewerData: vi.fn(async ({ runDir, outDir }: { runDir: string; outDir: string }) => {
+    exported.push(runDir);
+    const key = basename(runDir);
+    mkdirSync(join(outDir, key), { recursive: true });
+    writeFileSync(join(outDir, key, "run.json"), JSON.stringify({ versions: [], exportedFrom: runDir }));
+    writeFileSync(join(outDir, "runs.json"), JSON.stringify({ runs: [{ key, label: key }] }));
+    return { outDir, runs: [{ key, label: key }], warnings: [] };
+  }),
+}));
+
 vi.mock("../../viz/frames.js", () => ({
   renderFrames: vi.fn(async (req: Record<string, unknown>) => {
     captured.push(req);
@@ -29,7 +42,7 @@ vi.mock("../../viz/frames.js", () => ({
   }),
 }));
 
-const { vizGraph, vizAnimate, vizFrames, buildVizUiPlan } = await import("./viz.js");
+const { vizGraph, vizAnimate, vizFrames, startVizUi } = await import("./viz.js");
 
 const LAYOUT = ["u", "v", "p", "mask"];
 let dir: string;
@@ -38,7 +51,8 @@ let stderr: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   captured.length = 0;
-  dir = mkdtempSync(join(tmpdir(), "viz-fieldnames-"));
+  exported.length = 0;
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "viz-fieldnames-")));
   const kb = new KB(join(dir, "kb.sqlite"));
   kb.addDataset({ id: "wake_sim", fieldNames: LAYOUT });
   kb.addSimulation({ id: "wake_sim-s001", datasetId: "wake_sim", runCode: "def rollout(): pass",
@@ -256,52 +270,35 @@ describe("viz re-rolls load the run's application and the dataset's access code"
   });
 });
 
-describe("viz ui plan", () => {
-  it("defaults to marimo run on a single run directory or kb.sqlite", () => {
-    const plan = buildVizUiPlan([dir], {}, { AUTOSIM_EVAL_PYTHON: "/opt/py/bin/python" });
-    expect(plan.mode).toBe("run");
-    expect(plan.python).toBe("/opt/py/bin/python");
-    expect(plan.args.slice(0, 6)).toEqual(["-m", "marimo", "run", "--no-sandbox", "--host", "127.0.0.1"]);
-    expect(plan.args.slice(-3)).toEqual(["--", "--run", dir]);
-    expect(plan.env.AUTOSIM_VIZ_RUN_PATHS).toBe(JSON.stringify([dir]));
-    expect(plan.env.PYTHONPATH).toMatch(/py$/);
-  });
-
-  it("supports --edit, --port, --headless, custom --notebook copy, and runs.toml catalogs", () => {
-    const customNb = join(dir, "custom", "my_analysis.py");
-    const editPlan = buildVizUiPlan([join(dir, "kb.sqlite")], { edit: true, host: "0.0.0.0", port: 8918, headless: true, notebook: customNb }, { AUTOSIM_EVAL_PYTHON: "/opt/py/bin/python" });
-    expect(editPlan.mode).toBe("edit");
-    expect(editPlan.args).toContain("--watch");
-    expect(editPlan.args).toContain("--headless");
-    expect(editPlan.args).toContain("--port");
-    expect(editPlan.args).toContain("8918");
-    expect(existsSync(customNb)).toBe(true);
-    expect(editPlan.notebookPath).toBe(customNb);
-    expect(editPlan.copiedNote).toMatch(/copied the bundled analysis notebook/);
-
-    const toml = join(dir, "runs.toml");
-    writeFileSync(toml, '[[run]]\nkey = "a"\npath = "."\n');
-    const tomlPlan = buildVizUiPlan([toml], {}, { AUTOSIM_EVAL_PYTHON: "/opt/py/bin/python" });
-    expect(tomlPlan.args.slice(-3)).toEqual(["--", "--runs", toml]);
-    expect(tomlPlan.env.AUTOSIM_VIZ_RUNS).toBe(toml);
-    expect(tomlPlan.env.AUTOSIM_VIZ_RUN_PATHS).toBeUndefined();
-  });
-
-  it("rejects missing paths, non-run directories, and invalid ports", () => {
-    expect(() => buildVizUiPlan([], {})).toThrow(/at least one/);
-    expect(() => buildVizUiPlan([join(dir, "missing")], {})).toThrow(/path not found/);
-    expect(() => buildVizUiPlan([dir], { port: 70000 })).toThrow(/--port must be an integer/);
-    const parent = mkdtempSync(join(tmpdir(), "autosim-viz-parent-"));
-    const child = join(parent, "run1");
-    mkdirSync(child);
-    writeFileSync(join(child, "run.json"), "{}");
-    const empty = join(parent, "empty");
-    mkdirSync(empty);
+describe("viz ui", () => {
+  it("serves the viewer and the exported data of a run on 127.0.0.1 without a browser in headless mode", async () => {
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ schema: "autosim-run-status/1", status: "complete" }));
+    const server = await startVizUi([dir], { headless: true });
     try {
-      expect(() => buildVizUiPlan([parent], {})).toThrow(/found run directories:.*run1/);
-      expect(() => buildVizUiPlan([empty], {})).toThrow(/not a run directory/);
+      const printed = stdout.mock.calls.map((c) => String(c[0])).join("");
+      expect(printed).toBe(`AutoSim viewer: ${server.url}\n`);
+      expect(server.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+      expect(await (await fetch(server.url)).text()).toContain('src="js/app.js"');
+      const runs = (await (await fetch(new URL("data/runs.json", server.url))).json()) as { runs: Array<{ key: string; runDir: string }> };
+      expect(runs.runs).toEqual([expect.objectContaining({ key: basename(dir), runDir: dir })]);
+      const run = await (await fetch(new URL(`data/${runs.runs[0]!.key}/run.json`, server.url))).json();
+      expect(run).toEqual({ versions: [], exportedFrom: dir });
+      expect(await (await fetch(new URL(`data/${runs.runs[0]!.key}/status.json`, server.url))).json()).toMatchObject({ status: "complete" });
+      expect(exported).toEqual([dir]);
     } finally {
-      rmSync(parent, { recursive: true, force: true });
+      await server.close();
+    }
+  });
+
+  it("rejects missing paths, directories without runs, and invalid ports", async () => {
+    await expect(startVizUi([], { headless: true })).rejects.toThrow(/at least one run directory/);
+    await expect(startVizUi([join(dir, "missing")], { headless: true })).rejects.toThrow(/path not found/);
+    await expect(startVizUi([dir], { headless: true, port: 70000 })).rejects.toThrow(/--port must be an integer/);
+    const empty = mkdtempSync(join(tmpdir(), "autosim-viz-empty-"));
+    try {
+      await expect(startVizUi([empty], { headless: true })).rejects.toThrow(/not a run directory/);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
     }
   });
 });

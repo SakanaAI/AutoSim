@@ -19,7 +19,7 @@ You do not need to reformat your data by hand or memorize CLI flags. AutoSim shi
 git clone https://github.com/SakanaAI/AutoSim && cd AutoSim
 npm ci && npm pack
 npm install -g ./autosim-*.tgz
-autosim setup                 # creates the Python environment and Marimo UI
+autosim setup                 # creates the Python environment
 autosim skills install        # installs AutoSim skills for your coding agent
 autosim doctor --agent claude  # verifies Node, Python, sandbox, and that the agent is logged in (one short call)
 ```
@@ -76,12 +76,13 @@ AutoSim scores every version by its validation RMSE beside the persistence basel
 
 ## Inspecting results
 
-Every run writes a self-contained bundle beside `kb.sqlite` (`summary.md`, `metrics.json`, `attempts/`, `analysis-content/`, and `views/` when the application defines views). Launch the interactive browser interface on any finished or running bundle:
+Every run writes a self-contained bundle beside `kb.sqlite` (`summary.md`, `metrics.json`, `attempts/`, `analysis-content/`, and `views/` when the application defines views). Open the viewer on any finished or running bundle:
 
 ```sh
-autosim viz ui runs/first          # interactive browser UI (lineage, rollouts, metrics, equations)
-autosim viz ui runs/first --edit   # editable Marimo notebook and Python workbench
+autosim viz ui runs/first          # the viewer in your browser: versions, rollouts, metrics, equations, code
 ```
+
+The viewer is served on `127.0.0.1` and follows a run that is still going: new versions appear without a reload, and the status control shows the step, the error and its fix. Notes you attach to the page with **Annotate** stay in the browser and copy out as Markdown for your coding agent ([Viewer](docs/viewer.md)).
 
 While a run works, the terminal prints each step (selecting a parent, writing the candidate model, evaluating the simulation, writing the analysis) with its time and tokens, a heartbeat line while a step runs (every 30 s in a terminal, every 120 s in a log file), and the cause of a failed step, also with `--quiet`. After each iteration it prints the agent time against the evaluation time, the tokens of the iteration and of the run so far, the problem's metrics, and the selection score. `status.json` in the run directory holds the live status, the error that stopped a run, and its fix ([Run progress and `status.json`](docs/run-status.md)). `summary.md` and the text at the end of a run show the table of the problem's metrics and the selection score.
 
@@ -93,12 +94,14 @@ AutoSim stops a run at the first error that every later iteration would repeat:
 
 | Exit code | Cause |
 |---|---|
-| `26` | The agent cannot authenticate with its provider (HTTP 401 or 403, an expired login, an invalid API key, a missing credential variable), or the agent CLI is missing, cannot be executed, or exits with an error on every attempt of a call. |
+| `26` | The agent cannot authenticate with its provider (HTTP 401 or 403, an expired login, an invalid API key, a missing credential variable), the agent CLI or its provider does not know the model (HTTP 404, model not found), or the agent CLI is missing, cannot be executed, or exits with an error on every attempt of a call. |
 | `75` | The provider refuses a call for a usage limit. |
 | `25` | Two iterations in a row end with a failed agent call or metric-worker call. |
 | `23` | The evaluator cannot evaluate: a full disk, data the dataset's access code cannot read, a Python environment that does not import, a metric worker that fails at start-up, or three iterations in a row that the evaluator could not run. |
 | `24` | Five iterations in a row are rejected for the same reason before evaluation (stalled search). |
 | `1` | The application code fails its check before the run (metric files, objective, views), before the KB or the run bundle is written; or a command or option error. The check runs at the start of `autosim run` and `autosim init` (not `autosim iter`), for the datasets of an application loaded with `--app`, and only with the Python evaluator (`--eval subprocess`, the default). |
+
+`autosim analyze` (analysis content written after a run) stops at the first agent call with the cause of exit `26` or `75` and exits with that code; it exits `4` when a mapping, the run summary or the plain summary could not be written.
 
 A candidate program that crashes, returns NaN, or fails a check is a search result, and the run goes on; the progress line of each iteration prints why its candidate was rejected. A stop prints an `[error]` block on stderr:
 
@@ -147,6 +150,7 @@ Once the setup and the metrics behave as you expect (the persistence baseline, t
 - [Glossary](docs/glossary.md): short definitions of terms used in logs, summaries, and docs
 - [Sandbox](docs/sandbox.md): what the coding agent and candidate programs can read on Linux and macOS
 - [Views](docs/views.md): your own plots and animations of each version
+- [Viewer](docs/viewer.md): `autosim viz ui`, the results page that follows a run, annotations for your coding agent
 
 **Reference**
 - [Run options and settings](docs/run-options.md): all CLI flags, early stops, and `AUTOSIM_*` variables
@@ -159,7 +163,7 @@ Once the setup and the metrics behave as you expect (the persistence baseline, t
 - [Design](docs/design.md): search loop, reported-version rule, admission tiers, trust boundaries, KB schema
 - [Agent prompts](docs/prompts.md): prompt sections and what the search agent can read via the `autosim` shim
 - [Exploration measures](docs/exploration-measures.md): lineage, change classification, and fit statistics
-- [Run-view protocol](docs/protocols/run-view-v1.md): `autosim viz export` JSON contract
+- [Viewer data](docs/protocols/viewer-data.md): the files `autosim viz export` writes for the results page, and the source of each field
 - [CLAUDE.md](CLAUDE.md): contributor guide, tests, and architecture invariants
 
 ## How it works

@@ -87,9 +87,9 @@ flowchart LR
 ```
 
 - **Control plane (`src/`):** CLI, Zod schemas, `node:sqlite` KB (single writer), retrieval, selection, agent dispatch, bundles, and `viz` export.
-- **Data plane (`py/`):** Dataset registry, seed generation, trusted evaluator and observation tools, sandboxed candidate runner, scorer, and rollout renderer (never open the KB), plus `py/autosim_viz/` (opens a read-only WAL-safe copy of the KB for the Marimo UI).
+- **Data plane (`py/`):** Dataset registry, seed generation, trusted evaluator and observation tools, sandboxed candidate runner, scorer, and rollout renderer (never open the KB), plus the viewer data of `autosim viz ui` (`py/autosim_render/viewer_data.py`, which reads a read-only copy of the KB).
 - **Agent (`adapters/headless.sh` or custom executable):** Receives prompts and writes candidate files.
-- **Viewer export:** `autosim viz export` writes an immutable `autosim.run-view/v1` JSON snapshot ([run-view-v1.md](protocols/run-view-v1.md)).
+- **Viewer export:** `autosim viz export <run-dir> --out <dir>` reads a run directory and writes the data of the results page ([viewer-data.md](protocols/viewer-data.md)).
 
 ## Isolation: candidates, agents, and the KB
 

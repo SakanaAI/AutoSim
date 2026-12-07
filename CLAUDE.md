@@ -7,8 +7,8 @@ in Python or Julia, the framework evaluates and admits them, and admitted simula
 SQLite knowledge base (KB) that is shared across the datasets of a run. The command is `autosim`.
 `README.md` covers installation and use; `docs/design.md` describes the loop, admission, trust
 boundaries, and records; `docs/run-bundle.md` documents the files a run writes; `docs/` also holds
-the guides (installation, coding agents, applications, glossary, run options, prompts, run steps)
-and the run-view protocol.
+the guides (installation, coding agents, applications, glossary, run options, prompts, run steps,
+the viewer) and the viewer data protocol.
 
 ## Commands
 
@@ -26,7 +26,7 @@ The Python data plane runs with the interpreter named in `AUTOSIM_EVAL_PYTHON`. 
 test` creates one with the test dependencies (`py/requirements-test.txt`):
 
 ```sh
-( cd py && "$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests autosim_viz/tests tests -q )   # the Python suite
+( cd py && "$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests tests -q )   # the Python suite
 ( cd py && "$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests/test_runner.py -k sandbox )   # one test
 ( cd py && "$AUTOSIM_EVAL_PYTHON" -m autosim_eval libraries )   # which optional libraries import
 ```
@@ -66,8 +66,8 @@ Preserve these when changing code.
 
 - **Two planes across a JSON boundary.** The TypeScript control plane (`src/`) owns all state and
   orchestration. Stateless Python evaluator, observation, and render subprocesses
-  (`py/autosim_eval/`, `py/autosim_render/`) do the numerical work and never open the KB;
-  `py/autosim_viz/` opens a read-only WAL-safe copy for the Marimo UI. They communicate across the
+  (`py/autosim_eval/`, `py/autosim_render/`) do the numerical work and never open the KB; the viewer
+  data (`py/autosim_render/viewer_data.py`) read a read-only copy of it. They communicate across the
   eval boundary through JSON validated by the Zod schemas in `src/protocol/` (`evalProtocol`,
   `records`, `seed`, `runspec`). The evaluator (`src/eval/`) and the analysis method (`src/analysis/`)
   are injected into the loop, so tests replace both with stubs.
@@ -111,7 +111,7 @@ src/
   explore/       change kinds and run-end exploration measures
   goal/          scientific goals and goal metrics
   loop/          discovery loop, run bundle, artifact retention
-  viz/           graph report, rollout adapters, run-view export
+  viz/           graph report, rollout adapters, viewer data export, the viewer server of `viz ui`
   util/          Python plane location and small helpers
   fixtures/      test fixtures (release prompt snapshot, capability bundles, run specs)
 py/
@@ -119,14 +119,14 @@ py/
   seed_kb.py            emits the seed JSON; never writes SQLite
   autosim_eval/         trusted evaluator, observations, scorer, and sandbox child
   autosim_render/       rollout replay and rendering for the viz commands
-  autosim_viz/          Marimo analysis interface, notebook, and data loaders
   tests/                tests of the registry, the seed and the application loader
+viewer/                 the viewer page of `autosim viz ui` (static HTML, CSS and JavaScript modules)
 adapters/headless.sh    the agent adapter (every agent through the headless CLI)
 examples/               the example applications (damped-wave starter, plankton patches, turbulent
                         radiative layer) and a scripted example agent
-fixtures/               run-view and fit-detection fixtures shared by both planes
+fixtures/               fit-detection fixtures shared by both planes
 skills/                 bundled Agent Skills installed via `autosim skills install`
-docs/                   guides, design, run bundle, run-view protocol
+docs/                   guides, design, run bundle, viewer data protocol
 ```
 
 ## The discovery loop

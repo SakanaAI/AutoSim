@@ -36,11 +36,15 @@
 # exit after a backoff. A program or reply that the agent returned only in its final message is
 # salvaged from that message.
 # A usage-limit refusal ends the call with exit 75 and the last stdout line
-# `AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT <UTC time> <message>` (also in usage_limit.txt). An
+# `AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT <UTC time> <message>` (also in usage_limit.txt), read like the
+# authentication refusal below from error events and stderr lines, never from the agent's own text. An
 # authentication or authorization refusal (HTTP 401 or 403, an expired login, an invalid API key)
 # ends the call with exit 77 and the last stdout line `AUTOSIM_INTERNAL_AGENT_AUTH_FAILED <UTC time>
 # <message>`, without a retry; it is read from the error events of the provider and the agent CLI
-# and from their stderr lines, never from the agent's own text. An agent CLI that could not be executed gives the stdout line
+# and from their stderr lines, never from the agent's own text. A model that the agent CLI or its
+# provider does not know (HTTP 404, model not found) ends the call the same way, read the same way,
+# with exit 78 and the last stdout line `AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND <UTC time> <message>`.
+# An agent CLI that could not be executed gives the stdout line
 # `AUTOSIM_INTERNAL_AGENT_EXEC_FAILED provider=... attempt=N prompt_bytes=N <message>`; one that
 # exited non-zero on every attempt gives `AUTOSIM_INTERNAL_AGENT_CRASHED provider=... attempts=N
 # exit=N <message>`. Each message is the agent's own error text. Portable: POSIX sh, no setsid,
@@ -85,6 +89,8 @@ LIMIT_LINE=""
 AUTH_FAILED_MARKER="AUTOSIM_INTERNAL_AGENT_AUTH_FAILED"
 CRASHED_MARKER="AUTOSIM_INTERNAL_AGENT_CRASHED"
 AUTH_LINE=""
+MODEL_MISSING_MARKER="AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND"
+MODEL_LINE=""
 CRASHES=0
 ARG_LIMIT=120000
 
@@ -239,21 +245,30 @@ pi_usage() {
 
 # The agent's own error message in an attempt log ($1), on one line, at most 400 characters. Mode
 # ($2) `auth`: the first error text that reads as an authentication or authorization refusal; empty
-# when there is none. Error texts are the error fields of the events that the provider or the agent
+# when there is none. Mode `model`: the same reading for a model the agent CLI or its provider does not
+# know. Mode `limit`: the same reading for a usage-limit refusal. Error texts are the error fields of the events that the provider or the agent
 # CLI raised as errors (Claude Code and Cursor `is_error` and `api_error_status`, Codex `error`,
 # `turn.failed` and error items, Gemini CLI `status: error`, OpenCode and ACP `error`, Pi `stopReason: error`) and the
 # plain lines before the final message (headless and agent stderr). The agent's own text (assistant
-# messages, a result that is no error, the final message) is never read in this mode, so an agent
+# messages, a result that is no error, the final message) is never read in these modes, so an agent
 # that writes "the page returned 403 Forbidden" is not refused. Mode `last`: the last text that reads
 # as an error, else the last plain line, from the string values of every event and every plain line.
 # In both modes the events of the agent's tools (its shell output, the files it read) are skipped,
 # so a file that mentions a 401 cannot match.
 AUTH_PATTERN='failed to authenticate|authentication[ _](error|failed|required)|invalid[ _-]?(api[ _-]?key|x-api-key|bearer|access[ _-]?token|credential)|incorrect api key|api key (is )?(invalid|not valid|expired|missing|not set|not found)|no api key|missing api key|providerautherror|(oauth|access|refresh) token (has )?(expired|was revoked|could not be refreshed)|re-?authenticate|not logged in|please (run )?/?log ?in|log ?in required|auth method|(api error|status|http)[: ]+40[13]\b|"api_error_status"[ ]*:[ ]*40[13]\b|\b40[13] (unauthorized|forbidden)\b|permission_error'
+# Model texts of the agent CLIs: Claude Code ("There's an issue with the selected model", error
+# `model_not_found`), Codex CLI ("The '<model>' model is not supported when using Codex with a ChatGPT
+# account"), OpenCode ("Model not found: <model>"), Pi ("Model "<model>" not found"). Codex's warning
+# "Model metadata for `<model>` not found" names a model it can still use and does not match.
+MODEL_PATTERN='issue with the selected model|model_not_found|model is not supported|model not found|model "[^"]+" not found'
+LIMIT_PATTERN='usage limit|hit your (usage |session |weekly )?limit'
 agent_error() {
+  case "$2" in model) _pattern="$MODEL_PATTERN" ;; limit) _pattern="$LIMIT_PATTERN" ;; *) _pattern="$AUTH_PATTERN" ;; esac
   node -e '
     const fs = require("fs");
     const [file, mode, pattern] = process.argv.slice(1);
-    const auth = new RegExp(pattern, "i");
+    const wanted = new RegExp(pattern, "i");
+    const errorsOnly = mode === "auth" || mode === "model" || mode === "limit";
     const errorish = /error|fail|denied|refused|overloaded|unavailable|exception|not found|enoent|invalid|exceeded|expired|timed? ?out/i;
     const tool = /"type"\s*:\s*"(tool_result|tool_use|response_item|user|function_call|function_call_output)"|"(command_execution|aggregated_output)"/;
     const leaves = (v, out) => {
@@ -280,26 +295,26 @@ agent_error() {
       const t = line.trim();
       if (t === "--- final message ---") { final = true; continue; }
       if (t.startsWith("{\"usage\":")) { final = false; continue; }
-      if (!t || tool.test(t) || (mode === "auth" && final)) continue;
+      if (!t || tool.test(t) || (errorsOnly && final)) continue;
       if (t.startsWith("{")) {
         try {
           const e = JSON.parse(t);
-          (mode === "auth" ? errorTexts(e) : leaves(e, [])).forEach((s) => texts.push(s));
+          (errorsOnly ? errorTexts(e) : leaves(e, [])).forEach((s) => texts.push(s));
           continue;
         } catch {}
-        // An event line cut off when the attempt was stopped: in auth mode only when it is an error event.
-        if (mode === "auth" && !/"is_error"\s*:\s*true|"api_error_status"|"type"\s*:\s*"[^"]*(error|fail)|"error"\s*:\s*["{]/i.test(t)) continue;
+        // An event line cut off when the attempt was stopped: in these modes only when it is an error event.
+        if (errorsOnly && !/"is_error"\s*:\s*true|"api_error_status"|"type"\s*:\s*"[^"]*(error|fail)|"error"\s*:\s*["{]/i.test(t)) continue;
       }
       texts.push(t);
     }
     const one = (s) => s.replace(/\s+/g, " ").trim().slice(0, 400);
-    if (mode === "auth") {
-      const hit = texts.find((s) => auth.test(s));
+    if (errorsOnly) {
+      const hit = texts.find((s) => wanted.test(s));
       if (hit) process.stdout.write(one(hit));
     } else {
       const hit = [...texts].reverse().find((s) => errorish.test(s) && s.length > 3) ?? texts.at(-1);
       if (hit) process.stdout.write(one(hit));
-    }' "$1" "$2" "$AUTH_PATTERN" 2>/dev/null || true
+    }' "$1" "$2" "$_pattern" 2>/dev/null || true
 }
 
 # Codex writes its reasoning to the session file under $CODEX_HOME/sessions, not to its `exec --json`
@@ -381,13 +396,10 @@ $PROMPT"
   add_usage "$attempt_stem.usage.json"
   USAGE_LIMITED=0
   if ! have_output && [ -f "$attempt_stem.log" ]; then
-    _limit_hit=$(grep -a -v -E '"type"[[:space:]]*:[[:space:]]*"(tool_result|response_item|user)"' "$attempt_stem.log" \
-      | grep -a -i -E -m 1 'usage limit|hit your (usage |session |weekly )?limit' || true)
-    if [ -n "$_limit_hit" ]; then
+    _limit_msg=$(agent_error "$attempt_stem.log" limit)
+    if [ -n "$_limit_msg" ]; then
       USAGE_LIMITED=1
-      _msg=$(printf '%s\n' "$_limit_hit" \
-        | sed -E 's/.*"(message|text|error|result)"[[:space:]]*:[[:space:]]*"([^"]*[Ll]imit[^"]*)".*/\2/' | cut -c1-300)
-      LIMIT_LINE="$USAGE_LIMIT_MARKER $(date -u +%Y-%m-%dT%H:%M:%SZ) $_msg"
+      LIMIT_LINE="$USAGE_LIMIT_MARKER $(date -u +%Y-%m-%dT%H:%M:%SZ) $_limit_msg"
     fi
   fi
   # An attempt that ended by itself without output and whose log reads as an authentication or
@@ -400,9 +412,19 @@ $PROMPT"
       AUTH_LINE="$AUTH_FAILED_MARKER $(date -u +%Y-%m-%dT%H:%M:%SZ) $_auth_msg"
     fi
   fi
-  [ "$USAGE_LIMITED" -eq 1 ] || [ "$AUTH_FAILED" -eq 1 ] || have_output || salvage
+  # The same for a model the agent CLI or its provider does not know: every attempt would fail alike.
+  MODEL_MISSING=0
+  if [ "$USAGE_LIMITED" -eq 0 ] && [ "$AUTH_FAILED" -eq 0 ] && [ "$STALLED" -eq 0 ] && [ "$TIMEDOUT" -eq 0 ] && ! have_output && [ -f "$attempt_stem.log" ]; then
+    _model_msg=$(agent_error "$attempt_stem.log" model)
+    if [ -n "$_model_msg" ]; then
+      MODEL_MISSING=1
+      MODEL_LINE="$MODEL_MISSING_MARKER $(date -u +%Y-%m-%dT%H:%M:%SZ) $_model_msg"
+    fi
+  fi
+  [ "$USAGE_LIMITED" -eq 1 ] || [ "$AUTH_FAILED" -eq 1 ] || [ "$MODEL_MISSING" -eq 1 ] || have_output || salvage
   if [ "$USAGE_LIMITED" -eq 1 ]; then outcome=usage_limit
   elif [ "$AUTH_FAILED" -eq 1 ]; then outcome=auth_failed
+  elif [ "$MODEL_MISSING" -eq 1 ]; then outcome=model_not_found
   elif have_output; then outcome=solution
   elif [ ! -f "$attempt_stem.log" ] || [ "$RC" -eq 126 ] || [ "$RC" -eq 127 ]; then
     outcome=exec_failed; [ -f "$attempt_stem.log" ] || true >"$attempt_stem.log" 2>/dev/null || true
@@ -430,6 +452,7 @@ while : ; do
   run_attempt "$cap"
   [ "$outcome" = usage_limit ] && break
   [ "$outcome" = auth_failed ] && break
+  [ "$outcome" = model_not_found ] && break
   have_output && break
   if [ "$outcome" = exec_failed ]; then
     _pbytes=$(wc -c <"$attempt_stem.prompt.md" 2>/dev/null | tr -d '[:space:]')
@@ -460,6 +483,11 @@ if [ -n "$AUTH_LINE" ]; then
   echo "$AD_NAME: authentication failed: ${AUTH_LINE#* * }" >&2
   printf '%s\n' "$AUTH_LINE"
   exit 77
+fi
+if [ -n "$MODEL_LINE" ]; then
+  echo "$AD_NAME: model not found: ${MODEL_LINE#* * }" >&2
+  printf '%s\n' "$MODEL_LINE"
+  exit 78
 fi
 if ! have_output && [ "$CRASHES" -eq "$ATTEMPT" ]; then
   printf '%s provider=%s attempts=%s exit=%s %s\n' "$CRASHED_MARKER" "$AD_NAME" "$ATTEMPT" "$RC" \

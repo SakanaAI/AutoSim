@@ -133,7 +133,7 @@ program.command("setup")
 program.command("doctor")
   .description("check Node, the Python environment and its imports, the sandbox, application directories and the agent; print a pass or fail list (exit 1 on a failure)")
   .option("--app <dir>", "an application directory to check (repeatable)", (v: string, prev: string[] = []) => [...prev, v])
-  .option("--agent <agent>", "the agent to check, as for `run` (default: the application's agent.yaml, else the launching coding agent)")
+  .option("--agent <agent>", "the agent to check, as for `run` (default: the application's agent.yaml, else the launching coding agent). A named agent (this option, or the agent.yaml of an --app directory) gets one short live call to check its login; without one, doctor makes no agent call")
   .option("--json", "print the checks as JSON")
   .action((o: { app?: string[]; agent?: string; json?: boolean }) => doctorCommand(o));
 const example = program.command("example").description("the example application of the package");
@@ -170,7 +170,7 @@ function withRunOptions(cmd: Command): Command {
   .option("--solved-rmse <n>", "stop a dataset early once every scored channel of its reported version has a val RMSE at or below N (default 1e-4, absolute, in the units of the data; 0 never stops)", parseFloat)
   .option("--previous-kb <path>", "continue a completed run: the kb.sqlite of that run, or its run directory, copied as this run's starting KB")
   .option("--seed <path>", "seed JSON written by py/seed_kb.py, used in place of the seed generated from --app")
-  .option("--no-analysis-content", "skip generating analysis-content/ (math-to-code mappings, parameter tracking, and discoveries) to save tokens")
+  .option("--no-analysis-content", "skip generating analysis-content/ (math-to-code mappings, parameter tracking, run summary and plain-language summary) to save tokens")
   .option("--quiet", "suppress the progress lines and the heartbeat on stderr (failure causes are still printed)")
   .option("--verbose", "also print diagnostic lines on stderr: the provider command line of each agent call, horizon clamps of the held-out pass")
   // Kept for reruns and tests, hidden from the help: a pinned selection horizon, and the stub
@@ -286,10 +286,10 @@ program
 
 program
   .command("analyze")
-  .description("generate or backfill analysis-content/ (math-to-code mappings, parameter tracking, discoveries and the plain summary) for a run bundle; exit 4 when any item fails")
+  .description("generate or backfill analysis-content/ (math-to-code mappings, parameter tracking, discoveries and the plain summary) for a run bundle; exit 4 when any item fails, 26 or 75 when the agent cannot run or meets a usage limit (as for `run`)")
   .requiredOption("--kb <path>", "path to the run directory or its kb.sqlite file")
   .option("--agent <agent>", "agent to use (default: the run's recorded agent, else the launching coding agent)")
-  .option("--versions <csv>", "comma-separated version ids to map (default: every admitted version lacking a valid mapping)")
+  .option("--versions <csv>", "comma-separated version ids to map; a valid mapping already on disk is kept, so a listed version that has one is not mapped again (default: every admitted version lacking a valid mapping)")
   .option("--retry-failed", "retry versions whose previous mapping generation failed", false)
   .option("--no-discoveries", "skip writing discoveries.md and plain-summary.md")
   .option("--quiet", "suppress progress lines on stderr", false)
@@ -364,17 +364,13 @@ simulation.command("note", { hidden: true })
   .option("--kb <path>", "path to the KB SQLite file (or $AUTOSIM_INTERNAL_KB)")
   .action((id: string, o: { kb?: string; text: string }) => simulationNote(resolveKb(o.kb), id, o));
 
-const viz = program.command("viz").description("visualize a completed experiment");
+const viz = program.command("viz").description("visualize a run (finished or running)");
 viz.command("ui")
-  .description("launch the interactive Marimo analysis interface (defaults to `marimo run`; pass `--edit` for `marimo edit`)")
-  .argument("<experiments...>", "one or more run directories, kb.sqlite paths, or a runs.toml catalog")
-  .option("--edit", "open in editable notebook mode (`marimo edit --watch`) instead of app mode (`marimo run`)", false)
-  .option("--host <host>", "host to bind (default 127.0.0.1)", "127.0.0.1")
-  .option("--port <n>", "port to bind (omit to let Marimo choose)", toInt)
-  .option("--headless", "do not open a browser window automatically", false)
-  .option("--notebook <path>", "use a custom analysis notebook file (with --edit, copies the bundled notebook there if absent)")
-  .action((experiments: string[], o: { edit?: boolean; host?: string; port?: number; headless?: boolean; notebook?: string }) =>
-    vizUi(experiments, o));
+  .description("open runs in the AutoSim viewer, served on 127.0.0.1; the page follows a run that is still going")
+  .argument("<runs...>", "run directories, kb.sqlite paths, or directories that hold run directories")
+  .option("--port <n>", "port to bind on 127.0.0.1 (default: the first free port from 8780 to 8799)", toInt)
+  .option("--headless", "print the address without opening a browser", false)
+  .action((runs: string[], o: { port?: number; headless?: boolean }) => vizUi(runs, o));
 viz.command("graph")
   .description("print the experiment's datasets/simulations/analyses as an ASCII graph")
   .argument("<experiment>", "run dir (with kb.sqlite) or a kb.sqlite path")
@@ -402,7 +398,7 @@ viz.command("frames")
   .option("--steps <csv>", "0-indexed timesteps, comma-separated (default 0,64,128,192,256; terminal always added)")
   .option("--n-steps <n>", "max horizon to roll (capped at trajectory length; default 256)", (v) => parseInt(v, 10))
   .option("--n-samples <n>", "number of trajectories/seeds to render (default 1)", (v) => parseInt(v, 10))
-  .option("--field <n>", "field/channel index to show (default 0 = u)", (v) => parseInt(v, 10))
+  .option("--field <n>", "field/channel index to show, in the order of the dataset's fields (default 0: the first field)", (v) => parseInt(v, 10))
   .option("--seed <n>", "base sample seed (default 0)", (v) => parseInt(v, 10))
   .action((p: string, o: { simulation: string; steps?: string; nSteps?: number; nSamples?: number; field?: number; seed?: number }) => vizFrames(p, o));
 viz.command("views")
@@ -411,11 +407,10 @@ viz.command("views")
   .option("--simulation <id>", "only this version (default: every stored version)")
   .action((p: string, o: { simulation?: string }) => vizViews(p, o));
 viz.command("export")
-  .description("export an immutable autosim.run-view/v1 presentation snapshot")
-  .argument("<experiment>", "run dir (with kb.sqlite) or a kb.sqlite path")
-  .option("--output <path>", "output JSON path, or - for stdout", "-")
-  .option("--omit-code", "omit candidate source code from the presentation snapshot", false)
-  .action((p: string, o: { output: string; omitCode?: boolean }) => vizExport(p, o));
+  .description("write the data of the results page (runs.json and one directory per dataset) for one or more runs")
+  .argument("<experiment...>", "run dirs (with kb.sqlite) or kb.sqlite paths")
+  .requiredOption("--out <dir>", "output directory; the run directories are only read")
+  .action((p: string[], o: { out: string }) => vizExport(p, o));
 
 const analysis = program.command("analysis").description("inspect the analyses of a KB");
 analysis.command("ls")
@@ -473,7 +468,7 @@ program.parseAsync(process.argv).catch((err: unknown) => {
   // run bundle may be truncated).
   const code = (err as { code?: unknown })?.code;
   if (code === "ENOSPC") {
-    process.stderr.write("error: DISK FULL (ENOSPC) — a write failed; KB / result.json / bundle may be truncated. Free space and re-run.\n");
+    process.stderr.write("error: DISK FULL (ENOSPC) — a write failed; KB / metrics.json / bundle may be truncated. Free space and re-run.\n");
   }
   // A refusal (a plain Error: a missing file, an unknown dataset, a bad option value) prints its
   // message. A programming error (TypeError, RangeError and the like) and any error under

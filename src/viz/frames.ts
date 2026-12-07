@@ -22,7 +22,7 @@ interface FramesRequest {
   nSteps?: number;
   /** How many trajectories (seeds) to render; each gets a `.s<i>` suffix when >1. */
   nSamples?: number;
-  /** Field/channel index to show (default 0 = u). */
+  /** Field/channel index to show, in the order of the dataset's fields (default 0: the first field). */
   field?: number;
   seed?: number;
   /** The RUN's channel LAYOUT (its KB/seed `fieldNames`, e.g. ["u","v","p","mask"]).

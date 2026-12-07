@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { AUTH_FAILED_EXIT_CODE, agentFailureOf, authFailureMarker, loginHint } from "./failure.js";
+import { AUTH_FAILED_EXIT_CODE, agentFailureOf, authFailureMarker, loginHint, modelHint } from "./failure.js";
 
 const AUTH_LINE = "AUTOSIM_INTERNAL_AGENT_AUTH_FAILED 2026-12-02T05:10:00Z " +
   "Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue";
@@ -21,7 +21,7 @@ describe("agent failures", () => {
   });
 
   it("names the login command of each harness, and the user's own command", () => {
-    expect(loginHint("codex:gpt-6-astra@xhigh")).toContain("`codex login`");
+    expect(loginHint("codex:gpt-5.5@xhigh")).toContain("`codex login`");
     expect(loginHint("gemini")).toContain("GEMINI_API_KEY");
     expect(loginHint("opencode:ollama/qwen3-coder:30b")).toContain("`opencode auth login`");
     expect(loginHint("cursor")).toContain("`agent login`");
@@ -44,6 +44,29 @@ describe("agent failures", () => {
     expect(f).toMatchObject({ kind: "agentCli", message: "spawn claude ENOENT" });
     expect(f?.fix).toContain("npm install -g @anthropic-ai/claude-code");
     expect(f?.fix).toContain("autosim doctor --agent claude:m");
+  });
+
+  it("reads a model the agent does not know: the agent's message, the model, where to list models", () => {
+    const f = agentFailureOf({
+      agent: "claude:autosim-no-such-model@high", exitCode: 78,
+      stdout: "AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND 2026-12-06T08:57:56Z There's an issue with the selected model " +
+        "(autosim-no-such-model). It may not exist or you may not have access to it. Run --model to pick a different model.\n",
+      stderrTail: "headless-claude: model not found: There's an issue with the selected model\n",
+    });
+    expect(f).toEqual({
+      kind: "agentCli",
+      message: "There's an issue with the selected model (autosim-no-such-model). It may not exist or you may not have access to it. " +
+        "Run --model to pick a different model.",
+      fix: "the model 'autosim-no-such-model' is not one Claude Code can use with your login: list the models (start `claude` and " +
+        "type /model, or use an alias such as `opus` or `sonnet`), name one with --agent claude:<model>@high or as model: in " +
+        "agent.yaml (docs/coding-agents.md), check it with `autosim doctor --agent claude:<model>@high`, then continue the run",
+    });
+    expect(modelHint("codex:gpt-x")).toContain("start `codex` and type /model");
+    expect(modelHint("opencode:ollama/qwen")).toContain("`opencode models`");
+    expect(modelHint("pi:vllm/x")).toContain("`pi --list-models`");
+    expect(modelHint("cursor:x")).toContain("`agent models`");
+    expect(modelHint("gemini:x")).toContain("start `gemini` and type /model");
+    expect(modelHint("./my-adapter.sh")).toContain("'./my-adapter.sh'");
   });
 
   it("reads an agent CLI that crashed on every attempt", () => {

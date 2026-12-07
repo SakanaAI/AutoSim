@@ -14,6 +14,10 @@ Running `autosim run --kb <dir>/kb.sqlite` creates a run bundle in `<dir>`. Alwa
 | `status.json` | Live status while the run works: status, dataset, iteration, current step and its start, agent and evaluation time, tokens, last error verbatim, recent progress lines ([run-status.md](run-status.md)) |
 | `kb.sqlite` | Durable SQLite knowledge base (inspect with `autosim simulation best`, `simulation show`, `analysis ls`, `kb status`, or `viz` commands) |
 
+## Viewing a run
+
+`autosim viz export <dir> --out <viewer-dir>` reads the bundle and writes the data of the results page into `<viewer-dir>`: `runs.json` and one directory per dataset. The bundle is only read (the KB through a temporary copy, so a running run can be exported), and the written files hold only relative paths. [viewer-data.md](protocols/viewer-data.md) lists every field and the bundle file it comes from.
+
 ## Full bundle layout
 
 | Path | Purpose |

@@ -91,7 +91,7 @@ const LIMIT = /usage limit|hit your (?:usage |session |weekly )?limit/i;
 const LIMIT_EVENT_TYPES = new Set(["error", "turn.failed", "result", "rate_limit_event", "status"]);
 
 /** The first usage-limit refusal in the failed sessions of a call: a JSON error/status event of the
- *  provider log or rollout (`turn.failed`, `error`, `result` with error), or a plain text line of a
+ *  provider log or rollout (`turn.failed`, `error`, `result` with `is_error: true`), or a plain text line of a
  *  non-solution attempt's log. Succeeded (`outcome: "solution"`) attempts and normal tool/assistant
  *  message payloads are ignored so file reads mentioning "usage limit" never falsely abort a run. */
 export function limitRefusalOf(
@@ -109,7 +109,10 @@ export function limitRefusalOf(
         try {
           const d = JSON.parse(line) as Record<string, unknown>;
           const typ = typeof d.type === "string" ? d.type : "";
-          const isErrorEvent = LIMIT_EVENT_TYPES.has(typ) || d.is_error === true || d.error != null;
+          // A `result` event is an error only when it says so: a Claude Code result with
+          // `is_error: false` carries the agent's own final text.
+          const listed = LIMIT_EVENT_TYPES.has(typ) && (typ !== "result" || d.is_error === true);
+          const isErrorEvent = listed || d.is_error === true || d.error != null;
           if (!isErrorEvent) continue;
           const msg = JSON.stringify(d).match(/"(?:message|text|error|result)"\s*:\s*"([^"]*limit[^"]*)"/i);
           if (msg) text = msg[1]!;

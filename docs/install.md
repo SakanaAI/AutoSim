@@ -6,7 +6,7 @@ This guide takes you from a fresh machine to your first AutoSim run. It assumes 
 
 | Component | Purpose | Location |
 |---|---|---|
-| AutoSim | `autosim` CLI (TypeScript), Python data plane (evaluator, metrics, rendering, Marimo UI), and bundled Agent Skills (`skills/`) | npm global prefix (for example `/usr/local/lib/node_modules/autosim`) |
+| AutoSim | `autosim` CLI (TypeScript), Python data plane (evaluator, metrics, rendering), the viewer page (`viewer/`), and bundled Agent Skills (`skills/`) | npm global prefix (for example `/usr/local/lib/node_modules/autosim`) |
 | Agent skills | Guides installed by `autosim skills install` (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, `autosim-find-literature`) | `~/.agents/skills/` and detected `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/skills/`, `~/.cursor/skills/` |
 | Python environment | Core numerical and visualization libraries (`py/requirements.txt`), created by `autosim setup` | `~/.cache/autosim/python` (or `$XDG_CACHE_HOME/autosim/python`) |
 | Setup record | Records the interpreter path for all subsequent commands | `~/.config/autosim/python.json` (or `$XDG_CONFIG_HOME/autosim/python.json`) |
@@ -53,7 +53,7 @@ Do not run `npm install -g github:SakanaAI/AutoSim` or `npm pack github:SakanaAI
 autosim setup
 ```
 
-`autosim setup` creates a virtual environment using `uv` (downloading Python 3.12 if needed), or falls back to `python3 -m venv` with the first Python 3.10 to 3.14 on `PATH`. It installs `py/requirements.txt` (NumPy, SciPy, h5py, Matplotlib, Pillow, Marimo, pandas, Plotly), which covers evaluation, metrics, rendering, and the interactive `autosim viz ui` interface. AutoSim itself is never installed with `pip`.
+`autosim setup` creates a virtual environment using `uv` (downloading Python 3.12 if needed), or falls back to `python3 -m venv` with the first Python 3.10 to 3.14 on `PATH`. It installs `py/requirements.txt` (NumPy, SciPy, h5py, Matplotlib, Pillow), which covers evaluation, metrics, rendering, and the data of the viewer (`autosim viz ui`). AutoSim itself is never installed with `pip`.
 
 If your system `python3` is 3.15, install `uv` (or pass `--python 3.12` with `uv`, or `--python /path/to/python3.12` with `pip`) because h5py has no Python 3.15 wheel yet. To use your own Python environment instead, export `AUTOSIM_EVAL_PYTHON=/path/to/python`.
 
@@ -183,7 +183,7 @@ autosim run --app my-project/autosim --datasets my_problem --iterations 2 --kb r
 - Start with `--iterations 2`, then continue a finished run with `--previous-kb runs/first/kb.sqlite` and a fresh `--kb`; edits to the application files in between are picked up ([continuing a run](run-options.md#continuing-a-run)).
 - Keep `runs/` outside your application repository, and always use a fresh run directory.
 - Before iteration 1, AutoSim prints `[agent]` with the resolved agent, model, and effort so you can cancel if needed. Override with `--agent <spec>` or `my-project/autosim/agent.yaml` ([docs/coding-agents.md](coding-agents.md)).
-- When the run ends, open the interactive analysis UI with `autosim viz ui runs/first` (read-only `marimo run`, or add `--edit` for `marimo edit`), read `runs/first/summary.md`, or run `autosim simulation best --dataset my_problem --kb runs/first/kb.sqlite`.
+- During or after the run, open the viewer with `autosim viz ui runs/first` ([Viewer](viewer.md)), read `runs/first/summary.md`, or run `autosim simulation best --dataset my_problem --kb runs/first/kb.sqlite`.
 
 ## Updating and removing
 
@@ -212,20 +212,20 @@ All optional `AUTOSIM_*` environment variables are listed in [docs/run-options.m
 ```sh
 git clone https://github.com/SakanaAI/AutoSim && cd AutoSim
 npm ci && npm run build
-node dist/cli/index.js setup --extras media,test
+node dist/cli/main.js setup --extras media,test
 export AUTOSIM_EVAL_PYTHON=~/.cache/autosim/python/bin/python
 npm test
-( cd py && "$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests autosim_viz/tests tests -q )
+( cd py && "$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests tests -q )
 .github/scripts/pack-install-smoke.sh /tmp/autosim-smoke
 ```
 
 To verify evaluation and a full search loop without calling any LLM provider, use the template application and the shipped scripted persistence agent:
 
 ```sh
-node dist/cli/index.js example copy /tmp/autosim-template
+node dist/cli/main.js example copy /tmp/autosim-template
 "$AUTOSIM_EVAL_PYTHON" /tmp/autosim-template/autosim/tools/stage_damped_wave.py /tmp/autosim-template/autosim/data
-node dist/cli/index.js evaluate --app /tmp/autosim-template/autosim --datasets damped_wave \
+node dist/cli/main.js evaluate --app /tmp/autosim-template/autosim --datasets damped_wave \
   --program /tmp/autosim-template/autosim/tools/reference_damped_wave.py
-node dist/cli/index.js run --app /tmp/autosim-template/autosim --datasets damped_wave \
+node dist/cli/main.js run --app /tmp/autosim-template/autosim --datasets damped_wave \
   --agent /tmp/autosim-template/agents/persistence-agent.cjs --iterations 2 --kb /tmp/autosim-check/kb.sqlite
 ```

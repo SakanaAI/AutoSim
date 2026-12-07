@@ -118,4 +118,6 @@ autosim viz ui ../runs/first
 autosim simulation best --dataset damped_wave --kb ../runs/first
 ```
 
+`autosim viz ui` serves the viewer on `127.0.0.1` and keeps running until Ctrl+C. Ask the user before starting it: the user runs it in their own terminal, or you start it in the background with `--headless` and give the user the address it prints.
+
 Read `../runs/first/summary.md` to summarize validation RMSE, held-out test status, and the winning program for the user. To check whether fitted values are physically plausible against published ranges, use the `autosim-find-literature` skill (section 5).

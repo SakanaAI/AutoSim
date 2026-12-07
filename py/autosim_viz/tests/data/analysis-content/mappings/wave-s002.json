@@ -1,9 +1,0 @@
-{
-  "schema": "autosim.math-code-mapping/v1",
-  "versionId": "wave-s002",
-  "language": "python",
-  "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
-  "entries": [
-    {"term": "linear decay", "category": "reaction", "equation": "x_{n+1} = 0.9\\,x_n", "description": "Each step multiplies the state by 0.9.", "lines": [[5, 7]]}
-  ]
-}

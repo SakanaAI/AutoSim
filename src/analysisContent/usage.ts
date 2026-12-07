@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CALLS_FILE, CONTENT_DIR } from "./format.js";
+import { CALLS_FILE, CONTENT_DIR, type MappingMeasures } from "./format.js";
 
 /** One line of `calls.jsonl`. */
 export interface ContentCallRecord {
@@ -30,6 +30,9 @@ export interface ContentCallRecord {
   attemptId?: string;
   /** On a discoveries line: the outcome of the plain summary taken from the same reply. */
   plainSummary?: { ok: boolean; problems: string[] };
+  /** On a mapping line: the measures of the reply's entries (length, line ranges, prose, numbers
+   *  outside the mapped lines). Absent when the reply held no JSON object. */
+  measures?: MappingMeasures;
 }
 
 /** Totals of the generation calls recorded in a bundle, for `metrics.json`. Null when the run made

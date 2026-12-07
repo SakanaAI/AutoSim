@@ -69,7 +69,7 @@ autosim evaluate --app template/autosim --datasets damped_wave --program templat
 | `23` | Baseline controls or metric worker preflight failed | Infrastructure failure |
 | `24` | | Stalled search (5 consecutive identical rejections) |
 | `25` | | Two consecutive iterations with a failed agent or metric-worker call |
-| `26` | | Agent failure: authentication refused, agent CLI missing or crashing |
+| `26` | | Agent failure: authentication refused, unknown model, or agent CLI missing or crashing |
 | `75` | | Provider usage-limit refusal |
 
 Any other non-zero exit code indicates a CLI or state error (message on stderr). `autosim evaluate` exits `0` (scored) or `4` (not scored).
@@ -92,7 +92,7 @@ Detected when the adapter exits `75` with `AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT <U
 
 ### Agent failure (exit `26`)
 
-Detected when the adapter exits `77` with `AUTOSIM_INTERNAL_AGENT_AUTH_FAILED <UTC> <message>` (the provider refused the agent's credentials), when the agent CLI cannot be executed, or when it exits with an error on every attempt of a call (`src/agents/failure.ts`).
+Detected when the adapter exits `77` with `AUTOSIM_INTERNAL_AGENT_AUTH_FAILED <UTC> <message>` (the provider refused the agent's credentials) or `78` with `AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND <UTC> <message>` (the agent CLI or its provider does not know the model), when the agent CLI cannot be executed, or when it exits with an error on every attempt of a call (`src/agents/failure.ts`).
 
 - The run stops at that call: no repair round, no write-up call, no next iteration. The interrupted iteration is rolled back, as for a usage limit.
 - stderr names the call, the provider's message and the fix (for example `claude auth login`); `metrics.json` records `status: "agentFailure"` and `error`.

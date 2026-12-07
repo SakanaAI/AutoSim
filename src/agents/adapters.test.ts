@@ -71,7 +71,8 @@ const PROSE_403 = "The reference page returned HTTP 403 Forbidden, so I did not 
 const PROGRAM = "printf 'def rollout(initial_window, scalars, dt, n_steps):\\n    return initial_window\\n' > simulation.py";
 
 /** A fake `headless <agent> --debug --usage`: records its arguments and prompt file, then acts by
- *  FAKE_MODE, printing native events, `--- final message ---`, the message and the usage JSON. */
+ *  FAKE_MODE, printing native events, `--- final message ---`, the message and the usage JSON. Mode
+ *  `sample` prints the recorded log FAKE_SAMPLE and exits 1; `samplefile` prints it, then acts as `file`. */
 const FAKE_HEADLESS = [
   '[ "${1:-}" = --version ] && { echo "9.9.9"; exit 0; }',
   'printf \'%s\\n\' "$*" >> "$FAKE.argv"',
@@ -82,6 +83,8 @@ const FAKE_HEADLESS = [
   'mode="${FAKE_MODE:-file}"',
   'if [ "$mode" = stallonce ]; then if [ "$n" -eq 1 ]; then sleep 30; exit 1; fi; mode=file; fi',
   'if [ "$mode" = slow ]; then sleep 4; mode=file; fi',
+  'if [ "$mode" = sample ]; then cat "$FAKE_SAMPLE"; exit 1; fi',
+  'if [ "$mode" = samplefile ]; then cat "$FAKE_SAMPLE"; mode=file; fi',
   'printf \'{"type":"system","subtype":"init","model":"m-fixture"}\\n\'',
   'msg="done"',
   'case "$mode" in',
@@ -164,6 +167,34 @@ describe("adapters/headless.sh", () => {
     expect(last).toMatch(/^AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ Claude AI usage limit reached/);
     expect(read(join(f.wd, "usage_limit.txt")).trim()).toBe(last);
     expect(read(`${f.log}.argv`).trim().split("\n")).toHaveLength(1);
+  });
+
+  it("reads a usage-limit refusal from Codex's error events and from a plain error line", () => {
+    const codex = fixture({ headless: FAKE_HEADLESS });
+    writeFileSync(join(codex.root, "sample.log"), [
+      '{"type":"turn.started"}',
+      '{"type":"error","message":"You\'ve hit your usage limit. Try again at Nov 16th, 2026 12:00 AM."}',
+      '{"type":"turn.failed","error":{"message":"You\'ve hit your usage limit. Try again at Nov 16th, 2026 12:00 AM."}}',
+    ].join("\n") + "\n");
+    const r = run(codex, { FAKE_MODE: "sample", FAKE_SAMPLE: join(codex.root, "sample.log"), AUTOSIM_INTERNAL_AGENT_HARNESS: "codex" });
+    expect(r.status).toBe(75);
+    expect(r.stdout.trim().split("\n").at(-1)).toMatch(/^AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT \S+ You've hit your usage limit\. Try again at Nov 16th, 2026 12:00 AM\.$/);
+    const plain = fixture({ headless: FAKE_HEADLESS });
+    writeFileSync(join(plain.root, "sample.log"), "ERROR: usage limit reached, try again at Nov 16 12:00 AM\n");
+    const s = run(plain, { FAKE_MODE: "sample", FAKE_SAMPLE: join(plain.root, "sample.log"), AUTOSIM_INTERNAL_AGENT_HARNESS: "pi" });
+    expect(s.status).toBe(75);
+    expect(s.stdout.trim().split("\n").at(-1)).toMatch(/^AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT \S+ ERROR: usage limit reached, try again at Nov 16 12:00 AM$/);
+  });
+
+  it("does not read the agent's own text as a usage-limit refusal", () => {
+    // A generation call that ends without simulation.py, whose text mentions a usage limit: retried as empty.
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const prose = "The data portal enforces a usage limit of 100 requests per hour, so I wrote no program.";
+    const r = run(f, { FAKE_MODE: "prose403", PROSE_403: prose, AUTOSIM_AGENT_BUDGET_SECONDS: "15" });
+    expect(r.status).toBe(0);
+    expect(r.stdout).not.toContain("AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT");
+    expect(existsSync(join(f.wd, "usage_limit.txt"))).toBe(false);
+    expect(JSON.parse(read(join(f.wd, "claude.retry-001.meta.json"))).outcome).toBe("no_candidate");
   });
 
   it("stops a stalled attempt and retries it once with the nudge first in the prompt", () => {
@@ -378,6 +409,85 @@ describe("adapters/headless.sh", () => {
     expect(r.stdout).toMatch(/^AUTOSIM_INTERNAL_AGENT_EXEC_FAILED provider=headless-claude attempt=1 prompt_bytes=\d+ spawn claude ENOENT$/m);
     expect(JSON.parse(read(join(f.wd, "claude.retry-001.meta.json"))).outcome).toBe("exec_failed");
     expect(existsSync(join(f.wd, "claude.retry-002.meta.json"))).toBe(false);
+  });
+});
+
+// Logs of the headless CLI (`headless <agent> --debug --usage`, stdout and stderr) recorded with the
+// model name `autosim-no-such-model`; the Claude Code events are shortened to the fields that matter.
+const MODEL_404 = {
+  claude: [
+    '[claude-code:unrecognized_model] {"model":"autosim-no-such-model","query_source":"sdk"}',
+    '{"type":"assistant","message":{"id":"1148ba78-6748-4884-a161-48ce9e25b8cb","container":null,"model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence","type":"message","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"There\'s an issue with the selected model (autosim-no-such-model). It may not exist or you may not have access to it. Run --model to pick a different model."}]},"parent_tool_use_id":null,"session_id":"71e15c0c-a558-4fe6-8e8f-dea9cf76f774","error":"model_not_found","request_id":"req_011ChkCHpMmiM1CzCZ5YekNC","is_api_error_message":true,"api_error_status":404,"api_error_type":"not_found_error"}',
+    '{"total_cost_usd":0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"terminal_reason":"api_error","is_error":true,"num_turns":1,"subtype":"success","api_error_status":404,"api_error_type":"not_found_error","result":"There\'s an issue with the selected model (autosim-no-such-model). It may not exist or you may not have access to it. Run --model to pick a different model.","type":"result","duration_ms":1811}',
+    "--- final message ---",
+    "There's an issue with the selected model (autosim-no-such-model). It may not exist or you may not have access to it. Run --model to pick a different model.",
+    '{"usage":{"agent":"claude","provider":"anthropic","model":"autosim-no-such-model","inputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"outputTokens":0,"reasoningOutputTokens":0,"totalTokens":0}}',
+  ],
+  codex: [
+    '{"type":"thread.started","thread_id":"01a24a92-f7c1-7733-9ce4-783b9590025d"}',
+    '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `autosim-no-such-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}',
+    '{"type":"turn.started"}',
+    '{"type":"error","message":"The \'autosim-no-such-model\' model is not supported when using Codex with a ChatGPT account."}',
+    '{"type":"turn.failed","error":{"message":"The \'autosim-no-such-model\' model is not supported when using Codex with a ChatGPT account."}}',
+    "headless: codex error: error: The 'autosim-no-such-model' model is not supported when using Codex with a ChatGPT account.",
+  ],
+  opencode: [
+    '{"type":"error","timestamp":1796547478507,"sessionID":"ses_db56cfc6dffe4UmE3Qeo59zL7N","error":{"name":"UnknownError","data":{"message":"Model not found: autosim-no-such-model/."}}}',
+    '{"type":"error","timestamp":1796547478507,"sessionID":"ses_db56cfc6dffe4UmE3Qeo59zL7N","error":{"name":"UnknownError","data":{"message":"Unexpected server error. Check server logs for details.","ref":"err_d1711ebe"}}}',
+    "headless: opencode error: UnknownError: Model not found: autosim-no-such-model/.",
+  ],
+  pi: ['Error: Model "autosim-no-such-model" not found. Use --list-models to see available models.'],
+} as const;
+
+describe("adapters/headless.sh on a model the agent does not know", () => {
+  const sample = (f: Fixture, lines: readonly string[]): string => {
+    const path = join(f.root, "sample.log");
+    writeFileSync(path, lines.join("\n") + "\n");
+    return path;
+  };
+  const expected = {
+    claude: "There's an issue with the selected model (autosim-no-such-model). It may not exist or you may not have access to it. Run --model to pick a different model.",
+    codex: "The 'autosim-no-such-model' model is not supported when using Codex with a ChatGPT account.",
+    opencode: "Model not found: autosim-no-such-model/.",
+    pi: 'Error: Model "autosim-no-such-model" not found. Use --list-models to see available models.',
+  } as const;
+
+  for (const harness of ["claude", "codex", "opencode", "pi"] as const) {
+    it(`ends the call at the recorded ${harness} refusal: exit 78, the message last on stdout, no retry`, () => {
+      const f = fixture({ headless: FAKE_HEADLESS });
+      const r = run(f, { FAKE_MODE: "sample", FAKE_SAMPLE: sample(f, MODEL_404[harness]), AUTOSIM_INTERNAL_AGENT_HARNESS: harness });
+      expect(r.status).toBe(78);
+      expect(r.stdout.trim().split("\n").at(-1)).toBe(
+        `AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND ${/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/.exec(r.stdout)![0]} ${expected[harness]}`);
+      expect(r.stderr).toContain(`headless-${harness}: model not found: ${expected[harness]}`);
+      expect(read(`${f.log}.argv`).trim().split("\n")).toHaveLength(1);
+      const stem = harness === "claude" || harness === "codex" ? harness : "headless";
+      expect(JSON.parse(read(join(f.wd, `${stem}.retry-001.meta.json`))).outcome).toBe("model_not_found");
+    });
+  }
+
+  it("does not salvage the refusal of a call that writes text as its reply", () => {
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const r = run(f, { FAKE_MODE: "sample", FAKE_SAMPLE: sample(f, MODEL_404.claude), AUTOSIM_INTERNAL_AGENT_REPLY_FILE: "reply.md" });
+    expect(r.status).toBe(78);
+    expect(existsSync(join(f.wd, "reply.md"))).toBe(false);
+  });
+
+  it("goes on after Codex's metadata warning for a model it can still use", () => {
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const r = run(f, { FAKE_MODE: "samplefile", FAKE_SAMPLE: sample(f, MODEL_404.codex.slice(0, 3)), AUTOSIM_INTERNAL_AGENT_HARNESS: "codex" });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("def rollout");
+    expect(r.stdout).not.toContain("AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND");
+  });
+
+  it("does not read the agent's own text as a missing model", () => {
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const prose = "Model not found in the reference paper, and the model is not supported by the data, so I wrote no program.";
+    const r = run(f, { FAKE_MODE: "prose403", PROSE_403: prose, AUTOSIM_AGENT_BUDGET_SECONDS: "15" });
+    expect(r.status).toBe(0);
+    expect(r.stdout).not.toContain("AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND");
+    expect(JSON.parse(read(join(f.wd, "claude.retry-001.meta.json"))).outcome).toBe("no_candidate");
   });
 });
 

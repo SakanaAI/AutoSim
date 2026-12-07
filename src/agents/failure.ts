@@ -10,6 +10,9 @@
 //   - an authentication or authorization refusal (HTTP 401 or 403, an expired login, an invalid API
 //     key) ends the call with exit status 77 and the last stdout line
 //     `AUTOSIM_INTERNAL_AGENT_AUTH_FAILED <ISO 8601 UTC time> <provider message>`;
+//   - a model that the agent CLI or its provider does not know (HTTP 404, model not found) ends the
+//     call with exit status 78 and the last stdout line
+//     `AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND <ISO 8601 UTC time> <message>`;
 //   - an agent CLI that could not be executed (not installed, not on PATH) gives the stdout line
 //     `AUTOSIM_INTERNAL_AGENT_EXEC_FAILED provider=<p> attempt=<n> prompt_bytes=<b> <message>`;
 //   - an agent CLI that exited non-zero on every attempt of the call gives the stdout line
@@ -25,6 +28,7 @@ export const AUTH_FAILED_EXIT_CODE = 77;
 const AUTH_FAILED_MARKER = "AUTOSIM_INTERNAL_AGENT_AUTH_FAILED";
 const EXEC_FAILED_MARKER = "AUTOSIM_INTERNAL_AGENT_EXEC_FAILED";
 const CRASHED_MARKER = "AUTOSIM_INTERNAL_AGENT_CRASHED";
+const MODEL_MISSING_MARKER = "AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND";
 /** The shipped adapter's exit status for a refusal before any attempt (EX_CONFIG). */
 const ADAPTER_REFUSAL_EXIT_CODE = 78;
 
@@ -70,6 +74,16 @@ const INSTALL: Record<Harness, string> = {
   cursor: "curl https://cursor.com/install -fsS | bash",
 };
 
+/** Where each harness lists the models it accepts. */
+const LIST_MODELS: Record<Harness, string> = {
+  claude: "start `claude` and type /model, or use an alias such as `opus` or `sonnet`",
+  codex: "start `codex` and type /model",
+  gemini: "start `gemini` and type /model",
+  opencode: "`opencode models`",
+  pi: "`pi --list-models`",
+  cursor: "`agent models`",
+};
+
 function harnessOf(agent: string): Harness | null {
   const spec = parseAgentSpec(agent);
   return spec.kind === "harness" && isHarness(spec.harness) ? spec.harness : null;
@@ -92,6 +106,24 @@ function installHint(agent: string): string {
   const { label, binary } = HARNESSES[h];
   return `install ${label} (\`${INSTALL[h]}\`) so that \`${binary}\` is on PATH, check it with ` +
     `\`autosim doctor --agent ${agent}\`, then continue the run`;
+}
+
+/** How to replace a model that the agent CLI or its provider does not know: the model, where the
+ *  harness lists its models, and how to set one (also the fix that `autosim doctor` prints). */
+export function modelSettingHint(agent: string): string {
+  const spec = parseAgentSpec(agent);
+  const h = harnessOf(agent);
+  if (!h) return `set a model that the agent the command '${agent}' starts can use`;
+  const model = spec.kind === "harness" && spec.model ? `'${spec.model}'` : "of the run";
+  const effort = spec.kind === "harness" && spec.effort ? `@${spec.effort}` : "";
+  return `the model ${model} is not one ${HARNESSES[h].label} can use with your login: list the models (${LIST_MODELS[h]}), ` +
+    `name one with --agent ${h}:<model>${effort} or as model: in agent.yaml (docs/coding-agents.md), check it with ` +
+    `\`autosim doctor --agent ${h}:<model>${effort}\``;
+}
+
+/** The fix of a run stopped by a model that the agent CLI or its provider does not know. */
+export function modelHint(agent: string): string {
+  return `${modelSettingHint(agent)}, then continue the run`;
 }
 
 /** The fix for an agent CLI that exited non-zero on every attempt of a call. */
@@ -149,6 +181,15 @@ export function agentFailureOf(o: {
       kind: "agentAuthentication",
       message: auth?.text ?? (lastLine(o.stderrTail) || `the agent adapter exited ${AUTH_FAILED_EXIT_CODE} (authentication)`),
       fix: loginHint(o.agent),
+    };
+  }
+  const missing = markerLine(stdout, MODEL_MISSING_MARKER);
+  if (missing !== null) {
+    const m = /^(\d{4}-\d{2}-\d{2}T\S+)\s+([\s\S]*)$/.exec(missing);
+    return {
+      kind: "agentCli",
+      message: (m ? m[2]! : missing).trim() || "model not found",
+      fix: modelHint(o.agent),
     };
   }
   const exec = markerLine(stdout, EXEC_FAILED_MARKER);

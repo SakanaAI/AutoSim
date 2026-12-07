@@ -143,13 +143,13 @@ describe.skipIf(process.platform === "win32")("workbench preflight of proposal.j
     binDir = mkdtempSync(join(tmpdir(), "autosim-proposalbin-"));
     outDir = mkdtempSync(join(tmpdir(), "autosim-proposalout-"));
     for (const name of ["extraKeys", "fitFindings"] as const) {
-      installAgent(`luna-${name}`, {
+      installAgent(`agent-${name}`, {
         first: { program: PROGRAM, proposal: withAttemptIds(name) },
         repair: { program: PROGRAM, proposal: withAttemptIds(name) },
       });
     }
     for (const name of ["prose", "noHypothesis", "noChange"] as const) {
-      installAgent(`luna-${name}`, {
+      installAgent(`agent-${name}`, {
         first: { program: PROGRAM, proposal: withAttemptIds(name) },
         repair: { program: PROGRAM, proposal: withAttemptIds(name) },
       });
@@ -191,13 +191,13 @@ describe.skipIf(process.platform === "win32")("workbench preflight of proposal.j
       ["fitFindings", ["fitFindings", "rationale"]],
     ] as const) {
       it(`pass after the keys are removed, with no repair round (${name})`, async () => {
-        const r = await run(`luna-${name}`);
+        const r = await run(`agent-${name}`);
         expect(r.candidate.runCode.trimEnd()).toBe(PROGRAM.trimEnd());
         expect(r.candidate.preflightRepairs).toEqual([]);
         expect(r.candidate.proposal).toMatchObject({ hypothesis: RECORDED[name].hypothesis, parentSimulationIds: [] });
         expect(r.candidate.proposalNormalization).toEqual({ droppedKeys: dropped, directions: [] });
         expect(r.candidate.proposalWaived).toBeUndefined();
-        expect(repairPrompt(`luna-${name}`)).toBe("");
+        expect(repairPrompt(`agent-${name}`)).toBe("");
       });
     }
   });
@@ -215,8 +215,8 @@ describe.skipIf(process.platform === "win32")("workbench preflight of proposal.j
 
   describe("prose in expectedChanges, a missing hypothesis, a missing change", () => {
     it("the repair message lists each failing field and a valid example built from the schema", async () => {
-      await run("luna-prose");
-      const text = repairPrompt("luna-prose");
+      await run("agent-prose");
+      const text = repairPrompt("agent-prose");
       expect(text).toContain("## Workbench preflight correction (one bounded retry)");
       expect(text).toContain("Preflight rejected the first output: invalid proposal.json: " +
         "`expectedChanges.valGoalWavelengthError` is \"Should remain small by preserving the observed periodic filament scale.\"");
@@ -235,9 +235,9 @@ describe.skipIf(process.platform === "win32")("workbench preflight of proposal.j
       ["noChange", "`change` missing"],
     ] as const) {
       it(`evaluate the program without a proposal when the repair round still fails (${name})`, async () => {
-        const r = await run(`luna-${name}`);
+        const r = await run(`agent-${name}`);
         expect(r.candidate.runCode.trimEnd()).toBe(PROGRAM.trimEnd());
-        expect(r.candidate.notes).toBe(`luna-${name} wrote a candidate (inline operation inferred; no candidate.json)`);
+        expect(r.candidate.notes).toBe(`agent-${name} wrote a candidate (inline operation inferred; no candidate.json)`);
         expect(r.candidate.proposal).toBeUndefined();
         expect(r.candidate.proposalWaived?.reason).toContain(field);
         expect(r.candidate.preflightRepairs).toEqual([
@@ -247,9 +247,9 @@ describe.skipIf(process.platform === "win32")("workbench preflight of proposal.j
     }
 
     it("records the keys removed from the waived proposal", async () => {
-      const r = await run("luna-noChange");
+      const r = await run("agent-noChange");
       expect(r.candidate.proposalNormalization).toEqual({ droppedKeys: ["schema", "operation"], directions: [] });
-      expect(repairPrompt("luna-noChange")).toContain(
+      expect(repairPrompt("agent-noChange")).toContain(
         "removed the keys the contract does not define (`schema`, `operation`)");
     });
 

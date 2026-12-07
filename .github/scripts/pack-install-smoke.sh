@@ -9,8 +9,9 @@
 #   4. autosim run --app on it: two iterations, the scripted agent of examples/agents/ (no provider call), the
 #      subprocess evaluator; autosim doctor --app; the example application's reference program
 #      scored on its staged data (core profile only);
-#   5. check that no installed file changed, that the agent adapters are executable, and that the
-#      run recorded the package and the application directory.
+#   5. check that no installed file changed, that the agent adapters are executable, that
+#      autosim viz ui serves the viewer and the run's data without changing the run directory, and
+#      that the run recorded the package and the application directory.
 #
 # Usage: pack-install-smoke.sh <work dir> [<package source>]
 #   <package source>  a .tgz from npm pack, or a Git URL (git+file:///path#branch,
@@ -156,7 +157,7 @@ fi
 log "installed package unchanged ($(wc -l <"$work/manifest-after.txt" | tr -d ' ') files)"
 # Files that setup, doctor, skills and the agent resolution read from the installed package.
 for f in py/requirements.txt py/requirements-media.txt py/requirements-julia.txt py/julia-packages.json \
-         py/autosim_viz/notebooks/analysis.py adapters/headless.sh examples/damped-wave/autosim/__init__.py \
+         viewer/index.html viewer/js/app.js adapters/headless.sh examples/damped-wave/autosim/__init__.py \
          skills/autosim-quickstart/SKILL.md skills/autosim-prepare-data/SKILL.md skills/autosim-search/SKILL.md \
          skills/autosim-find-literature/SKILL.md LICENSE; do
   [ -f "$pkg/$f" ] || { echo "the installed package lacks $f" >&2; exit 1; }
@@ -170,26 +171,50 @@ done
 [ -x "$pkg/node_modules/.bin/headless" ] || [ -x "$pkg/../.bin/headless" ] \
   || { echo "the headless CLI dependency is not installed with the package" >&2; exit 1; }
 log "adapters: $(cd "$pkg/adapters" && ls | tr '\n' ' ')"
-# Verify default analysis-content generation and Marimo notebook loading on the smoke run.
+# Default analysis-content generation on the smoke run.
 for f in analysis-content/discoveries.md analysis-content/parameters.json analysis-content/provenance.json; do
   [ -f "$work/run/$f" ] || { echo "smoke run lacks $f" >&2; exit 1; }
 done
-PYTHONPATH="$pkg/py" "$python" - "$work/run" "$pkg/py/autosim_viz/notebooks/analysis.py" <<'PY'
-import subprocess, sys
-from pathlib import Path
-from autosim_viz.run import open_run
-from autosim_viz import analysis as aa
-run_dir = Path(sys.argv[1])
-nb = Path(sys.argv[2])
-run = open_run(run_dir)
-best = run.best()
-assert best is not None, "smoke run has no best admitted version"
-assert aa.find_rollout_npz(run, best) is not None, f"missing rollout npz for {best}"
-assert aa.rollout_npz_figure(run, best, None) is not None, "rollout_npz_figure returned None"
-done = subprocess.run([sys.executable, "-m", "marimo", "check", str(nb)], capture_output=True, text=True)
-assert done.returncode == 0 and "error" not in done.stdout.lower(), (done.stdout, done.stderr)
-print(f"[smoke] viz: loaded {run_dir.name} (best={best}), npz replay ok, marimo check ok")
-PY
+# The viewer: autosim viz ui serves the page and the run's data on 127.0.0.1 (no browser), writes its
+# cache under TMPDIR and leaves the run directory unchanged.
+run_files() { (cd "$work/run" && find . -type f -exec cksum {} + | sort); }
+run_before="$(run_files)"
+mkdir -p "$work/tmp"
+TMPDIR="$work/tmp" "$autosim" viz ui --headless "$work/run" >"$work/viz-ui.out" 2>"$work/viz-ui.err" &
+ui_pid=$!
+ui_fail() { echo "[smoke] viz ui: $*" >&2; cat "$work/viz-ui.err" >&2; kill "$ui_pid" 2>/dev/null || true; exit 1; }
+url=""
+for _ in $(seq 1 60); do
+  url="$(sed -n 's/^AutoSim viewer: //p' "$work/viz-ui.out")"
+  [ -n "$url" ] && break
+  kill -0 "$ui_pid" 2>/dev/null || break
+  sleep 0.5
+done
+[ -n "$url" ] || ui_fail "no address printed"
+node - "$url" <<'NODE' || ui_fail "a request failed"
+const base = process.argv[2];
+const get = async (p) => {
+  const r = await fetch(new URL(p, base));
+  if (!r.ok) throw new Error(`${p}: HTTP ${r.status}: ${(await r.text()).slice(0, 400)}`);
+  return r;
+};
+(async () => {
+  if (!(await (await get("")).text()).includes('src="js/app.js"')) throw new Error("/ is not the viewer page");
+  await get("js/app.js");
+  const runs = (await (await get("data/runs.json")).json()).runs;
+  if (!runs?.length) throw new Error("data/runs.json lists no run");
+  const key = encodeURIComponent(runs[0].key);
+  const run = await (await get(`data/${key}/run.json`)).json();
+  if (!run.versions?.length) throw new Error(`data/${key}/run.json has no version`);
+  const status = await (await get(`data/${key}/status.json`)).json();
+  if (status?.status !== "complete") throw new Error(`data/${key}/status.json: ${JSON.stringify(status)?.slice(0, 300)}`);
+  console.log(`[smoke] viz ui: ${base} served the page and ${runs[0].key} (${run.versions.length} versions, status ${status.status})`);
+})().catch((e) => { console.error(`[smoke] viz ui: ${e.message}`); process.exit(1); });
+NODE
+kill "$ui_pid"; wait "$ui_pid" 2>/dev/null || true
+[ "$(run_files)" = "$run_before" ] || { echo "autosim viz ui changed the run directory" >&2; exit 1; }
+ls "$work/tmp/autosim-viewer"/*/data >/dev/null || { echo "autosim viz ui wrote no cache under TMPDIR" >&2; exit 1; }
+manifest | diff -q "$work/manifest-before.txt" - >/dev/null || { echo "autosim viz ui changed the installed package" >&2; exit 1; }
 node - "$work/run" "$app" "$pkg" <<'NODE'
 const fs = require("fs"), path = require("path");
 const [run, app, pkg] = process.argv.slice(2);

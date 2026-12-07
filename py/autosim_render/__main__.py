@@ -6,6 +6,7 @@ Commands:
   frames     read a JSON request on stdin, render 2-panel GT|sim PNGs at selected steps
   candidate  replay an exact scored-rollout artifact into a bounded candidate residual PNG
   views      check or run the views an application defines for a dataset (views.py)
+  viewer-data  read run directories (JSON request on stdin), write the data of the results page
 """
 
 from __future__ import annotations
@@ -72,7 +73,23 @@ def main(argv: list[str] | None = None) -> int:
         out.flush()
         return 0 if resp.get("ok") else 1
 
-    sys.stderr.write(f"autosim_render: unknown command {cmd!r} (rollout|animate|frames|candidate|views)\n")
+    if cmd == "viewer-data":
+        from .viewer_data import export
+
+        req = _read_req()
+        # Loading the run's application directories runs application code: anything it prints goes
+        # to stderr, so stdout carries only the JSON response.
+        sys.stdout.flush()
+        out = os.fdopen(os.dup(1), "w")
+        os.dup2(2, 1)
+        resp = export(req)
+        sys.stdout.flush()
+        out.write(json.dumps(resp))
+        out.write("\n")
+        out.flush()
+        return 0 if resp.get("ok") else 1
+
+    sys.stderr.write(f"autosim_render: unknown command {cmd!r} (rollout|animate|frames|candidate|views|viewer-data)\n")
     return 2
 
 

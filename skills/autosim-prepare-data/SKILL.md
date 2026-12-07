@@ -38,6 +38,8 @@ Ask for:
 - Natural split boundary that prevents leakage (whole trajectories, groups/experiments, time blocks with a gap, or explicit split column; whether a held-out `test` split is wanted or validation-only).
 - Scientific question (`goal`) and how a scientist would judge a good prediction, so you can propose domain metrics beyond RMSE (see section 3).
 
+When the user needs sources (physical parameter ranges, canonical models or conservation laws for the description, or a public dataset to try AutoSim on), offer the `autosim-find-literature` skill. It searches and reports with checked citations, edits no file, starts no run, and asks before any download.
+
 ### Confirm the field names before packing and drafting
 
 The viewer, the plots and the search agent's prompts show the field names exactly as the draft writes them. A field named `y` tells the reader nothing. Before you pack the `.npz` (section 2) or write `draft.json` (section 3):

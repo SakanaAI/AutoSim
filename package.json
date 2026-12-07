@@ -16,7 +16,7 @@
     "py/julia-packages.json",
     "py/autosim_eval/",
     "py/autosim_render/",
-    "py/autosim_viz/",
+    "viewer/",
     "adapters/",
     "examples/damped-wave/",
     "examples/plankton-patches/",

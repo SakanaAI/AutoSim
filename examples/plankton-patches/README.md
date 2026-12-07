@@ -62,14 +62,17 @@ The runs took 62 and 106 minutes (12 to 21 minutes per iteration), most of it in
 
 ## Inspecting results
 
-Read `../runs/plankton-1/summary.md` ([run bundle docs](https://github.com/SakanaAI/AutoSim/blob/main/docs/run-bundle.md)) or inspect from the CLI:
+Open the results viewer in your browser, read `../runs/plankton-1/summary.md` ([run bundle docs](https://github.com/SakanaAI/AutoSim/blob/main/docs/run-bundle.md)), or inspect from the CLI:
 
 ```sh
+autosim viz ui ../runs/plankton-1
 autosim simulation best --kb ../runs/plankton-1/kb.sqlite --dataset plankton_patches
 autosim viz graph ../runs/plankton-1
 autosim viz rmse ../runs/plankton-1 --simulation <id>
 autosim viz animate ../runs/plankton-1 --simulation <id> --out-dir media
 ```
+
+The example ships two custom views in `autosim/views/plankton_patches.py` (a phase portrait of the domain-mean prey and grazer, and an animated transect); their files are written to `../runs/plankton-1/views/` and appear in the viewer under **Generated views**.
 
 ## Layout
 
@@ -78,6 +81,7 @@ autosim viz animate ../runs/plankton-1 --simulation <id> --out-dir media
 | `autosim/__init__.py` | `NAME` and `problems(registry)` registering `plankton_patches` |
 | `autosim/access/plankton_patches.py` | Split loader reading the staged HDF5 files |
 | `autosim/descriptions/plankton_patches.md` | Dataset description shown to the agent |
+| `autosim/views/plankton_patches.py` | Custom views (phase portrait and animated transect) |
 | `autosim/tools/stage_plankton.py` | Generates and stages the HDF5 files |
 | `autosim/tools/reference_plankton.py` | The generating model (never shown to the agent) |
 | `autosim/tests/` | Contract tests (`conftest.py` adds `$AUTOSIM_EVAL_PYDIR` to `sys.path`) |

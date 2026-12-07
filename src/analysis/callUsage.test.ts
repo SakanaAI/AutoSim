@@ -85,6 +85,14 @@ describe("call usage", () => {
       log: JSON.stringify({ type: "response_item", payload: { type: "function_call_output", output: "const LIMIT = /usage limit/i;" } }),
     } as unknown as ProviderAttemptArtifact;
     expect(limitRefusalOf([toolReadWithPhrase])).toBeNull();
+    // Claude Code: an error result is a refusal; a success result carries the agent's own text.
+    const claudeLimit = { ...refused, log: JSON.stringify({ type: "result", is_error: true, result: "Claude AI usage limit reached|1794733231" }) } as unknown as ProviderAttemptArtifact;
+    expect(limitRefusalOf([claudeLimit])?.text).toBe("Claude AI usage limit reached|1794733231");
+    const claudeProse = { ...refused, log: [
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "The data portal enforces a usage limit, so I wrote no program." }] } }),
+      JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "The data portal enforces a usage limit, so I wrote no program." }),
+    ].join("\n") } as unknown as ProviderAttemptArtifact;
+    expect(limitRefusalOf([claudeProse])).toBeNull();
   });
 
   it("appends a ledger line per call and aggregates by call kind and by agent", () => {

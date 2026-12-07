@@ -193,6 +193,17 @@ describe("autosim doctor", () => {
         .toMatchObject({ status: "fail", detail: "claude:haiku refused the login: OAuth access token has expired", fix: expect.stringMatching(/claude auth login/) });
     });
 
+    it("fails a model the agent does not know with the agent's words and where to list and set models", () => {
+      const stdout = "AUTOSIM_INTERNAL_AGENT_MODEL_NOT_FOUND 2026-12-06T09:04:44Z The 'gpt-x' model is not supported when using Codex with a ChatGPT account.\n";
+      expect(liveAgentCheck("codex:gpt-x@high", env, recorder(call({ status: 78, stdout, stderr: "headless-codex: model not found: ...\n" })).run)).toEqual({
+        name: "agent live", status: "fail",
+        detail: "codex:gpt-x@high: The 'gpt-x' model is not supported when using Codex with a ChatGPT account.",
+        fix: "the model 'gpt-x' is not one Codex CLI can use with your login: list the models (start `codex` and type /model), " +
+          "name one with --agent codex:<model>@high or as model: in agent.yaml (docs/coding-agents.md), check it with " +
+          "`autosim doctor --agent codex:<model>@high`",
+      });
+    });
+
     it("fails a usage limit, a missing agent CLI, no reply and another error with the step to take", () => {
       const repeat = `${headlessBinary()} codex --model gpt-x --prompt 'Reply with OK'`;
       expect(liveAgentCheck("codex:gpt-x", env, recorder(call({ status: 75, stdout: "AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT 2026-12-04T09:00:00Z weekly limit reached\n" })).run))

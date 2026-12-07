@@ -1,8 +1,8 @@
-# Analysis content and the Marimo interface
+# Analysis content
 
-AutoSim generates structured scientific analysis content alongside every run so you can inspect the search visually in the interactive Marimo interface (`autosim viz ui`):
+AutoSim generates structured scientific analysis content alongside every run, which the viewer (`autosim viz ui`, [Viewer](viewer.md)) shows on its Explanation and Code tabs and in the run summary:
 
-- **Math-to-code mappings** (`analysis-content/mappings/<version-id>.json`): each mathematical term of an admitted program, its category, LaTeX equation, plain-English description, and 1-based source line ranges.
+- **Math-to-code mappings** (`analysis-content/mappings/<version-id>.json`): for each block of code of an admitted program that computes one quantity of the forecast, the LaTeX equation those lines compute, its category, a plain-English description, and 1-based source line ranges.
 - **Parameter and mechanism tracking** (`analysis-content/parameters.json`): significant fixed and fitted parameters per version, with fitted values sourced directly from the evaluator's fit records.
 - **Run summary** (`analysis-content/discoveries.md`): one or two plain sentences on the best version and its main mechanism, then at most 10 list lines, one version change per line with the added or changed mechanism in bold. No heading and no score values.
 - **Plain-language summary** (`analysis-content/plain-summary.md`): at most two plain sentences (20 to 50 words) for a reader who is not a specialist: what the search looks for and what it has found so far, without mathematics, numbers, variable names or version names.
@@ -18,36 +18,9 @@ Analysis content is generated **by default** during `autosim run` and `autosim i
 - **Turn off to save tokens:** pass `--no-analysis-content` to `autosim run` or `autosim init`. The write-up call then sends only the short summary prompt and writes no `analysis-content/` directory.
 - **Generate or retry after a run:** run `autosim analyze --kb <run-dir>` anytime to backfill runs created with `--no-analysis-content`, or pass `--retry-failed` to regenerate versions whose write-up mapping failed validation.
 
-## Launching the Marimo interface
+## In the viewer
 
-`autosim setup` installs Marimo, pandas, and Plotly in the core Python environment by default. Open any finished or in-progress run with:
-
-```sh
-# Read-only interactive app mode (`marimo run`, default)
-autosim viz ui runs/first
-
-# Editable notebook mode (`marimo edit --watch`) with full Python workbench
-autosim viz ui runs/first --edit
-
-# Save notebook edits to your own file
-autosim viz ui runs/first --edit --notebook ./my_analysis.py
-
-# Open multiple runs or a runs.toml catalog
-autosim viz ui runs/first runs/second
-autosim viz ui runs.toml
-```
-
-Use `--host`, `--port`, and `--headless` when serving on a remote machine or over an SSH tunnel.
-
-Inside the interface:
-- **Search Lineage Tree** (top left) lets you select Model A (Focus) and Model B (Compare) across all admitted versions.
-- **Discovery Overview** (top right) summarizes key mathematical shifts and score jumps.
-- **Visual & Quantitative** (default tab) plots interactive observed vs. predicted comparisons and signed residuals directly from `rollouts/*.npz` (with sample, field/channel, and forecast-step controls) alongside the scorer's per-step error curve.
-- **Compare (A vs B)** pairs a clickable metrics table with an all-versions scatter plot and equation-level term differences.
-- **Equations**, **Math & Code**, and **Source & Diff** inspect each version's equations, line-by-line mapping, unified/side-by-side diffs, and development journal.
-- **Python workbench** (available in `--edit` mode) exposes reactive `run`, `version_a`, `version_b`, `metrics_df`, `mechanisms_df`, `params_df`, and `step_curves_df` objects.
-
-If `analysis-content/` is absent (for example after `--no-analysis-content`), the interface degrades cleanly to the KB's write-up summaries, metrics, source diffs, and rollout previews.
+`autosim viz ui runs/first` opens the run in the viewer ([Viewer](viewer.md)). The **Explanation** tab shows the equation terms of the selected version from its mapping, its parameters and a symbol glossary; the **Code** tab shows the math-to-code blocks beside the program, with each term's line ranges marked; the header shows the plain-language summary, and the bottom of the page shows the run summary. A version without a mapping shows an outline of its functions. If `analysis-content/` is absent (for example after `--no-analysis-content`), the viewer shows the write-up summaries, metrics, code and rollouts without these parts.
 
 ## File formats
 
@@ -67,7 +40,7 @@ Versions are named `V1`, `V2`, ... in the generated text. File names and the `ve
     {
       "term": "prey diffusion",
       "category": "diffusion",
-      "equation": "\\partial_t P = D_P \\nabla^2 P + R_P",
+      "equation": "D_P \\nabla_h^2 P",
       "description": "Prey spreads laterally by isotropic diffusion.",
       "lines": [[18, 22]],
       "parameters": ["D_P"]
@@ -75,6 +48,8 @@ Versions are named `V1`, `V2`, ... in the generated text. File names and the `ve
   ]
 }
 ```
+
+The equation states what the mapped lines compute and nothing more: here the diffusion term alone, with the discrete Laplacian the code evaluates. Guards, fallbacks, diagnostics and constants from other lines stay out of it. The term is a short name in plain words, since the interface shows it as a title. The instructions ask for 3 to 12 entries, at most 300 characters per equation and at most 3 line ranges per entry.
 
 Valid categories: `advection`, `diffusion`, `reaction`, `forcing`, `closure`, `boundary condition`, `initial condition`, `numerical scheme`, `fitted parameter`, `constraint`, `other`.
 
@@ -101,9 +76,12 @@ The search looks for a short program that predicts how a fading pattern on a gri
 ### Validation checks and failure handling
 
 Before writing a mapping, AutoSim verifies that:
-- the reply parses as one JSON object with an overview;
+- the reply parses as one JSON object with an overview and 1 to 14 entries;
 - every entry has a unique `term`, a valid `category`, a non-empty LaTeX `equation` without `$` delimiters, a `description`, and 1-based inclusive line ranges within the version source;
+- no equation is longer than 600 characters, no entry maps more than 4 line ranges, and the `\text{...}` groups of one equation hold at most 4 words in all (the instructions ask for 300 characters and 3 ranges);
 - `sourceSha256` matches the stored candidate source.
+
+These checks apply to a mapping section of a write-up reply and to a reply of `autosim analyze`. A write-up section that fails them is recorded as failed (it gets no repair round during the search); `autosim analyze` repairs a failed reply once. Each mapping line of `calls.jsonl` records `measures` of the reply's entries: `entries`, `maxEquationChars`, the counts of entries over the length, range and `\text` bounds (`longEquations`, `manyRanges`, `proseEquations`), and `numbersOutsideLines`, the entries whose equation holds a number (other than 0, 1, 2 and 0.5) that their mapped lines do not hold. That last count is not a check: a constant can come from a parameter table elsewhere in the program. A mapping file already on disk is checked only for its schema, source hash and line ranges, so a file written before these checks is kept.
 
 Before writing `discoveries.md`, AutoSim verifies that:
 - it has no heading, table or code block;
@@ -125,7 +103,7 @@ autosim analyze --kb runs/first --versions id1,id2 --no-discoveries
 autosim analyze --kb runs/first --retry-failed
 ```
 
-`autosim analyze` keeps valid mappings already on disk, runs one bounded repair round per failed reply, prints a JSON summary to stdout, and exits with status `4` if any requested mapping, `discoveries.md` or `plain-summary.md` could not be written. `--no-discoveries` skips both texts.
+`autosim analyze` keeps valid mappings already on disk, runs one bounded repair round per failed reply, prints a JSON summary to stdout, and exits with status `4` if any requested mapping, `discoveries.md` or `plain-summary.md` could not be written. It exits `26` when an agent call meets an authentication refusal, a model the agent does not know, or an agent CLI that cannot run, and `75` on a usage-limit refusal, as `autosim run` does; the `[error]` fix names the command to run again, and the mapping files written before the stop are kept. `--no-discoveries` skips both texts.
 
 ## Cost accounting and sandbox isolation
 

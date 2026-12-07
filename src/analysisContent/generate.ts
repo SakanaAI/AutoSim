@@ -26,12 +26,13 @@ import { join } from "node:path";
 import type { KB } from "../kb/store.js";
 import {
   CALLS_FILE, CALL_RECORDS_DIR, CATEGORIES, CONTENT_DIR, DISCOVERIES_FILE, DISCOVERIES_MAX_LINES,
-  DISCOVERIES_MAX_SENTENCES, DISCOVERIES_MAX_WORDS, DISCOVERIES_MIN_WORDS, MAPPINGS_DIR, PLAIN_SUMMARY_FILE,
+  DISCOVERIES_MAX_SENTENCES, DISCOVERIES_MAX_WORDS, DISCOVERIES_MIN_WORDS, MAPPINGS_DIR, MAPPING_MAX_ENTRIES,
+  MAPPING_MAX_EQUATION_CHARS, MAPPING_MAX_RANGES, MAPPING_MAX_TEXT_WORDS, PLAIN_SUMMARY_FILE,
   PLAIN_SUMMARY_MAX_SENTENCES, PLAIN_SUMMARY_MAX_WORDS, PLAIN_SUMMARY_MIN_WORDS, PROVENANCE_FILE, PROVENANCE_SCHEMA,
   TRACKING_FILE, TRACKING_SCHEMA, checkMapping, checkPlainSummary, checkStoredMapping, extractJsonObject,
   sentenceCount, sha256Text, wordCount,
-  type DiscoveriesWhen, type Mapping, type TrackedValue, type Tracking, type TrackingParameter,
-  type TrackingVersion,
+  type DiscoveriesWhen, type Mapping, type MappingCheck, type MappingMeasures, type TrackedValue, type Tracking,
+  type TrackingParameter, type TrackingVersion,
 } from "./format.js";
 import { collectRunFacts, lineageOrder, type RunFacts, type VersionFacts } from "./facts.js";
 import {
@@ -358,7 +359,7 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
 
   const record = (
     kind: ContentKind, reply: ContentReply, ok: boolean, problems: string[], versionId?: string,
-    extra?: Pick<ContentCallRecord, "plainSummary">,
+    extra?: Pick<ContentCallRecord, "plainSummary" | "measures">,
   ): void => {
     state.callSeq += 1;
     const seq = state.callSeq;
@@ -381,7 +382,9 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
   };
   /** The record of a mapping taken from a write-up reply: the same files as a call's, the line
    *  marked `origin: writeup`, no tokens (the write-up call counts them), no call counted. */
-  const recordWriteup = (handed: WriteupMappingOutcome, ok: boolean, problems: string[], versionId: string): void => {
+  const recordWriteup = (
+    handed: WriteupMappingOutcome, ok: boolean, problems: string[], versionId: string, measures?: MappingMeasures,
+  ): void => {
     state.callSeq += 1;
     const seq = state.callSeq;
     const name = `${String(seq).padStart(4, "0")}-mapping-${versionId}`;
@@ -392,7 +395,7 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
       ok, failure: handed.text === null ? (handed.failure ?? "the write-up reply had no mapping section") : null, problems,
       attempts: handed.attempts, replySource: "writeup",
       inputTokens: null, outputTokens: null, totalTokens: null, durationMs: 0,
-      origin: "writeup", attemptId: handed.attemptId,
+      origin: "writeup", attemptId: handed.attemptId, ...(measures ? { measures } : {}),
     };
     appendFileSync(join(dir, CALLS_FILE), JSON.stringify(line) + "\n");
   };
@@ -416,10 +419,10 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
     const handed = opts.fromWriteup?.get(v.id);
     if (handed) {
       const data = handed.text !== null ? extractJsonObject(handed.text) : null;
-      const result = handed.text !== null
+      const result: MappingCheck = handed.text !== null
         ? checkMapping(data, { versionId: v.id, language: v.language, source: v.source })
         : { mapping: null, problems: [handed.failure ?? "the write-up reply had no mapping section"] };
-      recordWriteup(handed, result.mapping !== null, result.problems, v.id);
+      recordWriteup(handed, result.mapping !== null, result.problems, v.id, result.measures);
       if (result.mapping) {
         writeAtomic(path, JSON.stringify(result.mapping, null, 1) + "\n");
         mappings.set(v.id, result.mapping);
@@ -453,8 +456,8 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
       repairPrompt: (text) => buildMappingRepairPrompt(prompt, check(text).problems),
       context: { facts, version: v }, ...(opts.iteration !== undefined ? { iteration: opts.iteration } : {}),
     });
-    const result = reply.failure ? { mapping: null, problems: [reply.failure] } : check(reply.text);
-    record("mapping", reply, result.mapping !== null, result.problems, v.id);
+    const result: MappingCheck = reply.failure ? { mapping: null, problems: [reply.failure] } : check(reply.text);
+    record("mapping", reply, result.mapping !== null, result.problems, v.id, result.measures ? { measures: result.measures } : undefined);
     if (!result.mapping) {
       state.failed[v.id] = (state.failed[v.id] ?? 0) + 1;
       report.failed.push({ versionId: v.id, problems: result.problems });
@@ -634,12 +637,12 @@ export async function generateAnalysisContent(opts: ContentOptions): Promise<Con
     trackedVersions: [...rows.keys()],
     sourceSha256: Object.fromEntries(mapped.map((id) => [id, mappings.get(id)!.sourceSha256])),
     versions: Object.fromEntries(mapped.filter((id) => state.versions[id]).map((id) => [id, state.versions[id]])),
-    method: "One agent call per admitted version, made by the run after its iteration (or by `autosim analyze`), with the version's numbered source, its parent's mapping, its recorded change text and its fit record; the reply gives the entries and the significant parameters. Fitted values in parameters.json come from the run's fit record (`parameters()` output, else a number of the recorded fit text); a fitted parameter without a recorded value carries valueKind initial.",
+    method: "During a run, the write-up call of each admitted attempt writes the version's mapping as a section of its reply, and the run makes no separate call; `autosim analyze` makes one agent call per admitted version that has no valid mapping. Both are given the version's numbered source, the problem statement, its parent's mapping, its recorded change text and its fit record; the reply gives the entries and the significant parameters. Fitted values in parameters.json come from the run's fit record (`parameters()` output, else a number of the recorded fit text); a fitted parameter without a recorded value carries valueKind initial.",
     ...(Object.values(state.versions).some((x) => x.origin === "writeup") ? {
       methodWriteup:
         "During a run, the write-up call of an admitted attempt writes the math-to-code mapping as a section of its reply, with the version's numbered source, the problem statement, its parent's mapping and the fit record; the versions marked origin writeup have that mapping. A missing or failing section is recorded in calls.jsonl, and `autosim analyze` writes the mapping later.",
     } : {}),
-    checks: "Before writing: the reply parses as JSON; every entry has a term, a category of the documented list, an equation without $ delimiters, a description and line ranges inside the version's source; term names are unique; sourceSha256 is the SHA-256 of the source given to the call. A failed check triggers one repair round; a second failure is recorded in calls.jsonl and nothing is written.",
+    checks: `Before writing: the reply parses as JSON; it has 1 to ${MAPPING_MAX_ENTRIES} entries; every entry has a term, a category of the documented list, an equation without $ delimiters of at most ${MAPPING_MAX_EQUATION_CHARS} characters whose \\text{...} groups hold at most ${MAPPING_MAX_TEXT_WORDS} words, a description and 1 to ${MAPPING_MAX_RANGES} line ranges inside the version's source; term names are unique; sourceSha256 is the SHA-256 of the source given to the call. A failed check of a separate call triggers one repair round; a second failure, or a failed mapping section of a write-up reply, is recorded in calls.jsonl and nothing is written.`,
     ...(state.discoveries ? {
       discoveries: {
         file: DISCOVERIES_FILE, ...state.discoveries,

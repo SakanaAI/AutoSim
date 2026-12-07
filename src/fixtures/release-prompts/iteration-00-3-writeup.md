@@ -40,7 +40,7 @@ Write it for someone deciding whether to read the source. Be concrete: "second-o
 
 ## Math-to-code mapping of this version
 
-Also write the math-to-code mapping of this program. A scientist who does not program reads it beside the code: each mathematical term of the model, its equation, one sentence on what it does, and the code lines that implement it. The framework checks it and stores it apart from the write-up.
+Also write the math-to-code mapping of this program. A scientist who does not program reads it beside the code: for each block of code that computes one quantity of the forecast, the equation those lines compute, one sentence on what it does, and the line numbers. The equation is a reading aid for the code: it says what the lines compute and nothing more. The framework checks it and stores it apart from the write-up.
 
 ## The problem
 
@@ -77,9 +77,9 @@ Write this section after the write-up: the heading `### MATH-TO-CODE MAPPING`, t
  ],
  "entries": [
   {
-   "term": "short stable name of the term",
+   "term": "short name in plain words, for example fit of inflow and decay",
    "category": "one of the categories listed below",
-   "equation": "LaTeX without dollar signs, for example \\partial_t u = D \\nabla^2 u",
+   "equation": "LaTeX without dollar signs, for example u^{n+1} = u^n + \\Delta t\\, D\\, \\Delta_h u^n",
    "description": "One sentence for a scientist who does not program.",
    "lines": [
     [
@@ -110,11 +110,16 @@ Write this section after the write-up: the heading `### MATH-TO-CODE MAPPING`, t
 
 Rules for `entries`:
 
-- 4 to 10 entries: the governing equations (each physical term such as reaction, diffusion, advection, forcing or a closure), the boundary and initial conditions, the numerical scheme (time integrator, spatial operator), and the fitted parameters with how they are fitted. A simple program may need fewer.
+- One entry per block of code that computes one quantity the forecast uses: `rollout` and the functions it calls. 3 to 12 entries; a simple program may need fewer. A longer program gets more entries, and each equation stays short. When there are more blocks than entries, map the ones that change the forecast most.
 - `category` is exactly one of: advection, diffusion, reaction, forcing, closure, boundary condition, initial condition, numerical scheme, fitted parameter, constraint, other.
-- `lines` are 1-based inclusive ranges [start, end] of the numbered listing in `## The candidate`, between 1 and 4. Map the lines that compute the term, not its comments.
-- Write only equations that the mapped lines compute. A formula in a comment or docstring that the code does not compute is left out. Use the program's own constants in the equation when it fixes them.
-- Each `term` name is used once in this mapping.
+- `lines` are 1-based inclusive ranges [start, end] of the numbered listing in `## The candidate`, between 1 and 4. Map the lines that compute the term, not its comments. At most 3 ranges per entry, each inside one function.
+- The equation states what the mapped lines compute, in the order the code computes it. A formula in a comment or docstring that the code does not compute is left out. When the code takes discrete steps, write the discrete update (for example `u^{n+1} = u^n + \Delta t\, D\, \Delta_h u^n`). Write a derivative or an integral only when the code evaluates that operator; name the discretization in the description.
+- `fit(train)` gets one entry that names the fitted quantities and the objective, for example `\hat\theta = \arg\min_\theta \sum_n \lVert \hat y_n(\theta) - y_n \rVert^2`. Leave out bounds, starting values, step limits, time budgets, tie-breaks and fallbacks.
+- Code that only prints, logs, checks inputs or computes diagnostics gets no entry.
+- Leave out of the equation: interpolation and padding details, clipping bounds and small numbers that only guard against overflow or division by zero, fallback branches, array shapes and loop indices. Mention one of them in the description only when it changes the result.
+- Write a constant as a number only when the number appears in the mapped lines; otherwise use the name the program gives it. Do not restate a quantity that another entry defines: use its symbol.
+- At most 300 characters of LaTeX per equation, and no sentences inside it (`\text{...}` only for a word or two). A block that needs more is two entries.
+- `term` is a short name in plain words, as the card title for a reader who does not program (for example `upward advection` or `fit of inflow and decay`): words separated by spaces, no underscores and no code identifiers. Each `term` name is used once in this mapping.
 
 Rules for `parameters` (at most 8, the ones a domain scientist would recognize and that change the result):
 

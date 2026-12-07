@@ -133,6 +133,7 @@ describe.skipIf(process.platform === "win32")("analysis content against a wrappe
     // The child's call is given the parent's mapping; no prompt carries a test-split value.
     const prompts = readFileSync(join(dir, "fixture", "prompts.log"), "utf8");
     expect(prompts).toContain("## The mapping of the parent `V1`");
+    expect(prompts).toContain("- `term` is a short name in plain words");
     expect(prompts).not.toContain("0.123");
     expect(prompts).not.toContain("testRmse");
     // Tokens and time per call are recorded apart from the search's calls.
@@ -171,6 +172,26 @@ describe.skipIf(process.platform === "win32")("analysis content against a wrappe
     const retried = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: agent, retryFailed: true, discoveries: false, now: fixed });
     kb.close();
     expect(retried.calls).toBe(1);
+  });
+
+  it("repairs a reply whose equation is too long, and records the measures of the reply it kept", async () => {
+    const bundle = makeRun();
+    const replies = join(dir, "fixture", "replies");
+    const good = JSON.parse(readFileSync(join(replies, "V1.json"), "utf8"));
+    const long = `x_{n+1} = d\\,x_n ${"+ 0 ".repeat(160)}`;
+    writeFileSync(join(replies, "V1.bad.json"), JSON.stringify({ ...good, entries: [{ ...good.entries[0], equation: long }, ...good.entries.slice(1)] }));
+    const kb = new KB(join(bundle, "kb.sqlite"));
+    const report = await generateAnalysisContent({ kb, bundleDir: bundle, runKey: "wave-run", caller: caller(fakeAgent("fake-long", replies)), discoveries: false, now: fixed });
+    kb.close();
+    expect(report).toMatchObject({ mapped: ["wave-v1", "wave-v2"], failed: [] });
+    expect(readFileSync(join(dir, "fixture", "calls.log"), "utf8").trim().split("\n")).toEqual(["V1", "V1 repair", "V2", "V2 repair"]);
+    const repair = readFileSync(join(bundle, "analysis-content", "calls", "0001-mapping-wave-v1.repair.md"), "utf8");
+    expect(repair).toContain(`- entry 1 (linear decay): the equation has ${long.trim().length} characters; write at most 300`);
+    const lines = readFileSync(join(bundle, "analysis-content", "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines[0]).toMatchObject({
+      versionId: "wave-v1", ok: true, attempts: 2,
+      measures: { entries: 3, longEquations: 0, manyRanges: 0, proseEquations: 0 },
+    });
   });
 
   it("stops at an agent command that cannot run, with the cause and the fix", async () => {
@@ -245,6 +266,27 @@ describe.skipIf(process.platform === "win32")("mappings from the write-up reply"
     }
     // A failed section is not a failed version: nothing is skipped later.
     expect(analysisContentUsage(bundle)).toMatchObject({ calls: 4 - 1, mappingCalls: 2, failedCalls: 0, fromWriteup: { mapped: 0, failed: 2 } });
+  });
+
+  it("in merged mode, records a section that fails the length checks with its measures and writes nothing for it", async () => {
+    const bundle = makeRun();
+    const replies = join(dir, "fixture", "replies");
+    const good = JSON.parse(readFileSync(join(replies, "V1.json"), "utf8"));
+    const wide = { ...good, entries: [{ ...good.entries[0], lines: [[5, 5], [6, 6], [7, 7], [8, 8], [9, 9]] }, ...good.entries.slice(1)] };
+    const fromWriteup = new Map([handed("wave-v1", "```json\n" + JSON.stringify(wide) + "\n```"), handed("wave-v2", fenced(join(replies, "V2.json")))]);
+    const kb = new KB(join(bundle, "kb.sqlite"));
+    const report = await generateAnalysisContent({
+      kb, bundleDir: bundle, runKey: "wave-run", caller: caller(fakeAgent("fake-ok", replies)), fromWriteup, calls: false, discoveries: false, now: fixed,
+    });
+    kb.close();
+    expect(report).toMatchObject({ mapped: ["wave-v2"], fromWriteup: ["wave-v2"], calls: 0 });
+    expect(report.failed).toEqual([{ versionId: "wave-v1", problems: [
+      "entry 1 (linear decay): the entry maps 5 line ranges; map at most 3, each inside one function, or split the entry",
+    ] }]);
+    expect(existsSync(join(bundle, "analysis-content", "mappings", "wave-v1.json"))).toBe(false);
+    const lines = readFileSync(join(bundle, "analysis-content", "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines.map((l) => [l.versionId, l.ok, l.measures?.manyRanges])).toEqual([["wave-v1", false, 1], ["wave-v2", true, 0]]);
+    expect(lines[1].measures).toMatchObject({ entries: 4, longEquations: 0, proseEquations: 0 });
   });
 });
 

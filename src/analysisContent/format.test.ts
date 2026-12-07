@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  checkMapping, checkPlainSummary, checkStoredMapping, extractJsonObject, lineCount, numberedSource, sentenceCount, sha256Text, wordCount,
+  checkMapping, checkPlainSummary, checkStoredMapping, extractJsonObject, lineCount, mappingLengthProblems, numberedSource,
+  sentenceCount, sha256Text, textWords, wordCount,
 } from "./format.js";
 import { checkDiscoveries } from "./generate.js";
 import { agentVisibleMetric, flattenFitParameters, lineageOrder, type RunFacts, type VersionFacts } from "./facts.js";
@@ -48,6 +49,41 @@ describe("mapping checks", () => {
       "the mapping has no overview",
     ]));
     expect(checkMapping(null, version).problems).toEqual(["the reply holds no JSON object"]);
+  });
+
+  it("rejects long, wide and prose equations, and counts them with the numbers from other lines", () => {
+    const source = "def rollout(w, s, dt, n):\n    k = 0.25\n    for i in range(n):\n        w = w * k\n    return w\n";
+    const v = { versionId: "d-v1", language: "python", source };
+    const long = { term: "long", category: "other", equation: `x = ${"a + ".repeat(150)}b`, description: "Long.", lines: [[1, 1]] };
+    const wide = { term: "wide", category: "other", equation: "w^{n+1} = k w^n", description: "Wide.", lines: [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]] };
+    const prose = { term: "prose", category: "other", equation: String.raw`w = \text{the state times the decay factor} \cdot k`, description: "Prose.", lines: [[4, 4]] };
+    const constant = { term: "constant", category: "other", equation: "w^{n+1} = 0.3\\, w^n", description: "Elsewhere.", lines: [[4, 4]] };
+    const local = { term: "local", category: "other", equation: String.raw`k = 0.25 \;\text{(fixed)}`, description: "Here.", lines: [[2, 2]] };
+    const reply = { overview: "Decays the state.", entries: [long, wide, prose, constant, local] };
+
+    const checked = checkMapping(reply, v);
+    expect(checked.measures).toEqual({
+      entries: 5, maxEquationChars: long.equation.length, longEquations: 1, manyRanges: 1, proseEquations: 1, numbersOutsideLines: 1,
+    });
+    expect(checked.mapping).toBeNull();
+    expect(checked.problems).toEqual([
+      `entry 1 (long): the equation has ${long.equation.length} characters; write at most 300, split the block into two entries, and leave out guards, fallbacks and constants from other lines`,
+      "entry 2 (wide): the entry maps 5 line ranges; map at most 3, each inside one function, or split the entry",
+      String.raw`entry 3 (prose): the \text{...} groups of the equation hold 6 words; use \text only for a word or two and put the explanation in the description`,
+    ]);
+    // A number from another line is counted, never rejected.
+    const kept = checkMapping({ overview: "Decays the state.", entries: [local, constant] }, v);
+    expect(kept.problems).toEqual([]);
+    expect(kept.measures).toMatchObject({ entries: 2, numbersOutsideLines: 1 });
+    expect(mappingLengthProblems([local, constant])).toEqual([]);
+    expect(textWords(String.raw`u = \begin{cases} a & \text{if } x > 0 \\ b & \text{otherwise} \end{cases}`)).toBe(2);
+    expect(checkMapping(null, v).measures).toBeUndefined();
+  });
+
+  it("allows at most 14 entries", () => {
+    const entries = Array.from({ length: 15 }, (_, i) => ({ ...entry, term: `term ${i + 1}` }));
+    expect(checkMapping({ overview: "Many.", entries: entries.slice(0, 14) }, version).problems).toEqual([]);
+    expect(checkMapping({ overview: "Many.", entries }, version).problems).toEqual(["the mapping has 15 entries; at most 14 are allowed"]);
   });
 
   it("reads the JSON object from a bare reply, a fenced block or surrounding prose", () => {

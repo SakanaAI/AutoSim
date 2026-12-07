@@ -10,7 +10,9 @@
 //
 // `checkMapping` holds the notebook reader's own checks (ranges inside the source, entries with
 // lines, the source hash) plus the stricter ones a generated file must pass (documented category,
-// non-empty equation and description, the version id the framework asked for).
+// non-empty equation and description, the version id the framework asked for, the entry count, and
+// the length checks of `mappingLengthProblems`). A file already on disk is checked only against the
+// reader's checks (`checkStoredMapping`), so a valid file written before the length checks is kept.
 
 import { createHash } from "node:crypto";
 
@@ -62,8 +64,18 @@ export const PLAIN_SUMMARY_MAX_SENTENCES = 2;
  *  a reply inside these bounds is accepted. */
 export const PLAIN_SUMMARY_MIN_WORDS = 15;
 export const PLAIN_SUMMARY_MAX_WORDS = 65;
-/** Upper bound on entries of one mapping (the instructions ask for 4 to 10). */
-export const MAPPING_MAX_ENTRIES = 16;
+/** Upper bound on entries of one mapping (the instructions ask for 3 to 12). */
+export const MAPPING_MAX_ENTRIES = 14;
+/** What the mapping instructions ask for: at most this many characters of LaTeX per equation, and
+ *  at most this many line ranges per entry. */
+export const MAPPING_ASK_EQUATION_CHARS = 300;
+export const MAPPING_ASK_RANGES = 3;
+/** Bounds of the length checks of a mapping, set above what the instructions ask for: an equation
+ *  of at most this many characters, at most this many line ranges per entry, and at most this many
+ *  words in all `\text{...}` groups of one equation. */
+export const MAPPING_MAX_EQUATION_CHARS = 600;
+export const MAPPING_MAX_RANGES = 4;
+export const MAPPING_MAX_TEXT_WORDS = 4;
 
 export interface MappingEntry {
   term: string;
@@ -197,14 +209,97 @@ function toRanges(value: unknown, where: string, problems: string[]): Array<[num
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
+/** A `\text{...}` group of LaTeX (also `\textrm`, `\textit`, `\textbf`, `\mbox`), without nested braces. */
+const TEXT_GROUP = /\\(?:text|textrm|textit|textbf|mbox)\s*\{([^{}]*)\}/g;
+
+/** Words in all `\text{...}` groups of an equation. */
+export function textWords(equation: string): number {
+  let words = 0;
+  for (const group of equation.matchAll(TEXT_GROUP)) {
+    words += group[1]!.split(/\s+|~|\\[,;:! ]/).filter((w) => /\p{L}/u.test(w)).length;
+  }
+  return words;
+}
+
+/** A number of a text: digits with an optional decimal part and exponent, not after a letter, `_`
+ *  or a backslash (so `x_2`, `\log10` and `V3` hold none). */
+const NUMBER_TOKEN = /(?<![A-Za-z_\\])(\d+\.\d+(?:[eE][-+]?\d+)?|\d+(?:[eE][-+]?\d+)?)/g;
+/** Numbers too common to say where a constant comes from. */
+const COMMON_NUMBERS = new Set([0, 1, 2, 0.5]);
+
+function numbersOf(text: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of text.matchAll(NUMBER_TOKEN)) {
+    const value = Number(Number(m[1]).toFixed(10));
+    if (Number.isFinite(value) && !COMMON_NUMBERS.has(value)) out.add(value);
+  }
+  return out;
+}
+
+/** Measures of the entries of a mapping reply, recorded with each mapping in `calls.jsonl`. */
+export interface MappingMeasures {
+  entries: number;
+  /** Characters of the longest equation. */
+  maxEquationChars: number;
+  /** Entries whose equation is longer than `MAPPING_MAX_EQUATION_CHARS`. */
+  longEquations: number;
+  /** Entries with more than `MAPPING_MAX_RANGES` line ranges. */
+  manyRanges: number;
+  /** Entries whose `\text{...}` groups hold more than `MAPPING_MAX_TEXT_WORDS` words. */
+  proseEquations: number;
+  /** Entries whose equation holds a number that their mapped lines do not hold (0, 1, 2 and 0.5
+   *  not counted). A count only: a constant can come from a parameter table elsewhere. */
+  numbersOutsideLines: number;
+}
+
+/** The measures of a mapping's entries against the version's source. */
+export function measureMapping(entries: readonly MappingEntry[], source: string): MappingMeasures {
+  const lines = source.split(/\r\n|\r|\n/);
+  return {
+    entries: entries.length,
+    maxEquationChars: Math.max(0, ...entries.map((e) => e.equation.length)),
+    longEquations: entries.filter((e) => e.equation.length > MAPPING_MAX_EQUATION_CHARS).length,
+    manyRanges: entries.filter((e) => e.lines.length > MAPPING_MAX_RANGES).length,
+    proseEquations: entries.filter((e) => textWords(e.equation) > MAPPING_MAX_TEXT_WORDS).length,
+    numbersOutsideLines: entries.filter((e) => {
+      const mapped = numbersOf(e.lines.map(([a, b]) => lines.slice(a - 1, b).join("\n")).join("\n"));
+      return [...numbersOf(e.equation)].some((x) => !mapped.has(x));
+    }).length,
+  };
+}
+
+/** Problems of the length checks: an equation over `MAPPING_MAX_EQUATION_CHARS` characters, an
+ *  entry with more than `MAPPING_MAX_RANGES` line ranges, `\text{...}` groups with more than
+ *  `MAPPING_MAX_TEXT_WORDS` words in one equation. */
+export function mappingLengthProblems(entries: readonly MappingEntry[]): string[] {
+  const problems: string[] = [];
+  entries.forEach((e, i) => {
+    const label = `entry ${i + 1}${e.term ? ` (${e.term})` : ""}`;
+    if (e.equation.length > MAPPING_MAX_EQUATION_CHARS) {
+      problems.push(`${label}: the equation has ${e.equation.length} characters; write at most ${MAPPING_ASK_EQUATION_CHARS}, split the block into two entries, and leave out guards, fallbacks and constants from other lines`);
+    }
+    if (e.lines.length > MAPPING_MAX_RANGES) {
+      problems.push(`${label}: the entry maps ${e.lines.length} line ranges; map at most ${MAPPING_ASK_RANGES}, each inside one function, or split the entry`);
+    }
+    const words = textWords(e.equation);
+    if (words > MAPPING_MAX_TEXT_WORDS) {
+      problems.push(`${label}: the \\text{...} groups of the equation hold ${words} words; use \\text only for a word or two and put the explanation in the description`);
+    }
+  });
+  return problems;
+}
+
 export interface MappingCheck {
   mapping: Mapping | null;
   problems: string[];
+  /** The measures of the reply's entries; absent when the reply holds no JSON object. */
+  measures?: MappingMeasures;
 }
 
 /** Build and check the mapping of one version from the decoded reply. The framework sets
  *  `schema`, `versionId`, `language` and `sourceSha256` from what it knows; the reply supplies the
- *  overview, symbols and entries. `problems` is empty when the mapping can be written. */
+ *  overview, symbols and entries. `problems` is empty when the mapping can be written; it includes
+ *  the length checks (`mappingLengthProblems`). */
 export function checkMapping(
   data: Record<string, unknown> | null,
   version: { versionId: string; language: string; source: string },
@@ -270,7 +365,8 @@ export function checkMapping(
     entries,
   };
   if (!mapping.overview) problems.push("the mapping has no overview");
-  return { mapping: problems.length ? null : mapping, problems };
+  problems.push(...mappingLengthProblems(entries));
+  return { mapping: problems.length ? null : mapping, problems, measures: measureMapping(entries, version.source) };
 }
 
 /** Problems of a mapping file already on disk against the version's current source: the checks of

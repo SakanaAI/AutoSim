@@ -25,8 +25,8 @@ Other run-related commands:
 - `autosim init`: takes the same options as `autosim run`.
 - `autosim iter`: takes `--kb`, `--quiet`, and `--verbose`.
 - `autosim evaluate`: takes `--program <file>` plus either `--kb <path>` or `--app`/`--datasets`/`--dataset`/`--seed` ([steps.md](steps.md)).
-- `autosim analyze`: generates or backfills `analysis-content/` for an existing run (`--kb <dir|kb.sqlite>`, `--agent`, `--versions`, `--retry-failed`, `--no-discoveries`).
-- `autosim viz ui`: opens one or more run directories, `kb.sqlite` files, or a `runs.toml` catalog in the Marimo analysis interface (`marimo run` by default; pass `--edit` for `marimo edit --watch`, `--host`, `--port`, `--headless`, `--notebook`).
+- `autosim analyze`: generates or backfills `analysis-content/` for an existing run (`--kb <dir|kb.sqlite>`, `--agent`, `--versions`, `--retry-failed`, `--no-discoveries`). It exits `4` when an item could not be written, and `26` or `75` when an agent call meets an agent failure or a usage limit (the causes of the run's exits `26` and `75`); the `[error]` fix then names the command to run again.
+- `autosim viz ui`: serves the viewer on `127.0.0.1` for one or more run directories, `kb.sqlite` files, or directories that hold run directories, and opens it in the browser (`--port`; `--headless` prints the address only; [Viewer](viewer.md)).
 
 ## Fixed behaviors
 
@@ -72,7 +72,7 @@ A run that stops on exit `25`, `26` or `75` prints the same kind of command on i
 - **Solved dataset (exit `0`):** prints `stopped early: solved at iteration N of M` when validation RMSE meets `--solved-rmse`.
 - **Stalled search (exit `24`):** 5 consecutive iterations reject the same simulation without evaluating it.
 - **Failed agent calls (exit `25`):** 2 consecutive iterations end with a failed agent or metric-worker call.
-- **Agent failure (exit `26`):** the agent's provider refuses its credentials (HTTP 401 or 403, an expired login, an invalid API key), or the agent CLI is missing or exits with an error on every attempt. The run stops at the first such call.
+- **Agent failure (exit `26`):** the agent's provider refuses its credentials (HTTP 401 or 403, an expired login, an invalid API key), the agent CLI or its provider does not know the model (HTTP 404, model not found; the fix names the model and where the agent lists its models), or the agent CLI is missing or exits with an error on every attempt. The run stops at the first such call.
 - **Provider usage limit (exit `75`):** provider refuses a call for quota/usage limits.
 
 Each stop prints `[error]` lines on stderr: the cause and where it happened (call, dataset, iteration), the provider's or evaluator's message, and the fix. `metrics.json` records the same as `error`. On exits `25`, `26`, and `75`, the final log line prints the command to type next: the continuation with `--previous-kb` when the run recorded a version, else the same command with a new `--kb` ([continuing a run](#continuing-a-run), [steps.md](steps.md)).
