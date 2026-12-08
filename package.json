@@ -24,6 +24,7 @@
     "examples/agents/",
     "skills/",
     "docs/",
+    "!docs/assets/autosim-overview.gif",
     "!dist/fixtures/",
     "!dist/**/*Fixtures.js",
     "!py/**/tests/",
