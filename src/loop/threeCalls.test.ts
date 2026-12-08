@@ -310,7 +310,7 @@ describe("call 3 is conditional on the gate", () => {
 
   it("the SELECTION call is handed the accumulated journal, so its entry is informed", async () => {
     // Call 1 adds one entry per iteration and never rewrites the earlier ones; it is shown the
-    // journal so that its entry builds on the reject history.
+    // journal so that its entry builds on the reject history once a model has been admitted.
     const kb = new KB(":memory:");
     kb.addDataset({ id: "d" });
     let n = 0;
@@ -321,10 +321,23 @@ describe("call 3 is conditional on the gate", () => {
         return { summary: `tried: attempt number ${n}`, call: { prompt: "", provenance: {}, tokens: null, durationMs: 0, failure: null } };
       },
     };
+    let candidateEvals = 0;
+    const rejectFirstThenAdmit: EvalClient = {
+      async evaluate(req) {
+        if (req.simulationId.startsWith("__control_")) {
+          return EvalResponse.parse({ ran: true, shapeOk: true, finite: true, valRmse: 0.5, rolloutHorizon: 4 });
+        }
+        candidateEvals += 1;
+        if (candidateEvals === 1) return rejectingEval.evaluate(req);
+        return EvalResponse.parse({ ran: true, shapeOk: true, finite: true, valRmse: 0.05, rolloutHorizon: 4 });
+      },
+    };
     const h = harness();
-    await runDiscovery({ kb, evalClient: rejectingEval, method: h.method, selector: h.selector, summarizer },
+    await runDiscovery({ kb, evalClient: rejectFirstThenAdmit, method: h.method, selector: h.selector, summarizer },
       agentRun({ iterations: 3 }));
-    // The selection call on iteration 1 saw iteration 0's rejection entry.
+    // Iteration 0 rejected (journal gets tried entry), iteration 1 admitted (selection skipped while
+    // 0 models were in KB), and iteration 2 ran selection with iteration 0's rejection entry visible.
+    expect(h.selections).toHaveLength(1);
     expect(h.selections[0]!.journal).toContain("[iteration 0 tried] tried: attempt number 1");
     kb.close();
   });

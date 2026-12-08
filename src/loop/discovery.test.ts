@@ -1255,3 +1255,55 @@ describe.each(["python", "julia"] as const)("candidate-text predicates under %s"
     }
   });
 });
+
+describe("selection call gating on admitted models", () => {
+  it("skips Call 1 while zero simulations are admitted and runs it once a simulation enters the KB", async () => {
+    const kb = new KB(":memory:");
+    kb.addDataset({ id: "d1", description: "wave dynamics" });
+    let candidateEvalCalls = 0;
+    const evalClient: EvalClient = {
+      async evaluate(req) {
+        if (req.simulationId.startsWith("__control_")) {
+          return EvalResponse.parse({
+            ran: true, shapeOk: true, finite: true, valRmse: 0.5, rolloutHorizon: 4,
+          });
+        }
+        candidateEvalCalls += 1;
+        // Iteration 0 fails execution (0 simulations admitted); iterations 1 and 2 admit.
+        if (candidateEvalCalls === 1) {
+          return EvalResponse.parse({
+            ran: false, shapeOk: false, finite: false, valRmse: null, message: "failed on iter 0",
+          });
+        }
+        return EvalResponse.parse({
+          ran: true, shapeOk: true, finite: true, valRmse: 0.05 / candidateEvalCalls, rolloutHorizon: 4,
+        });
+      },
+    };
+    const selectedOnIterations: number[] = [];
+    const selector = {
+      name: "spy-selector",
+      async select(input: { iteration: number; tree: { id: string }[] }) {
+        selectedOnIterations.push(input.iteration);
+        return {
+          parentId: input.tree.at(-1)?.id ?? null,
+          description: null,
+          selection: "build on latest",
+          call: { prompt: "p", provenance: {}, tokens: null, durationMs: 1, failure: null },
+        };
+      },
+    };
+    try {
+      await runDiscovery(
+        { kb, evalClient, method: new StubAnalysis(), selector },
+        RunSpec.parse({ id: "empty-kb-select", datasets: [{ id: "d1" }], agent: "a", iterations: 3 }),
+      );
+      // Iteration 0 skipped (first iteration), iteration 1 skipped (0 admitted in KB),
+      // iteration 2 ran Call 1 because iteration 1 admitted d1-v1.
+      expect(selectedOnIterations).toEqual([2]);
+      expect(kb.listSimulations({ datasetId: "d1" })).toHaveLength(2);
+    } finally {
+      kb.close();
+    }
+  });
+});

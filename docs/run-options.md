@@ -89,7 +89,7 @@ All variables are optional.
 | `AUTOSIM_AGENT_SANDBOX` | on | Set to `none` to disable the Linux `bubblewrap` agent sandbox (macOS has no agent sandbox) |
 | `AUTOSIM_SANDBOX_HIDE` | none | Colon-separated extra directories to hide from the agent sandbox (the agent only; [Sandbox](sandbox.md)) |
 | `AUTOSIM_HEADLESS_BIN` | bundled headless CLI | Path to an alternate headless CLI binary ([coding agents](coding-agents.md)) |
-| `AUTOSIM_AGENT_BUDGET_SECONDS` | `660` | Per-call adapter time budget in seconds (AutoSim enforces budget + 60 s) |
+| `AUTOSIM_AGENT_BUDGET_SECONDS` | `900` | Per-call adapter time budget in seconds (720 s per attempt, 420 s idle cap; AutoSim enforces budget + 60 s) |
 | `AUTOSIM_EVAL_WALL_SECONDS` | `3600` | Wall-clock limit per candidate evaluation (seconds) |
 | `AUTOSIM_EVAL_CPU_SECONDS` | `3600` | CPU time limit per candidate evaluation (seconds) |
 | `AUTOSIM_EVAL_CONCURRENCY` | `4` | Maximum concurrent evaluations |

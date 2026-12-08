@@ -1176,6 +1176,7 @@ export class AgentAnalysis implements AnalysisMethod {
     // starts a new wrapper process in the same workdir, which numbers its attempts from `retry-001`
     // again and would overwrite this round's log and session copy.
     const providerRounds: ProviderRound[] = [];
+    let currentRoundHarvested = false;
     const collectProviderRound = (): void => {
       providerRounds.push({
         round: providerRounds.length + 1,
@@ -1183,6 +1184,7 @@ export class AgentAnalysis implements AnalysisMethod {
           (text) => redactSecrets(text, env, explicitSecretNames) ?? "", capRetainedText, env,
           explicitSecretNames),
       });
+      currentRoundHarvested = true;
     };
 
     // Prefer the solution file; fall back to a fenced block in stdout. The file name
@@ -1297,75 +1299,87 @@ export class AgentAnalysis implements AnalysisMethod {
         }
       }
       if (preflightError) {
-        // Repair round: the whole artifact set is removed whatever the rejection was, and
-        // the agent writes the program and its declaration again in one bounded turn.
-        const artifacts = preflightArtifactPaths(workdir, solFile);
-        const removed = PREFLIGHT_ARTIFACTS.filter((a) => existsSync(artifacts[a].path)).map((a) => artifacts[a].label);
-        preflightRepairs.push({
-          reason: preflightError,
-          originalCodeSha256: source ? digest(source) : null,
-          removed,
-        });
-        const artifactInstruction =
-          "Rewrite `candidate.json`, its one matching implementation artifact, and `proposal.json` now.";
         collectProviderRound();
-        const correctionPrompt = `${prompt}\n\n## Workbench preflight correction (one bounded retry)\n` +
-          `The framework has NOT run numerical evaluation. Preflight rejected the first output: ` +
-          `${preflightError}\n${artifactInstruction} Preserve the ` +
-          `scientific hypothesis, make one bounded executable change, cite only observation ids exposed ` +
-          `above, and stop. Do not merely explain the correction.\n` +
-          // A rejected `proposal.json`: its failing fields, the keys removed, and a valid example.
-          (proposalDetail ? proposalRepairText({
-            problems: proposalDetail.problems,
-            droppedKeys: proposalDetail.normalization.droppedKeys,
-            example: exampleProposal({
-              observationIds: [...new Set([
-                ...exposedObservations.map((observation) => observation.id),
-                ...(ctx.observations ?? []).map((observation) => observation.id),
-              ])],
-              parentIds: proposalDetail.expectedParents,
-            }),
-          }) : "");
-        for (const artifact of PREFLIGHT_ARTIFACTS) {
-          const { path, recursive } = artifacts[artifact];
-          rmSync(path, recursive ? { recursive: true, force: true } : { force: true });
-        }
-        writeFileSync(join(workdir, "PROMPT_REPAIR.md"), correctionPrompt);
-        env.AUTOSIM_INTERNAL_PREFLIGHT_REPAIR = "1";
-        // Round 1's sessions were kept above; clear its provider files: the repair wrapper restarts
-        // at `retry-001`, and the single-session fields below then describe the repair round alone.
-        clearProviderFiles(workdir);
-        const repaired = await this.spawnAgent(
-          ctx.agent, workdir, correctionPrompt, env, explicitSecretNames,
-        );
-        stopOnAgentFailure(repaired);
-        rawStdout = `${rawStdout}\n\n--- PREFLIGHT REPAIR ---\n${repaired.stdout}`;
-        spawned = repaired;
-        failure = repaired.provenance.failure ?? "";
-        prompt = correctionPrompt;
-        resolveAttemptArtifact(repaired.stdout);
-        proposalNormalization = undefined;
-        try {
-          if (failure) throw new Error(failure);
-          // After the repair round a `proposal.json` that still fails is waived when it is the only
-          // artifact at fault: the program passed every check, so the candidate is evaluated
-          // without a proposal, and the iteration is not a failed call.
-          const checked = validateWorkbenchOutput(
-            source, proposalPath, exposedObservationIds, ctx.stepMode, hatch, true,
-          );
-          source = checked.source;
-          proposal = checked.proposal;
-          proposalWaived = checked.proposalWaived;
-          proposalNormalization = checked.normalization;
-          adoptedPackage = checked.adopted;
-          parentDeclarationWaived = checked.parentWaived;
-        } catch (error) {
-          proposalWaived = undefined;
+        const round1Stopped = wrapperStopReason(providerRounds, env, "a program");
+        const skipRepair = spawned.provenance.timedOut || (!source && round1Stopped !== null);
+        if (skipRepair) {
+          // A round that hit its timeout or wrapper stall without writing a program does not launch
+          // a second full repair turn; keep the timeout or wrapper stop reason intact.
           source = null;
           capabilityBundle = undefined;
           usedCapabilities = undefined;
-          const finalError = error instanceof Error ? error.message : String(error);
-          failure = `workbench preflight failed after one repair: ${finalError}`;
+          failure = spawned.provenance.failure ?? "";
+        } else {
+          // Repair round: the whole artifact set is removed whatever the rejection was, and
+          // the agent writes the program and its declaration again in one bounded turn.
+          const artifacts = preflightArtifactPaths(workdir, solFile);
+          const removed = PREFLIGHT_ARTIFACTS.filter((a) => existsSync(artifacts[a].path)).map((a) => artifacts[a].label);
+          preflightRepairs.push({
+            reason: preflightError,
+            originalCodeSha256: source ? digest(source) : null,
+            removed,
+          });
+          const artifactInstruction =
+            "Rewrite `candidate.json`, its one matching implementation artifact, and `proposal.json` now.";
+          const correctionPrompt = `${prompt}\n\n## Workbench preflight correction (one bounded retry)\n` +
+            `The framework has NOT run numerical evaluation. Preflight rejected the first output: ` +
+            `${preflightError}\n${artifactInstruction} Preserve the ` +
+            `scientific hypothesis, make one bounded executable change, cite only observation ids exposed ` +
+            `above, and stop. Do not merely explain the correction.\n` +
+            // A rejected `proposal.json`: its failing fields, the keys removed, and a valid example.
+            (proposalDetail ? proposalRepairText({
+              problems: proposalDetail.problems,
+              droppedKeys: proposalDetail.normalization.droppedKeys,
+              example: exampleProposal({
+                observationIds: [...new Set([
+                  ...exposedObservations.map((observation) => observation.id),
+                  ...(ctx.observations ?? []).map((observation) => observation.id),
+                ])],
+                parentIds: proposalDetail.expectedParents,
+              }),
+            }) : "");
+          for (const artifact of PREFLIGHT_ARTIFACTS) {
+            const { path, recursive } = artifacts[artifact];
+            rmSync(path, recursive ? { recursive: true, force: true } : { force: true });
+          }
+          writeFileSync(join(workdir, "PROMPT_REPAIR.md"), correctionPrompt);
+          env.AUTOSIM_INTERNAL_PREFLIGHT_REPAIR = "1";
+          // Round 1's sessions were kept above; clear its provider files: the repair wrapper restarts
+          // at `retry-001`, and the single-session fields below then describe the repair round alone.
+          clearProviderFiles(workdir);
+          currentRoundHarvested = false;
+          const repaired = await this.spawnAgent(
+            ctx.agent, workdir, correctionPrompt, env, explicitSecretNames,
+          );
+          stopOnAgentFailure(repaired);
+          rawStdout = `${rawStdout}\n\n--- PREFLIGHT REPAIR ---\n${repaired.stdout}`;
+          spawned = repaired;
+          failure = repaired.provenance.failure ?? "";
+          prompt = correctionPrompt;
+          resolveAttemptArtifact(repaired.stdout);
+          proposalNormalization = undefined;
+          try {
+            if (failure) throw new Error(failure);
+            // After the repair round a `proposal.json` that still fails is waived when it is the only
+            // artifact at fault: the program passed every check, so the candidate is evaluated
+            // without a proposal, and the iteration is not a failed call.
+            const checked = validateWorkbenchOutput(
+              source, proposalPath, exposedObservationIds, ctx.stepMode, hatch, true,
+            );
+            source = checked.source;
+            proposal = checked.proposal;
+            proposalWaived = checked.proposalWaived;
+            proposalNormalization = checked.normalization;
+            adoptedPackage = checked.adopted;
+            parentDeclarationWaived = checked.parentWaived;
+          } catch (error) {
+            proposalWaived = undefined;
+            source = null;
+            capabilityBundle = undefined;
+            usedCapabilities = undefined;
+            const finalError = error instanceof Error ? error.message : String(error);
+            failure = `workbench preflight failed after one repair: ${finalError}`;
+          }
         }
       }
     }
@@ -1391,7 +1405,7 @@ export class AgentAnalysis implements AnalysisMethod {
     const imageFeedback = stagedImages.length
       ? collectImageFeedback(workdir, stagedImages, stagedImages, redact, RETAINED_TEXT_CAP)
       : undefined;
-    collectProviderRound();
+    if (!currentRoundHarvested) collectProviderRound();
     // The shim's `simulation note` (read_write only) wrote into the call's copy.
     if (kbView && this.opts.kbPath) mergeViewNotes(kbView, this.opts.kbPath, "generation");
     const rawProviderAttempts = readProviderAttempts(workdir, attemptId, redact);

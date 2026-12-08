@@ -55,26 +55,27 @@ describe("the time-out of an agent call", () => {
 
 describe("the adapter's limits of one attempt", () => {
   it("keep the defaults at or below the default budget, and follow a larger budget", () => {
-    expect(adapterLimits({})).toEqual({ budgetSeconds: 660, attemptCapSeconds: 540, idleSeconds: 240 });
-    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "1200" })).toEqual({ budgetSeconds: 1200, attemptCapSeconds: 1080, idleSeconds: 436 });
-    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "1320" })).toEqual({ budgetSeconds: 1320, attemptCapSeconds: 1200, idleSeconds: 480 });
-    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "300" })).toEqual({ budgetSeconds: 300, attemptCapSeconds: 300, idleSeconds: 240 });
-    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "200" })).toEqual({ budgetSeconds: 200, attemptCapSeconds: 200, idleSeconds: 199 });
+    expect(adapterLimits({})).toEqual({ budgetSeconds: 900, attemptCapSeconds: 720, idleSeconds: 420 });
+    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "1200" })).toEqual({ budgetSeconds: 1200, attemptCapSeconds: 1020, idleSeconds: 560 });
+    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "1800" })).toEqual({ budgetSeconds: 1800, attemptCapSeconds: 1620, idleSeconds: 840 });
+    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "500" })).toEqual({ budgetSeconds: 500, attemptCapSeconds: 500, idleSeconds: 420 });
+    expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "300" })).toEqual({ budgetSeconds: 300, attemptCapSeconds: 300, idleSeconds: 299 });
     expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "5" })).toEqual({ budgetSeconds: 15, attemptCapSeconds: 15, idleSeconds: 14 });
     expect(adapterLimits({ AUTOSIM_AGENT_BUDGET_SECONDS: "junk" })).toEqual(adapterLimits({}));
   });
 
-  it("name the variable and the value used when an attempt is stopped", () => {
-    expect(budgetAdvice({})).toBe("raise AUTOSIM_AGENT_BUDGET_SECONDS (default 660 s) to give each agent call more time");
+  it("name the variable, the value used, and effort advice when an attempt is stopped", () => {
+    const effortAdvice = "or lower the agent's reasoning effort (for example @high or @medium)";
+    expect(budgetAdvice({})).toBe(`raise AUTOSIM_AGENT_BUDGET_SECONDS (default 900 s) to give each agent call more time, ${effortAdvice}`);
     expect(budgetAdvice({ AUTOSIM_AGENT_BUDGET_SECONDS: "1200" }))
-      .toBe("raise AUTOSIM_AGENT_BUDGET_SECONDS (set to 1200 s) to give each agent call more time");
-    const stalled = [{ attempts: [{ wrapper: { stalled: true, timedOut: false, durationSeconds: 450, timeoutSeconds: 1080 } }] }];
+      .toBe(`raise AUTOSIM_AGENT_BUDGET_SECONDS (set to 1200 s) to give each agent call more time, ${effortAdvice}`);
+    const stalled = [{ attempts: [{ wrapper: { stalled: true, timedOut: false, durationSeconds: 570, timeoutSeconds: 1020 } }] }];
     expect(wrapperStopReason(stalled, { AUTOSIM_AGENT_BUDGET_SECONDS: "1200" }, "a program")).toBe(
-      "the agent wrapper stopped the attempt after 450 s: no output for the stall limit (436 s), before a program was " +
-      "written; raise AUTOSIM_AGENT_BUDGET_SECONDS (set to 1200 s) to give each agent call more time");
-    const capped = [{ attempts: [{ wrapper: { stalled: false, timedOut: true, durationSeconds: 540, timeoutSeconds: 540 } }] }];
-    expect(wrapperStopReason(capped, {})).toBe("the agent wrapper stopped the attempt at its cap of 540 s, before a complete " +
-      "reply was written; raise AUTOSIM_AGENT_BUDGET_SECONDS (default 660 s) to give each agent call more time");
-    expect(wrapperStopReason([{ attempts: [{ wrapper: { stalled: false, timedOut: false, durationSeconds: 3, timeoutSeconds: 540 } }] }], {})).toBeNull();
+      "the agent wrapper stopped the attempt after 570 s: no output for the stall limit (560 s), before a program was " +
+      `written; raise AUTOSIM_AGENT_BUDGET_SECONDS (set to 1200 s) to give each agent call more time, ${effortAdvice}`);
+    const capped = [{ attempts: [{ wrapper: { stalled: false, timedOut: true, durationSeconds: 720, timeoutSeconds: 720 } }] }];
+    expect(wrapperStopReason(capped, {})).toBe("the agent wrapper stopped the attempt at its cap of 720 s, before a complete " +
+      `reply was written; raise AUTOSIM_AGENT_BUDGET_SECONDS (default 900 s) to give each agent call more time, ${effortAdvice}`);
+    expect(wrapperStopReason([{ attempts: [{ wrapper: { stalled: false, timedOut: false, durationSeconds: 3, timeoutSeconds: 720 } }] }], {})).toBeNull();
   });
 });

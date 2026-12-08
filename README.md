@@ -139,7 +139,7 @@ For a run in steps, the command is `autosim iter --kb <kb>`. After an agent fail
 
 A start that fails before it writes `run.json` (a failed application check, a refused `--previous-kb`) removes the files it wrote in the run directory, and the directory when the start created it, so the same command runs again after the fix. Such a start writes no `status.json`; its `[error]` lines are on stderr only.
 
-Each agent call has a time budget of `AUTOSIM_AGENT_BUDGET_SECONDS` seconds (default 660). Inside a call, one attempt stops after 540 seconds, or after 240 seconds without output; a larger budget raises the attempt limit by the difference and the output limit in proportion (1200 gives 1080 seconds per attempt and 436 seconds without output). When an attempt is stopped, the message names the variable and the value used, for example `raise AUTOSIM_AGENT_BUDGET_SECONDS (default 660 s) to give each agent call more time`.
+Each agent call has a time budget of `AUTOSIM_AGENT_BUDGET_SECONDS` seconds (default 900). Inside a call, one attempt stops after 720 seconds, or after 420 seconds without output; a larger budget raises the attempt limit by the difference and the output limit in proportion (1200 gives 1020 seconds per attempt and 560 seconds without output; 1800 gives 1620 and 840). When an attempt is stopped, the message names the variable, the value used, and lowering reasoning effort, for example `raise AUTOSIM_AGENT_BUDGET_SECONDS (default 900 s) to give each agent call more time, or lower the agent's reasoning effort (for example @high or @medium)`.
 
 ## The insight loop
 

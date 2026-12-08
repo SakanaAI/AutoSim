@@ -100,7 +100,7 @@ Detected when the adapter exits `77` with `AUTOSIM_INTERNAL_AGENT_AUTH_FAILED <U
 
 ### Consecutive failed calls (exit `25`)
 
-Triggers when two consecutive iterations have a failed generation, selection, write-up, or sandboxed metric-worker call (an evaluated candidate that fails admission is a valid result and resets the counter).
+Triggers when two consecutive iterations have a failed generation, selection, or sandboxed metric-worker call (an evaluated candidate that fails admission is a valid result and resets the counter). A write-up failure alone on an iteration that produced and evaluated a candidate is non-fatal and stays recorded in `trace.jsonl` without stopping the run.
 
 - Failed iterations remain recorded in `trace.jsonl` (`failedCalls`), `agent_call_failures.jsonl`, and (for selection/write-up) `attempts/<id>/agent_call_<call>.json` (exit status, duration, redacted 8,000-character stdout/stderr tails).
 - `metrics.json` records `status: "failedAgentCalls"` and `stopped`; the final log line prints the command to type next, as for a usage limit.

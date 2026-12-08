@@ -3,8 +3,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  afterIterationError, applicationCodeRunError, continuationCommand, formatRunError, isInfrastructureKind, runError,
-  runErrorMarkdown, whereText, withContinuation,
+  afterIterationError, applicationCodeRunError, continuationCommand, failedCallsRunError, formatRunError,
+  isInfrastructureKind, runError, runErrorMarkdown, whereText, withContinuation,
 } from "./runError.js";
 
 describe("run errors", () => {
@@ -102,5 +102,19 @@ describe("run errors", () => {
     const final = runError({ ...base, kind: "stalledSearch", fix: "change the problem", resumable: false });
     expect(withContinuation(final, "continue with: autosim iter --kb k")).toBe(final);
     expect(withContinuation(login, undefined)).toBe(login);
+  });
+
+  it("advises raising AUTOSIM_AGENT_BUDGET_SECONDS or lowering reasoning effort on failed calls", () => {
+    const err = failedCallsRunError(
+      [{ kind: "generation", cause: "timed out" }],
+      { datasetId: "d1", iteration: 2 },
+      25,
+    );
+    expect(err.kind).toBe("failedCalls");
+    expect(err.fix).toContain("AUTOSIM_AGENT_BUDGET_SECONDS");
+    expect(err.fix).toContain("@high or @medium");
+    expect(withContinuation(err, "continue with: autosim iter --kb k").fix).toMatch(
+      /AUTOSIM_AGENT_BUDGET_SECONDS.*@high or @medium.*continue with: autosim iter --kb k$/,
+    );
   });
 });

@@ -393,7 +393,9 @@ export async function runAuxCall(opts: AuxCallOptions): Promise<AuxCallResult> {
     }
     let attempts = 1;
     let repairPrompt: string | null = null;
-    if (opts.repairPrompt && (best.spawned.provenance.failure !== null || !usable(best.text))) {
+    // Skip the repair round when round 1 timed out or the wrapper stopped it for a stall or cap.
+    const round1Stopped = best.spawned.provenance.timedOut || wrapperStopReason(rounds, env) !== null;
+    if (opts.repairPrompt && !round1Stopped && (best.spawned.provenance.failure !== null || !usable(best.text))) {
       repairPrompt = opts.repairPrompt;
       const repairLeak = containsSecret(repairPrompt, env, explicitSecretNames);
       if (repairLeak) {

@@ -16,7 +16,7 @@ import { runAuxCall } from "../analysis/auxCall.js";
 import { headlessBinary } from "./spec.js";
 
 const ADAPTER = join(process.cwd(), "adapters", "headless.sh");
-/** A copy of the adapter in `dir` with some of its attempt limits (`POLL=6`, `IDLEMAX=240`, ...)
+/** A copy of the adapter in `dir` with some of its attempt limits (`POLL=6`, `IDLEMAX=420`, ...)
  *  replaced, so that a test does not wait for the shipped values. Polls every second by default. */
 function adapterCopy(dir: string, limits: Record<string, string> = {}): string {
   let text = readFileSync(ADAPTER, "utf8");
@@ -271,7 +271,7 @@ describe("adapters/headless.sh", () => {
     expect(attempt).toMatchObject({ provider: "headless", manifestStatus: "verified" });
   });
 
-  it("still runs attempt 1 when AUTOSIM_AGENT_BUDGET_SECONDS is at or below 240", () => {
+  it("still runs attempt 1 when AUTOSIM_AGENT_BUDGET_SECONDS is at or below 420", () => {
     const f = fixture({ headless: FAKE_HEADLESS });
     const r = run(f, { AUTOSIM_AGENT_BUDGET_SECONDS: "60" });
     expect(r.status).toBe(0);
@@ -390,8 +390,8 @@ describe("adapters/headless.sh", () => {
       expect(run(f, { AUTOSIM_AGENT_BUDGET_SECONDS: budget }).status).toBe(0);
       return JSON.parse(read(join(f.wd, "claude.retry-001.meta.json"))).timeoutSeconds as number;
     };
-    expect(cap("660")).toBe(540);
-    expect(cap("1200")).toBe(1080);
+    expect(cap("900")).toBe(720);
+    expect(cap("1200")).toBe(1020);
     expect(cap("300")).toBe(300);
     // An attempt silent for 4 s: stopped at the idle limit of 3 s, kept at twice the default budget (6 s).
     const slow = (budget: string): string => {
@@ -400,7 +400,7 @@ describe("adapters/headless.sh", () => {
       return JSON.parse(read(join(f.wd, "claude.retry-001.meta.json"))).outcome as string;
     };
     expect(slow("12")).toBe("stalled");
-    expect(slow("1320")).toBe("solution");
+    expect(slow("1800")).toBe("solution");
   }, 60_000);
 
   it("reports a headless CLI that could not be executed and does not retry it", () => {

@@ -230,8 +230,8 @@ export function failedCallsRunError(calls: readonly FailedCall[], at: StopPlace,
     fix: metricOnly
       ? "correct the metric code of the application (metrics/<dataset>.py) so that it runs on the " +
         "candidates' rollouts, then continue the run"
-      : "read the causes: a stall or a time-out needs a larger AUTOSIM_AGENT_BUDGET_SECONDS, a provider " +
-        "error passes with time; then continue the run",
+      : "read the causes: for a stall or a time-out, raise AUTOSIM_AGENT_BUDGET_SECONDS or lower reasoning " +
+        "effort (for example @high or @medium in --agent); a provider error passes with time; then continue the run",
     where: { step: metricOnly ? "evaluation" : callStep(calls[0]?.kind ?? "generation"), ...at },
     resumable: true, exitCode,
   });

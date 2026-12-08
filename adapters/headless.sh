@@ -14,7 +14,7 @@
 #   AUTOSIM_INTERNAL_AGENT_MODEL    the model; required, so headless never falls back to a built-in model
 #   AUTOSIM_INTERNAL_AGENT_EFFORT   reasoning effort: low, medium, high or xhigh; unset: the agent's default
 #   AUTOSIM_HEADLESS_BIN            the headless CLI that AutoSim resolved (its own dependency first)
-# Setting of the user: AUTOSIM_AGENT_BUDGET_SECONDS, the time budget of one call (default 660).
+# Setting of the user: AUTOSIM_AGENT_BUDGET_SECONDS, the time budget of one call (default 900).
 #
 # Contract with AutoSim (the same for a command of the user's own, docs/coding-agents.md "Writing
 # your own adapter"):
@@ -31,7 +31,7 @@
 # `--- final message ---`, the message, the usage JSON. A running attempt is stopped once the
 # artifact set exists and has not changed for DECLGRACE seconds, after IDLEMAX seconds without
 # output, or at HARDMAX seconds (constants below); AUTOSIM_AGENT_BUDGET_SECONDS bounds the call.
-# A budget above the default 660 s raises HARDMAX by the difference and IDLEMAX in proportion, so
+# A budget above the default 900 s raises HARDMAX by the difference and IDLEMAX in proportion, so
 # one attempt may run longer. An attempt that produced nothing is retried with a nudge, a fast empty
 # exit after a backoff. A program or reply that the agent returned only in its final message is
 # salvaged from that message.
@@ -58,14 +58,14 @@ AD_EFFORT="${AUTOSIM_INTERNAL_AGENT_EFFORT:-}"
 AD_BIN="${AUTOSIM_HEADLESS_BIN:-headless}"
 case "$AD_HARNESS" in claude|codex) AD_STEM="$AD_HARNESS" ;; *) AD_STEM=headless ;; esac
 
-TOTAL="${AUTOSIM_AGENT_BUDGET_SECONDS:-660}"
-case "$TOTAL" in ''|*[!0-9]*) TOTAL=660 ;; esac
+TOTAL="${AUTOSIM_AGENT_BUDGET_SECONDS:-900}"
+case "$TOTAL" in ''|*[!0-9]*) TOTAL=900 ;; esac
 [ "$TOTAL" -lt 15 ] && TOTAL=15
 # Attempt limits in seconds: per attempt, without output, a fast empty exit, the first and the
 # largest backoff, the poll interval, and the settle time of the declaration files.
-HARDMAX=540
-IDLEMAX=240
-DEFAULT_TOTAL=660
+HARDMAX=720
+IDLEMAX=420
+DEFAULT_TOTAL=900
 if [ "$TOTAL" -gt "$DEFAULT_TOTAL" ]; then
   HARDMAX=$(( HARDMAX + TOTAL - DEFAULT_TOTAL ))
   IDLEMAX=$(( IDLEMAX * TOTAL / DEFAULT_TOTAL ))

@@ -11,12 +11,12 @@
 // limit in proportion (`adapterLimits`), so raising the one variable gives a slow agent more time.
 
 /** The adapter's default total budget of one call, in seconds (`adapters/headless.sh` `TOTAL`). */
-export const ADAPTER_TOTAL_BUDGET_S = 660;
+export const ADAPTER_TOTAL_BUDGET_S = 900;
 /** Seconds without output after which the adapter stops an attempt at the default budget
  *  (`adapters/headless.sh` `IDLEMAX`). */
-export const ADAPTER_IDLE_LIMIT_S = 240;
+export const ADAPTER_IDLE_LIMIT_S = 420;
 /** The adapter's cap of one attempt at the default budget (`adapters/headless.sh` `HARDMAX`). */
-export const ADAPTER_ATTEMPT_CAP_S = 540;
+export const ADAPTER_ATTEMPT_CAP_S = 720;
 /** Seconds by which AutoSim's time-out of a call exceeds the adapter's total budget. */
 export const CALL_TIMEOUT_MARGIN_S = 60;
 /** The variable that sets the budget of one call. */
@@ -51,12 +51,13 @@ export function adapterLimits(env: NodeJS.ProcessEnv): { budgetSeconds: number; 
   return { budgetSeconds: total, attemptCapSeconds: Math.min(cap, total), idleSeconds: idle };
 }
 
-/** The sentence a timed-out or stalled call ends with: the variable to raise and the value used. */
+/** The sentence a timed-out or stalled call ends with: the variable to raise, the value used, and
+ *  the option to lower reasoning effort. */
 export function budgetAdvice(env: NodeJS.ProcessEnv): string {
   const set = env.AUTOSIM_AGENT_BUDGET_SECONDS;
   const { budgetSeconds } = adapterLimits(env);
   return `raise ${BUDGET_VARIABLE} (${set !== undefined && set !== "" ? `set to ${set}` : `default ${budgetSeconds}`} s) ` +
-    "to give each agent call more time";
+    "to give each agent call more time, or lower the agent's reasoning effort (for example @high or @medium)";
 }
 
 /** The adapter's record of one attempt, as far as the stop reason reads it (`<stem>.meta.json`). */

@@ -457,12 +457,14 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   let selectionWroteJournal = false;
   /** Why the selection call produced no usable parent, when it ran and did not. */
   let selectionUnusable: "call_failed" | "no_parent_proposed" | "parent_not_selectable" | null = null;
-  // A dataset's first iteration has nothing to choose from, except in a run that continues a
-  // previous KB (`--previous-kb`): there the archive already holds versions and the first
-  // iteration selects a parent like any other. Every other run, including one that lists a dataset
-  // twice, keeps the earlier rule.
-  const runSelection = ((p.datasetIteration ?? p.iteration) > 0
-      || (p.continuation === true && deps.kb.listSimulations({ datasetId: p.datasetId }).length > 0))
+  // A dataset's first iteration and any iteration while the KB holds no admitted simulation for
+  // this dataset have no tree to choose from. In a run that continues a previous KB
+  // (`--previous-kb`), the archive already holds versions and the first iteration selects a parent
+  // like any other. Every other run, including one that lists a dataset twice, keeps the earlier
+  // rule.
+  const hasAdmitted = deps.kb.listSimulations({ datasetId: p.datasetId }).length > 0;
+  const runSelection = hasAdmitted
+    && ((p.datasetIteration ?? p.iteration) > 0 || p.continuation === true)
     && deps.selector !== undefined;
   if (runSelection) {
     p.onCall?.("selection");
@@ -1102,8 +1104,10 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   let inertIncrement: InertIncrement | null = null;
 
   // The agent calls of this iteration that failed (no candidate, or an auxiliary call whose record
-  // carries a failure): counted by the loop's failed-call stop (`STOP_AFTER_FAILED_CALLS`). A
-  // candidate that was produced and evaluated is never a failed call, whatever its score.
+  // carries a failure): all are recorded in `trace.jsonl`; fatal failures (`generation`,
+  // `selection`, `metric worker`) count toward `STOP_AFTER_FAILED_CALLS`, while a `summary`
+  // (write-up) failure alone is non-fatal when a candidate was produced and evaluated. A candidate
+  // that was produced and evaluated is never a failed call, whatever its score.
   const failedCalls = (): FailedCall[] => {
     const calls: FailedCall[] = [];
     if (selectionCall?.failure) calls.push({ kind: "selection", cause: selectionCall.failure });
@@ -2521,14 +2525,19 @@ export async function runDiscovery(
       // call is exactly the one that cannot launch — so this consumer counts outcomes, not notes.
       const stallStreak = stallGuard.observe(log);
       // FAILED-CALL STOP (`STOP_AFTER_FAILED_CALLS` = 2): iterations in a row that ended with a
-      // failed agent call (no candidate, or a failed selection or write-up call). A candidate
-      // that was evaluated, admitted or not, is a result and resets the streak.
-      failedStreak = log.failedCalls?.length ? [...failedStreak, { datasetIteration: i, calls: log.failedCalls }] : [];
+      // fatal failed call (no candidate, failed selection, or failed metric worker). A write-up
+      // (`summary`) failure alone on an iteration that produced and evaluated a candidate is
+      // non-fatal: it stays recorded in `trace.jsonl` and does not advance the stop streak.
+      const fatalFailedCalls = (log.failedCalls ?? []).filter((c) => c.kind !== "summary");
+      failedStreak = fatalFailedCalls.length ? [...failedStreak, { datasetIteration: i, calls: fatalFailedCalls }] : [];
       guards[datasetId] = { consecutiveInfra, stall: stallGuard.snapshot(), ...(failedStreak.length ? { failedCalls: failedStreak } : {}) };
-      if (log.failedCalls?.length) {
-        process.stderr.write(`[calls] iteration ${i + 1} of ${datasetId}: failed ${log.failedCalls.map((c) => c.kind).join(", ")} ` +
+      if (fatalFailedCalls.length) {
+        process.stderr.write(`[calls] iteration ${i + 1} of ${datasetId}: failed ${fatalFailedCalls.map((c) => c.kind).join(", ")} ` +
           `(${failedStreak.length} of ${STOP_AFTER_FAILED_CALLS} in a row)\n`);
         // Each failed call with its cause, every time: the cause is otherwise only in the attempt record.
+        for (const c of log.failedCalls!) process.stderr.write(`[calls]   ${c.kind}: ${c.cause.replace(/\s+/g, " ").slice(0, 500)}\n`);
+      } else if (log.failedCalls?.length) {
+        process.stderr.write(`[calls] iteration ${i + 1} of ${datasetId}: write-up failed (non-fatal, candidate kept)\n`);
         for (const c of log.failedCalls) process.stderr.write(`[calls]   ${c.kind}: ${c.cause.replace(/\s+/g, " ").slice(0, 500)}\n`);
       }
       if (failedStreak.length >= STOP_AFTER_FAILED_CALLS) {
@@ -2537,7 +2546,7 @@ export async function runDiscovery(
           failedStreak.map((f) => `iteration ${f.datasetIteration + 1}: ${f.calls.map((c) => `${c.kind} (${c.cause.slice(0, 160)})`).join("; ")}`).join(" | ");
         failedCallsStopped = { reason: "failed agent calls", datasetId, datasetIteration: i + 1, iterations: failedStreak };
         process.stderr.write(`[calls] ${runStatusDetail}\n[calls] run stopped after iteration ${i + 1} of ${datasetId}\n`);
-        halt(failedCallsRunError(log.failedCalls ?? [], { datasetId, iteration: i + 1 }, FAILED_AGENT_CALLS_EXIT_CODE));
+        halt(failedCallsRunError(fatalFailedCalls, { datasetId, iteration: i + 1 }, FAILED_AGENT_CALLS_EXIT_CODE));
         break;
       }
       if (stallStreak >= STALL_ABORT_AFTER) {

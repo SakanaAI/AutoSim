@@ -112,21 +112,41 @@ describe("the failed-call stop", () => {
     expect(metrics(join(root, "run")).status).toBe("ok");
   }, 120_000);
 
-  it("two failed write-up calls in a row stop the run; a continuation from its KB goes on", async () => {
+  it("consecutive failed write-up calls do not stop the run when candidates are admitted", async () => {
     const root = setup();
     process.env.AUTOSIM_TEST_FAIL = "summary:1";
     const kbPath = join(root, "run", "kb.sqlite");
+    const stderrLines: string[] = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderrLines.push(String(chunk));
+      return true;
+    });
     process.exitCode = 0;
-    await runCommand(opts(kbPath));
-    expect(process.exitCode).toBe(FAILED_AGENT_CALLS_EXIT_CODE);
+    try {
+      await runCommand(opts(kbPath, { iterations: 3 }));
+    } finally {
+      spy.mockRestore();
+    }
+    // Candidates V1, V2, V3 were produced and admitted: summary-only failures do not trip exit 25.
+    expect(process.exitCode).toBe(0);
     const ev = trace(join(root, "run"));
-    expect(ev.map((e) => e.iteration)).toEqual([0, 1]);
+    expect(ev.map((e) => e.iteration)).toEqual([0, 1, 2]);
+    // All write-up failures stay recorded in trace.jsonl for observability.
     expect(ev.every((e) => e.failedCalls?.some((c) => c.kind === "summary"))).toBe(true);
-    expect(metrics(join(root, "run")).stopped?.iterations.length).toBe(2);
+    const m = metrics(join(root, "run"));
+    expect(m.status).toBe("ok");
+    expect(m.stopped).toBeUndefined();
+    const stderrText = stderrLines.join("");
+    expect(stderrText).toContain("[calls] iteration 1 of rotation: write-up failed (non-fatal, candidate kept)");
+    expect(stderrText).toContain("[calls] iteration 2 of rotation: write-up failed (non-fatal, candidate kept)");
+    const kb = new KB(kbPath);
+    try {
+      expect(kb.listSimulations({ datasetId: "rotation" }).length).toBe(3);
+    } finally { kb.close(); }
     // Each failed write-up left its exit status and the wrapper's stderr in its attempt directory.
     const attemptsDir = join(root, "run", "attempts");
     const records = readdirSync(attemptsDir).map((a) => join(attemptsDir, a, "agent_call_summary.json"));
-    expect(records.filter((f) => existsSync(f))).toHaveLength(2);
+    expect(records.filter((f) => existsSync(f))).toHaveLength(3);
     const rec = JSON.parse(readFileSync(records.find((f) => existsSync(f))!, "utf8")) as {
       call: string; failure: string; rounds: { exitCode: number; stderrTail: string; providerAttempts: number }[] };
     expect(rec.call).toBe("summary");
@@ -136,16 +156,9 @@ describe("the failed-call stop", () => {
     // Every failed call of any kind also has a line in the bundle's agent_call_failures.jsonl.
     const lines = readFileSync(join(root, "run", "agent_call_failures.jsonl"), "utf8").trim().split("\n")
       .map((l) => JSON.parse(l) as { callKind: string; rounds: unknown[] });
-    expect(lines.map((l) => l.callKind)).toEqual(["summary", "summary"]);
+    expect(lines.map((l) => l.callKind)).toEqual(["summary", "summary", "summary"]);
     // The tails stay out of the trace.
     expect(readFileSync(join(root, "run", "trace.jsonl"), "utf8")).not.toContain("flakyagent: failing");
-    delete process.env.AUTOSIM_TEST_FAIL;
-    process.exitCode = 0;
-    const next = join(root, "next", "kb.sqlite");
-    await runCommand(opts(next, { previousKb: kbPath, iterations: 1 }));
-    expect(process.exitCode).toBe(0);
-    const kb = new KB(next);
-    try { expect(kb.listSimulations({ datasetId: "rotation" }).length).toBe(3); } finally { kb.close(); }
   }, 120_000);
 
   it("prints a failed modification call as no candidate, with no simulation id and no tier", async () => {

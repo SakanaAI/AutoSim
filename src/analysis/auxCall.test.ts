@@ -422,6 +422,55 @@ describe.skipIf(process.platform === "win32")("runAuxCall", () => {
       secretEnv: { ARBITRARY_VENDOR_CRED: "vendor-secret-value-24680" },
     })).rejects.toThrow(/refusing to send a selection repair prompt/);
   });
+
+  it("skips the repair round when round 1 wrapper records a stall or timeout", async () => {
+    for (const [name, fields, expected] of [
+      ["aux-stalled", '"timedOut":false,"stalled":true,"outcome":"stalled"', /stall limit/],
+      ["aux-capped", '"timedOut":true,"stalled":false,"outcome":"timeout"', /cap of 720 s/],
+    ] as const) {
+      const counter = join(dump, `${name}.calls`);
+      rmSync(counter, { force: true });
+      script(name, [
+        "cat >/dev/null",
+        `printf "x" >> "${counter}"`,
+        "printf 'attempt log\\n' > codex.retry-001.log",
+        `printf '{"schemaVersion":1,"attemptId":"%s","retry":1,"startedAtEpoch":100,"endedAtEpoch":520,"durationSeconds":420,"timeoutSeconds":720,${fields},"exitCode":143}\\n' "$AUTOSIM_INTERNAL_ATTEMPT_ID" > codex.retry-001.meta.json`,
+        "exit 0",
+      ]);
+      const out = await call({
+        agent: name,
+        attemptId: `att-${name}`,
+        usable: (t: string) => t.includes("### NOTES"),
+        repairPrompt: "REPAIR BANNER",
+      });
+      expect(out.attempts).toBe(1);
+      expect(out.repairPrompt).toBeNull();
+      expect(out.providerRounds).toHaveLength(1);
+      expect(readFileSync(counter, "utf8")).toBe("x");
+      expect(out.failure).toMatch(expected);
+    }
+  });
+
+  it("skips the repair round when round 1 hits the framework timeout", async () => {
+    const counter = join(dump, "aux-timeout.calls");
+    rmSync(counter, { force: true });
+    script("aux-timeout", [
+      `printf "x" >> "${counter}"`,
+      "cat >/dev/null",
+      "sleep 10",
+    ]);
+    const out = await call({
+      agent: "aux-timeout",
+      timeoutMs: 4000,
+      usable: (t: string) => t.includes("### NOTES"),
+      repairPrompt: "REPAIR BANNER",
+    });
+    expect(out.attempts).toBe(1);
+    expect(out.repairPrompt).toBeNull();
+    expect(out.providerRounds).toHaveLength(1);
+    expect(readFileSync(counter, "utf8")).toBe("x");
+    expect(out.failure).toMatch(/timed out/);
+  }, 15_000);
 });
 
 /**
@@ -642,11 +691,11 @@ describe("wrapper stop reasons", () => {
   it("names a wrapper stall or cap as the cause", async () => {
     const { wrapperStopReason } = await import("./auxCall.js");
     const attempt = (wrapper: Record<string, unknown>) => ({ retry: 1, provider: "codex", accountNamespace: "x",
-      manifestStatus: "verified", wrapper: { startedAtEpoch: 0, endedAtEpoch: 1, durationSeconds: 396, timeoutSeconds: 540,
+      manifestStatus: "verified", wrapper: { startedAtEpoch: 0, endedAtEpoch: 1, durationSeconds: 450, timeoutSeconds: 720,
         timedOut: false, stalled: false, exitCode: 0, outcome: "no_candidate", ...wrapper } });
     const rounds = (w: Record<string, unknown>) => [{ round: 1, attempts: [attempt(w)] }] as never;
-    expect(wrapperStopReason(rounds({ stalled: true }))).toMatch(/stall limit \(240 s\)/);
-    expect(wrapperStopReason(rounds({ timedOut: true }))).toMatch(/cap of 540 s/);
+    expect(wrapperStopReason(rounds({ stalled: true }))).toMatch(/stall limit \(420 s\)/);
+    expect(wrapperStopReason(rounds({ timedOut: true }))).toMatch(/cap of 720 s/);
     expect(wrapperStopReason(rounds({}))).toBeNull();
     expect(wrapperStopReason([])).toBeNull();
   });

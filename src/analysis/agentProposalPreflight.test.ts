@@ -289,4 +289,87 @@ describe.skipIf(process.platform === "win32")("workbench preflight of proposal.j
     });
 
   });
+
+  describe("skips preflight repair after a stall or timeout", () => {
+    function installTimedOrStalledAgent(name: string, body: string): string {
+      const countFile = join(outDir, `${name}.calls`);
+      rmSync(countFile, { force: true });
+      const path = join(binDir, name);
+      writeFileSync(path, [
+        "#!/bin/sh",
+        `printf 'x' >> "${countFile}"`,
+        "cat > prompt.txt",
+        `[ "\${AUTOSIM_INTERNAL_PREFLIGHT_REPAIR:-}" = 1 ] && cp prompt.txt "${outDir}/${name}.repair-prompt"`,
+        body,
+        "",
+      ].join("\n"));
+      chmodSync(path, 0o755);
+      return countFile;
+    }
+
+    it("skips repair when round 1 wrapper records a stall without a program, preserving the stall cause", async () => {
+      const countFile = installTimedOrStalledAgent("round1-stalled", [
+        "printf 'session log\\n' > codex.retry-001.log",
+        'printf \'{"schemaVersion":1,"attemptId":"%s","retry":1,"startedAtEpoch":100,"endedAtEpoch":520,"durationSeconds":420,"timeoutSeconds":720,"timedOut":false,"stalled":true,"exitCode":143,"outcome":"stalled"}\\n\' "$AUTOSIM_INTERNAL_ATTEMPT_ID" > codex.retry-001.meta.json',
+        "exit 0",
+      ].join("\n"));
+      const r = await run("round1-stalled");
+      expect(readFileSync(countFile, "utf8")).toBe("x");
+      expect(repairPrompt("round1-stalled")).toBe("");
+      expect(r.candidate.runCode).toBe("");
+      expect(r.candidate.preflightRepairs).toEqual([]);
+      expect(r.candidate.providerRounds).toHaveLength(1);
+      expect(r.candidate.notes).toContain("no output for the stall limit");
+      expect(r.candidate.notes).not.toContain("workbench preflight failed after one repair");
+    });
+
+    it("skips repair when round 1 wrapper records an attempt cap timeout without a program", async () => {
+      const countFile = installTimedOrStalledAgent("round1-capped", [
+        "printf 'session log\\n' > codex.retry-001.log",
+        'printf \'{"schemaVersion":1,"attemptId":"%s","retry":1,"startedAtEpoch":100,"endedAtEpoch":820,"durationSeconds":720,"timeoutSeconds":720,"timedOut":true,"stalled":false,"exitCode":143,"outcome":"timeout"}\\n\' "$AUTOSIM_INTERNAL_ATTEMPT_ID" > codex.retry-001.meta.json',
+        "exit 0",
+      ].join("\n"));
+      const r = await run("round1-capped");
+      expect(readFileSync(countFile, "utf8")).toBe("x");
+      expect(repairPrompt("round1-capped")).toBe("");
+      expect(r.candidate.runCode).toBe("");
+      expect(r.candidate.preflightRepairs).toEqual([]);
+      expect(r.candidate.providerRounds).toHaveLength(1);
+      expect(r.candidate.notes).toContain("stopped the attempt at its cap of 720 s");
+      expect(r.candidate.notes).not.toContain("workbench preflight failed after one repair");
+    });
+
+    it("skips repair when the framework times out round 1", async () => {
+      const countFile = installTimedOrStalledAgent("round1-fw-timeout", "sleep 10");
+      const r = await new AgentAnalysis({
+        env: { PATH: `${binDir}:${process.env.PATH ?? ""}` },
+        sandbox: false,
+        timeoutMs: 4000,
+        observationTools: true,
+        loadObservationProfile: observationProfile,
+      }).run({
+        datasetId: "rotation", description: "synthetic rotation", agent: "round1-fw-timeout",
+        bestSimulation: null, relatedSimulations: [], deadEnds: [], iteration: 0, language: "python",
+      });
+      expect(readFileSync(countFile, "utf8")).toBe("x");
+      expect(repairPrompt("round1-fw-timeout")).toBe("");
+      expect(r.candidate.runCode).toBe("");
+      expect(r.candidate.preflightRepairs).toEqual([]);
+      expect(r.candidate.providerRounds).toHaveLength(1);
+      expect(r.candidate.executionProvenance?.timedOut).toBe(true);
+      expect(r.candidate.notes).toMatch(/timed out/);
+      expect(r.candidate.notes).not.toContain("workbench preflight failed after one repair");
+    }, 15_000);
+
+    it("still runs preflight repair when round 1 exits normally without writing a program", async () => {
+      installAgent("missing-then-valid", {
+        first: {},
+        repair: { program: PROGRAM, proposal: withAttemptIds("extraKeys") },
+      });
+      const r = await run("missing-then-valid");
+      expect(r.candidate.runCode.trimEnd()).toBe(PROGRAM.trimEnd());
+      expect(r.candidate.preflightRepairs).toHaveLength(1);
+      expect(repairPrompt("missing-then-valid")).toContain("## Workbench preflight correction (one bounded retry)");
+    });
+  });
 });
