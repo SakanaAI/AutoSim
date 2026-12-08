@@ -40,6 +40,15 @@ Ask for:
 
 When the user needs sources (physical parameter ranges, canonical models or conservation laws for the description, or a public dataset to try AutoSim on), offer the `autosim-find-literature` skill. It searches and reports with checked citations, edits no file, starts no run, and asks before any download.
 
+### Check scientific fit with the user before packing
+
+Before packing raw arrays into `.npz`, ask four questions to make sure the representation, split, metrics, and gates fit the scientific problem:
+
+1. **State representation and nuisance signals:** Ask whether the raw arrays hold the physical state variables directly, or whether a nuisance mode dominates pointwise error (such as bulk drift, imaging speckle, sensor noise, or uncertain pixel positions). When raw arrays are dominated by nuisance variation, discuss packing a reduced physical state (such as object tracks, modal amplitudes, envelopes, or regional indices).
+2. **Baselines and unacceptable shortcuts:** Ask what simple baselines exist beyond persistence (for example linear regression, mean reversion, spatial smoothing or diffusion, or a Gaussian process) and what shortcuts would look accurate on RMSE while missing the physics. Record those shortcuts for `cheatSignatures` in `rubrics/<id>.json` and propose custom metrics that separate real dynamics from them.
+3. **Generalization split:** Ask whether validation or test should hold out a distinct forcing regime, parameter range, or experiment so the search is tested on generalization across conditions. Use `"rule": "group"` (with a group array in `.npz`) or `"rule": "column"` (with explicit `train`, `val`, `test`, or `ood` labels) to enforce that boundary.
+4. **Noisy observations and the dynamics gate:** On noisy experimental or observational trajectories, a skillful prediction of the underlying process often has lower temporal variance than the raw measurements. By default, the dynamics gate penalizes candidates whose predicted temporal variation is much smaller than the data's. When observations are noisy, ask whether to set `"penalties": {"dynamics": false, "variance": true}` in `draft.json` (or in `metrics/<id>.json` later) so valid smooth predictions are not flagged as frozen.
+
 ### Confirm the field names before packing and drafting
 
 The viewer, the plots and the search agent's prompts show the field names exactly as the draft writes them. A field named `y` tells the reader nothing. Before you pack the `.npz` (section 2) or write `draft.json` (section 3):
@@ -93,13 +102,15 @@ Split rules (`split`), one object per rule:
 - Cross-split identical windows are blocked by default (`"allowDuplicates": true` overrides only if explicitly intended).
 - Validation-only dataset: set `"fractions": { "val": 0.25, "test": 0 }` (or give no trajectory the label `test` in a `column` split).
 
-Optional scientific goal (`goal`), shown to the search agent in every call:
+Recommended scientific goal (`goal`), shown unchanged to the search agent in every call:
 
 ```json
 { "question": "Which mechanism limits the growth?", "hypothesis": "Grazing balances growth at high density.", "criteria": ["valPhaseError below 0.1"] }
 ```
 
-To steer the search toward a custom metric, name that metric (key and title) in `criteria`; the agent reads the goal and the metric values in all three calls and never sees `objective(values)`.
+- Recommend setting `goal` by default. With a goal, `descriptions/<id>.md` stays fixed as written; without a goal, the selection call may rewrite the dataset description after iteration 1, which can drop units, boundary conditions, or literature parameter ranges.
+- Prompts display at most 600 characters of `question`, 1000 characters of `hypothesis`, and the first 12 entries of `criteria` at up to 800 characters each (`goals/<id>.json` stores the full text).
+- To steer the search toward a custom metric, name that metric (key and title) in `criteria`; the agent reads the goal and the metric values in all three calls and never sees `objective(values)`.
 
 Optional custom metrics (`metrics`), computed by functions in a Python file beside the draft:
 
@@ -119,6 +130,24 @@ AutoSim scores every version by validation RMSE beside the persistence baseline 
 - **Oscillating or cyclic dynamics** (seasons, predator-prey cycles, waves, tides): RMSE alone rewards a flat prediction near the mean: a forecast with the right period and amplitude but a phase error above 60 degrees scores worse than a flat line at the mean, so the search can settle on flat programs. Propose metrics that measure the oscillation as well, for example amplitude ratio, dominant period or spectral peak error, phase error, or correlation over the horizon, and name them in the goal criteria.
 - **Conserved quantities, positivity or bounds:** a metric for the drift of the conserved quantity or the fraction of negative values.
 - **Events:** timing or size error of peaks, fronts or extinctions.
+
+### Optional initial rubric (`rubrics/<id>.json`)
+
+`autosim problem new` scaffolds the application directory without a rubric file. Right after scaffolding, you can add `<app>/rubrics/<id>.json` so every generation call sees required physical components and known shortcuts unchanged:
+
+```json
+{
+  "components": ["conserve total mass across the domain"],
+  "cheatSignatures": ["spatial smoothing toward the mean", "pure linear relaxation"],
+  "notes": "Focus on transport and boundary forcing."
+}
+```
+
+- `components`: physical mechanisms or interface rules every candidate should include.
+- `cheatSignatures`: baselines or shortcuts from section 1 that the agent must avoid.
+- `notes`: brief guidance on what counts as real progress.
+
+Ask the user to confirm any rubric before writing it, and keep `components` limited to domain facts the user accepts as certain.
 
 ### Custom plots and animations (views)
 

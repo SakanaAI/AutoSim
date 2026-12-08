@@ -158,5 +158,16 @@ describe("diagnoseDirection (heuristic)", () => {
       failureMode: "unknown",
       recommendedOperator: "unknown",
     });
+    // When penalties.dynamics is off, dynamics penalty and tempVarRatioMin are cleared:
+    // finite stable candidates leave failureMode unknown instead of stamping frozen, while
+    // genuine blow-ups (non-finite or stability > 5) are still caught.
+    expect(diagnoseDirection(ev({ valDynamicsPenalty: null, tempVarRatioMin: null }))).toEqual({
+      failureMode: "unknown",
+      recommendedOperator: "unknown",
+    });
+    expect(diagnoseDirection(ev({ valDynamicsPenalty: null, tempVarRatioMin: null, errorTrace: { stability: 12 } }))).toEqual({
+      failureMode: "blowup",
+      recommendedOperator: "tune",
+    });
   });
 });

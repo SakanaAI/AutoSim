@@ -75,20 +75,32 @@ describe("goal section and metric helpers", () => {
   });
 
   it("caps the goal text of the prompts and keeps the record whole", () => {
-    const long = "word ".repeat(200).trim();
+    const long = "word ".repeat(300).trim();
+    const extraCriteria = [long, ...Array.from({ length: GOAL_TEXT_CAPS.criteria + 2 }, (_, i) => `c${i + 1}`)];
     const state = {
-      datasetId: "gs", goal: { ...VIEW.goal, question: long, hypothesis: long, criteria: [long, "b", "c", "d", "e", "f"], schema: "autosim-goal/1", metrics: [] },
+      datasetId: "gs", goal: { ...VIEW.goal, question: long, hypothesis: long, criteria: extraCriteria, schema: "autosim-goal/1", metrics: [] },
       metrics: [],
     } as unknown as GoalState;
     const v = goalPromptView(state)!;
     expect(v.goal.question.length).toBeLessThanOrEqual(GOAL_TEXT_CAPS.question);
     expect(v.goal.question.endsWith("...")).toBe(true);
     expect(v.goal.hypothesis.length).toBeLessThanOrEqual(GOAL_TEXT_CAPS.hypothesis);
-    expect(v.goal.criteria).toHaveLength(4);
+    expect(v.goal.criteria).toHaveLength(GOAL_TEXT_CAPS.criteria);
     expect(v.goal.criteria[0]!.length).toBeLessThanOrEqual(GOAL_TEXT_CAPS.criterion);
-    expect(v.goal.criteria.slice(1)).toEqual(["b", "c", "d"]);
+    expect(v.goal.criteria.slice(1)).toEqual(extraCriteria.slice(1, GOAL_TEXT_CAPS.criteria));
     expect(state.goal.question.length).toBe(long.length);
     expect(capText("short", 10)).toBe("short");
+  });
+
+  it("preserves typical multi-criterion application goals without dropping criteria", () => {
+    const detailed = "criterion ".repeat(68).trim();
+    const nineCriteria = Array.from({ length: 9 }, (_, i) => (i === 1 ? detailed : `criterion ${i + 1}`));
+    const state = {
+      datasetId: "app", goal: { ...VIEW.goal, criteria: nineCriteria, schema: "autosim-goal/1", metrics: [] },
+      metrics: [],
+    } as unknown as GoalState;
+    const v = goalPromptView(state)!;
+    expect(v.goal.criteria).toEqual(nineCriteria);
   });
 
   it("shows a reported metric (an application value) only where a version has it", () => {

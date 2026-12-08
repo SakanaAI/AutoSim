@@ -362,33 +362,56 @@ def _diagnostics(rolled, samples, field_names=None):
     band_err_abs = band_tru_abs = None
     hi_err_abs = 0.0
     hi_tru_abs = 0.0
+    n_spec = 0
     for rec, s in zip(rolled, samples):
         preds = np.asarray(rec.get("preds"), dtype=np.float64)
-        if preds.ndim != 5 or preds.shape[0] == 0:
+        if preds.ndim < 3 or preds.shape[0] == 0:
             continue
         truth = np.asarray(s["data_out"], dtype=np.float64)
+        if truth.ndim != preds.ndim - 1 or truth.shape[1:] != preds.shape[2:]:
+            continue
         k = min(preds.shape[0], truth.shape[0])
+        if k == 0:
+            continue
+        spatial_axes = tuple(range(preds.ndim - 3))
         for t in range(k):
-            p = preds[t, 0]            # [H,W,F]
-            g = truth[t]               # [H,W,F]
+            p = preds[t, 0]            # [*spatial, F]
+            g = truth[t]               # [*spatial, F]
             d = p - g
-            sq += np.sum(d * d, axis=(0, 1))
-            cnt += d[..., 0].size
-            drift += np.abs(p.mean(axis=(0, 1)) - g.mean(axis=(0, 1)))
+            if spatial_axes:
+                sq += np.sum(d * d, axis=spatial_axes)
+                cnt += d[..., 0].size
+                drift += np.abs(p.mean(axis=spatial_axes) - g.mean(axis=spatial_axes))
+            else:
+                sq += d * d
+                cnt += 1
+                drift += np.abs(p - g)
             drift_n += 1
             gmax = np.max(np.abs(g)) + 1e-12
             stab = max(stab, float(np.max(np.abs(p)) / gmax))
-        # spectral split on the worst (step-0) frame of this sample
+        # spectral split on the worst (step-0) frame of this sample (1D, 2D, and 3D spatial grids)
         d0 = (preds[0, 0] - truth[0])
         t0 = truth[0]
-        spec = np.abs(np.fft.fftshift(np.fft.fft2(d0, axes=(0, 1)), axes=(0, 1))) ** 2
-        # The truth's OWN spectrum, on the identical frame/axes/shift, is the denominator of the
-        # relative reading. Taken here rather than from any stored artifact: the parent's truth is
-        # float32/float64, and a float16 surface would inflate exactly the bands this report masks.
-        spec_t = np.abs(np.fft.fftshift(np.fft.fft2(t0, axes=(0, 1)), axes=(0, 1))) ** 2
-        H, W = spec.shape[:2]
-        yy, xx = np.ogrid[:H, :W]
-        r = np.sqrt(((yy - H / 2) / (H / 2)) ** 2 + ((xx - W / 2) / (W / 2)) ** 2)
+        if preds.ndim == 5:
+            spec = np.abs(np.fft.fftshift(np.fft.fft2(d0, axes=(0, 1)), axes=(0, 1))) ** 2
+            # The truth's OWN spectrum, on the identical frame/axes/shift, is the denominator of the
+            # relative reading. Taken here rather than from any stored artifact: the parent's truth is
+            # float32/float64, and a float16 surface would inflate exactly the bands this report masks.
+            spec_t = np.abs(np.fft.fftshift(np.fft.fft2(t0, axes=(0, 1)), axes=(0, 1))) ** 2
+            H, W = spec.shape[:2]
+            yy, xx = np.ogrid[:H, :W]
+            r = np.sqrt(((yy - H / 2) / (H / 2)) ** 2 + ((xx - W / 2) / (W / 2)) ** 2)
+        elif preds.ndim in (4, 6) and all(sz >= 2 for sz in d0.shape[:-1]):
+            spec = np.abs(np.fft.fftshift(np.fft.fftn(d0, axes=spatial_axes), axes=spatial_axes)) ** 2
+            spec_t = np.abs(np.fft.fftshift(np.fft.fftn(t0, axes=spatial_axes), axes=spatial_axes)) ** 2
+            spatial_shape = spec.shape[:-1]
+            grids = np.ogrid[tuple(slice(0, sz) for sz in spatial_shape)]
+            if not isinstance(grids, (list, tuple)):
+                grids = (grids,)
+            r = np.sqrt(sum(((g - sz / 2) / (sz / 2)) ** 2 for g, sz in zip(grids, spatial_shape)))
+        else:
+            continue
+        n_spec += 1
         tot = float(spec.sum()) + 1e-12
         hi = r > _HIGH_K_NYQUIST
         hi_e += float(spec[hi].sum()) / tot
@@ -406,7 +429,7 @@ def _diagnostics(rolled, samples, field_names=None):
 
     per_field = {names[f]: float(np.sqrt(sq[f] / cnt[f])) for f in range(F) if cnt[f] > 0}
     conservation = {names[f]: float(drift[f] / max(drift_n, 1)) for f in range(F)}
-    n = max(len([1 for r in rolled if np.asarray(r.get("preds")).ndim == 5]), 1)
+    n = max(n_spec, 1)
     hi_frac = hi_e / n
     bands = [float(band_e[b] / n) for b in range(NB)]  # error energy fraction, low k → high k
     rel_bands, rel_per_field, truth_frac, negligible, hi_rel = _relative_band_error(
@@ -418,20 +441,21 @@ def _diagnostics(rolled, samples, field_names=None):
         parts.append(f"worst field: {worst} (rmse {per_field[worst]:.3g})")
     # The high-|k| clause reports BOTH normalizations, and says so explicitly when the relative one
     # is undefined. It must never read as "clean up there" off an energy-weighted numerator alone.
-    own = f"{hi_frac*100:.0f}% of the error's OWN energy is above {_HIGH_K_NYQUIST:g} Nyquist"
-    if hi_rel is None:
-        parts.append(
-            f"{own}, but the truth holds less than {_BAND_TRUTH_ENERGY_FLOOR:g} of its energy there, "
-            f"so the relative reading is undefined — this is NOT a clean-at-high-k finding")
-    else:
-        # The "missing small-scale structure" verdict hangs off the RELATIVE reading, not the
-        # absolute share. A candidate can hold most of its (tiny) error above the split and still
-        # reproduce the truth's small-scale content to 8 digits — the old clause called that
-        # "missing small-scale structure" purely because the error it did have sat up there.
-        parts.append(
-            f"{own}, and relative to the truth's own energy there it is {hi_rel:.3g}x "
-            f"(1.41 = fully decorrelated)"
-            f"{' — missing small-scale structure' if hi_rel > 1.0 else ''}")
+    if n_spec > 0:
+        own = f"{hi_frac*100:.0f}% of the error's OWN energy is above {_HIGH_K_NYQUIST:g} Nyquist"
+        if hi_rel is None:
+            parts.append(
+                f"{own}, but the truth holds less than {_BAND_TRUTH_ENERGY_FLOOR:g} of its energy there, "
+                f"so the relative reading is undefined — this is NOT a clean-at-high-k finding")
+        else:
+            # The "missing small-scale structure" verdict hangs off the RELATIVE reading, not the
+            # absolute share. A candidate can hold most of its (tiny) error above the split and still
+            # reproduce the truth's small-scale content to 8 digits — the old clause called that
+            # "missing small-scale structure" purely because the error it did have sat up there.
+            parts.append(
+                f"{own}, and relative to the truth's own energy there it is {hi_rel:.3g}x "
+                f"(1.41 = fully decorrelated)"
+                f"{' — missing small-scale structure' if hi_rel > 1.0 else ''}")
     measured = [(b, v) for b, v in enumerate(rel_bands) if v is not None]
     if measured:
         wb, wv = max(measured, key=lambda item: item[1])

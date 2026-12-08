@@ -208,7 +208,7 @@ def track_error(pred, truth, sample, profile):
 
 - `aggregate` defaults to `mean` (`median`, `min`, `max` also supported). Returning `None` or a non-finite number skips that case. Exceptions or undefined values produce `None` with an eval note and never crash evaluation.
 - `builtin: true` attaches human descriptions/units to built-in metrics without defining a Python function.
-- `penalties.dynamics: false` (or `variance: false`) nulls `valDynamicsPenalty` and `terminalDynamicsPenalty` (or variance penalties). When `dynamics` is `false`, AutoSim automatically disables the dynamics gate for those datasets (`dynamicsGateOffBy` in `run.json`).
+- `penalties.dynamics: false` (or `variance: false`) nulls `valDynamicsPenalty`, `terminalDynamicsPenalty`, `tempVarRatioMin`, `tempVarRatioMean`, `tempVarRatioMinIcObs`, and `tempVarRatioMaxIcObs` (or variance penalties). When `dynamics` is `false`, AutoSim automatically disables the dynamics gate for those datasets (`dynamicsGateOffBy` in `run.json`).
 - Without explicit `prompt.lines` or `prompt.bests`, AutoSim auto-generates prompt lines for every computed metric.
 
 Validate your metrics on known cases before running a search:
@@ -318,7 +318,7 @@ Place `goals/<id>.json` (or `goals/<id>/goal.json` plus optional `metrics/goal.j
 
 - `metrics/goal.json` uses the same `metrics[]` schema above (with `"direction": "none"` allowed for reported-only builtins). `metrics/goal.py` defines per-case functions `f(pred, truth, sample, profile)` or split-wide `skill_metrics(...)`.
 - **Pre-run check:** Before iteration 1, `autosim_eval goal-check` tests each goal metric on 4 (up to 64) training cases against truth, persistence, and frozen predictions (1 s/case budget). Failing metrics remain active with a warning recorded in `run.json`, `goalNotes`, and `summary.md`.
-- **During search:** Goal text is frozen in every prompt (capped at 300 chars question, 500 chars hypothesis, 4 criteria of 240 chars each), and selection calls keep their `DESCRIPTION` in the journal instead of overwriting the dataset description.
+- **During search:** Goal text is frozen in every prompt (capped at 600 chars question, 1000 chars hypothesis, 12 criteria of 800 chars each), and selection calls keep their `DESCRIPTION` in the journal instead of overwriting the dataset description.
 - **Metric worker sandbox:** Under Linux with `bubblewrap`, problem-defined and goal metric functions run in an isolated worker (`metric_sandbox.py`: read-only filesystem except scratch, no network, hidden data roots, 60 s + 3 s/call timeout). Without `bubblewrap`, they run in the evaluator parent. Worker infrastructure failures abort preflight (exit 23) or count toward the consecutive-failed-calls stop (exit 25).
 
 ---

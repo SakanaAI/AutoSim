@@ -735,3 +735,43 @@ describe("buildAgentPromptDetailed — data without two spatial axes", () => {
     expect(julia([8, 6])).toContain("`[T, LX, LY, F]` is `w[t, x, y, f]`, not transposed");
   });
 });
+
+describe("parent diagnostics when call 3 replaced simulations.notes", () => {
+  it("prefers parentDiagnostics over notes even without a diagnostics: marker", () => {
+    const parent = {
+      id: "ds-s002",
+      runCode: "def rollout(): pass",
+      notes: "Narrative summary from call 3.",
+      metrics: { valRmse: 0.2 },
+    } as never;
+    const p = buildAgentPromptDetailed(ctx({
+      bestSimulation: parent,
+      parentDiagnostics: "worst field: temp (rmse 0.2)",
+    })).text;
+    expect(p).toContain("diagnostics — worst field: temp (rmse 0.2)");
+
+    const withLegacy = {
+      id: "ds-s002",
+      runCode: "def rollout(): pass",
+      notes: "v0 | diagnostics: stale note diag",
+      metrics: { valRmse: 0.2 },
+    } as never;
+    const preferred = buildAgentPromptDetailed(ctx({
+      bestSimulation: withLegacy,
+      parentDiagnostics: "fresh analysis diag",
+    })).text;
+    expect(preferred).toContain("diagnostics — fresh analysis diag");
+    expect(preferred).not.toContain("stale note diag");
+  });
+
+  it("falls back to notes.split('diagnostics:') when parentDiagnostics is absent", () => {
+    const parent = {
+      id: "ds-s002",
+      runCode: "def rollout(): pass",
+      notes: "v0 | diagnostics: legacy diag",
+      metrics: { valRmse: 0.2 },
+    } as never;
+    const p = buildAgentPromptDetailed(ctx({ bestSimulation: parent })).text;
+    expect(p).toContain("diagnostics — legacy diag");
+  });
+});

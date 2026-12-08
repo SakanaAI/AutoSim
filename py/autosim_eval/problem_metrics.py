@@ -23,7 +23,8 @@ read by ``default_metric``. Each metric without ``builtin`` names a function of 
 reports them beside the hook's ``skill_metrics`` values. ``builtin`` entries describe metrics the
 comparison harness computes (for example ``valRmse``); they carry no function and are always
 computed. ``penalties`` default to true, which keeps the harness's dynamics and variance penalty
-facets in the response; false removes them (value and terminal value set to None).
+facets in the response; false removes them (including the temporal amplitude ratios under
+``dynamics``, set to None).
 
 Nothing here changes the comparison harness, the split scores, the gate or admission. A metric that
 raises or meets an unscorable case yields None and a note; it never fails an evaluation.
@@ -44,7 +45,14 @@ AGGREGATES = ("mean", "median", "min", "max")
 REMOVED_ENTRY_KEYS = ("enabled", "proposedBy")
 #: Response keys removed by each penalty switch.
 PENALTY_KEYS: dict[str, tuple[str, ...]] = {
-    "dynamics": ("valDynamicsPenalty", "terminalDynamicsPenalty"),
+    "dynamics": (
+        "valDynamicsPenalty",
+        "terminalDynamicsPenalty",
+        "tempVarRatioMin",
+        "tempVarRatioMean",
+        "tempVarRatioMinIcObs",
+        "tempVarRatioMaxIcObs",
+    ),
     "variance": ("valVariancePenalty", "terminalVariancePenalty"),
 }
 

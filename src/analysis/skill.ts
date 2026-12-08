@@ -572,6 +572,25 @@ function renderEvaluation(facts: SkillRunFacts): string {
 }
 
 function renderObservation(facts: SkillRunFacts): string {
+  const proposalContract = [
+    "## The `proposal.json` contract",
+    "",
+    "Alongside the candidate, write `proposal.json` with exactly these fields:",
+    "",
+    "- `parentSimulationIds` — zero entries for a v0, otherwise the id of the parent you are",
+    "  building on (your `# PARENT:` header id where this prompt asks for that header, else the",
+    "  parent simulation shown in this prompt)",
+    "- `observationIds` — one or more observation ids that were exposed IN THIS PROMPT",
+    "- `hypothesis` — falsifiable, in one sentence",
+    "- `change` — one bounded change",
+    "- `expectedChanges` — metric name → `increase` | `decrease` | `toward_1` | `unchanged`",
+    "",
+    "Test and OOD metrics are forbidden in `expectedChanges`. The framework validates this BEFORE any",
+    "numerical evaluation: an iteration is accepted only when both the candidate artifact and a valid",
+    "`proposal.json` exist. Missing or malformed output gets one preflight correction attempt. After it,",
+    "an invalid `proposal.json` is set aside if the candidate passes; a failing candidate is not evaluated.",
+    "",
+  ];
   if (facts.agentObserve === false) {
     return [
       "# The observation workbench",
@@ -583,6 +602,7 @@ function renderObservation(facts: SkillRunFacts): string {
       "- `autosim observation ls [--dataset <id>] [--simulation <id>]` — list durable exposed evidence",
       "- `autosim observation show <id>` — one observation with its applicability and provenance",
       "",
+      ...proposalContract,
     ].join("\n");
   }
   return [
@@ -675,23 +695,7 @@ function renderObservation(facts: SkillRunFacts): string {
     "conserved. Put what you measure in the findings string — it is carried to the next iteration",
     "even if this candidate is rejected.",
     "",
-    "## The `proposal.json` contract",
-    "",
-    "Alongside the candidate, write `proposal.json` with exactly these fields:",
-    "",
-    "- `parentSimulationIds` — zero entries for a v0, otherwise the id of the parent you are",
-    "  building on (your `# PARENT:` header id where this prompt asks for that header, else the",
-    "  parent simulation shown in this prompt)",
-    "- `observationIds` — one or more observation ids that were exposed IN THIS PROMPT",
-    "- `hypothesis` — falsifiable, in one sentence",
-    "- `change` — one bounded change",
-    "- `expectedChanges` — metric name → `increase` | `decrease` | `toward_1` | `unchanged`",
-    "",
-    "Test and OOD metrics are forbidden in `expectedChanges`. The framework validates this BEFORE any",
-    "numerical evaluation: an iteration is accepted only when both the candidate artifact and a valid",
-    "`proposal.json` exist. Missing or malformed output gets one preflight correction attempt. After it,",
-    "an invalid `proposal.json` is set aside if the candidate passes; a failing candidate is not evaluated.",
-    "",
+    ...proposalContract,
   ].join("\n");
 }
 

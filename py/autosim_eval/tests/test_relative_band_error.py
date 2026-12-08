@@ -261,3 +261,45 @@ def test_the_power_law_declines_to_fit_what_it_cannot_measure():
         assert spectral["bandPowerLaw"] is None
     else:
         assert spectral["bandPowerLaw"]["bands"] == len(measurable)
+
+
+def test_diagnostics_supports_1d_3d_and_0d_grids():
+    # 1D spatial grid: [T, L, F] -> preds [T, 1, L, F]
+    x = 2.0 * np.pi * np.arange(32) / 32.0
+    truth_1d = np.stack([
+        np.stack([np.sin(x) + 0.2 * np.sin(9 * x), np.cos(x)], axis=-1) * (1.0 + 0.05 * t)
+        for t in range(3)
+    ], axis=0)
+    pred_1d = truth_1d.copy()
+    pred_1d[..., 0] += 0.25 + 0.1 * np.sin(10 * x)[None, :]
+    diag_1d = _diagnostics(*_pair(truth_1d, pred_1d), FIELDS)
+    assert set(diag_1d["perField"]) == set(FIELDS)
+    assert diag_1d["perField"]["a"] > 0.2
+    assert diag_1d["perField"]["b"] == 0.0
+    assert diag_1d["conservation"]["a"] > 0.2
+    assert diag_1d["stability"] > 1.0
+    assert "worst field: a" in diag_1d["summary"]
+    assert len(diag_1d["spectral"]["bands"]) == 8
+    assert any(v is not None for v in diag_1d["spectral"]["bandsRelative"])
+
+    # 3D spatial grid: [T, D, H, W, F] -> preds [T, 1, D, H, W, F]
+    g = np.linspace(0.0, 2.0 * np.pi, 8, endpoint=False)
+    zz, yy, xx = np.meshgrid(g, g, g, indexing="ij")
+    frame_3d = np.stack([np.sin(xx) + np.cos(yy) + 0.5 * np.sin(zz), np.cos(xx)], axis=-1)
+    truth_3d = np.stack([frame_3d, frame_3d * 1.1], axis=0)
+    pred_3d = truth_3d.copy()
+    pred_3d[..., 1] += 0.5
+    diag_3d = _diagnostics(*_pair(truth_3d, pred_3d), FIELDS)
+    assert diag_3d["perField"]["a"] == 0.0
+    assert diag_3d["perField"]["b"] == 0.5
+    assert diag_3d["conservation"]["b"] == 0.5
+    assert any(v is not None for v in diag_3d["spectral"]["bandsRelative"])
+
+    # 0D state vector: [T, F] -> preds [T, 1, F]
+    truth_0d = np.array([[1.0, 2.0], [1.5, 2.5]], dtype=np.float64)
+    pred_0d = np.array([[1.0, 3.0], [1.5, 3.5]], dtype=np.float64)
+    diag_0d = _diagnostics(*_pair(truth_0d, pred_0d), FIELDS)
+    assert diag_0d["perField"] == {"a": 0.0, "b": 1.0}
+    assert diag_0d["conservation"] == {"a": 0.0, "b": 1.0}
+    assert "worst field: b" in diag_0d["summary"]
+    assert "Nyquist" not in diag_0d["summary"]

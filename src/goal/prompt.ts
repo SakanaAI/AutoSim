@@ -39,7 +39,7 @@ type GoalCall = "selection" | "modification" | "evaluation";
 
 /** Length caps of the goal text in the search prompts (characters, criteria count). `goal.json`
  *  keeps the full text; the prompts carry it cut at a word boundary. */
-export const GOAL_TEXT_CAPS = { question: 300, hypothesis: 500, criteria: 4, criterion: 240 } as const;
+export const GOAL_TEXT_CAPS = { question: 600, hypothesis: 1000, criteria: 12, criterion: 800 } as const;
 
 /** `text` cut at a word boundary to at most `max` characters, marked with "..." when cut. */
 export function capText(text: string, max: number): string {

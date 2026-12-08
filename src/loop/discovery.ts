@@ -563,6 +563,9 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     // choice was made by the selection call, which saw the whole tree with its metrics as reference
     // points, and a single winner here would impose a scalar objective on the turn that writes code.
     bestSimulation: bestSimulation ? bestSimulation : bestSimulation,
+    parentDiagnostics: bestSimulation?.createdByAnalysisId
+      ? kb.getAnalysis(bestSimulation.createdByAnalysisId)?.diagnostics?.trim() || null
+      : null,
     relatedSimulations: related,
     crossDatasetSimulations: crossSimulations,
     deadEnds: dataset.deadEnds,

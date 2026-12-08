@@ -66,6 +66,9 @@ export interface AnalysisContext {
   language?: string;
   /** Current best active simulation for the dataset, if any. */
   bestSimulation: Simulation | null;
+  /** Stored physics diagnostics for `bestSimulation` from its creating Analysis record, so
+   *  call 3 overwriting `simulations.notes` with a narrative summary does not hide diagnostics. */
+  parentDiagnostics?: string | null;
   /** Other active simulations retrieved as related context. */
   relatedSimulations: Simulation[];
   /** Prior art from OTHER datasets, ranked by physics similarity. */

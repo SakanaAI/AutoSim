@@ -8,7 +8,9 @@ skill is one of the shapes below and is validated as part of a draft:
   * a split object (it has ``rule``), or a list of split objects, placed in ``split`` of a base draft;
   * a metric draft (it has ``functions``), placed in ``metrics`` with a stub metric file that defines
     the named functions;
-  * a goal (it has ``question``), placed in ``goal``.
+  * a goal (it has ``question``), placed in ``goal``;
+  * a rubric (it has ``components`` or ``cheatSignatures``), validated against the ``rubrics/<id>.json``
+    schema (``components``, ``cheatSignatures``, ``notes``).
 
 A block of any other shape fails the test, so a new kind of snippet gets a validation here first.
 """
@@ -76,8 +78,24 @@ def _validate(snippet, tmp_path: Path) -> None:
         parse_draft(_draft_with("metrics", snippet), str(tmp_path))
     elif isinstance(snippet, dict) and "question" in snippet:
         parse_draft(_draft_with("goal", snippet), str(tmp_path))
+    elif isinstance(snippet, dict) and ("components" in snippet or "cheatSignatures" in snippet):
+        _validate_rubric(snippet)
     else:
         raise AssertionError("unrecognized json block: add its validation to py/tests/test_skill_snippets.py")
+
+
+def _validate_rubric(snippet: dict) -> None:
+    allowed = {"components", "cheatSignatures", "notes"}
+    unknown = sorted(set(snippet) - allowed)
+    if unknown:
+        raise ScaffoldError(f"rubric takes only {sorted(allowed)}, got {unknown}")
+    for key in ("components", "cheatSignatures"):
+        if key in snippet:
+            val = snippet[key]
+            if not isinstance(val, list) or not all(isinstance(item, str) and item.strip() for item in val):
+                raise ScaffoldError(f"rubric.{key} must be a list of non-empty strings")
+    if "notes" in snippet and not isinstance(snippet["notes"], str):
+        raise ScaffoldError("rubric.notes must be a string")
 
 
 def test_skills_have_json_snippets():
@@ -100,3 +118,8 @@ def test_validation_refuses_the_old_split_key(tmp_path):
     """The check catches a snippet that names the split key of a group split `by` (the key is `key`)."""
     with pytest.raises(ScaffoldError, match="split takes only"):
         _validate({"rule": "group", "by": "<array>", "seed": 0, "fractions": {"val": 0.25, "test": 0.25}}, tmp_path)
+
+
+def test_validation_refuses_unknown_rubric_key(tmp_path):
+    with pytest.raises(ScaffoldError, match="rubric takes only"):
+        _validate({"components": ["mass conservation"], "extra": True}, tmp_path)

@@ -205,6 +205,8 @@ def test_problem_metrics_reach_the_objective_and_never_replace_framework_metrics
 
 def test_penalties_default_on_and_switch_off_by_problem_configuration(tmp_path, registry):
     harness = {"valRmse": 0.3, "valDynamicsPenalty": 0.9, "terminalDynamicsPenalty": 0.8,
+               "tempVarRatioMin": 0.15, "tempVarRatioMean": 0.25,
+               "tempVarRatioMinIcObs": 0.12, "tempVarRatioMaxIcObs": 0.4,
                "valVariancePenalty": 0.2, "terminalVariancePenalty": 0.1, "message": "val_rmse=0.3"}
     profile = profile_of(make_app(tmp_path), registry)
     resp = dict(harness)
@@ -218,6 +220,8 @@ def test_penalties_default_on_and_switch_off_by_problem_configuration(tmp_path, 
     resp = dict(harness)
     metric_hooks.apply_to_response(resp, {"objective": "rmse"}, profile, None, {})
     assert resp["valDynamicsPenalty"] is None and resp["terminalDynamicsPenalty"] is None
+    assert (resp["tempVarRatioMin"] is None and resp["tempVarRatioMean"] is None
+            and resp["tempVarRatioMinIcObs"] is None and resp["tempVarRatioMaxIcObs"] is None)
     assert resp["valVariancePenalty"] == 0.2 and resp["terminalVariancePenalty"] == 0.1
     assert resp["valRmse"] == 0.3
     assert "penalties off by problem configuration: dynamics" in resp["message"]

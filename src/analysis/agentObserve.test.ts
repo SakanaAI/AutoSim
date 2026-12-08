@@ -45,6 +45,10 @@ describe("agent-side observe commands", () => {
     expect(today).toContain("`autosim observe operator`");
     expect(hidden).not.toMatch(/autosim observe /);
     expect(hidden).toContain("`autosim observation ls");
+    expect(hidden).toContain("## The `proposal.json` contract");
+    expect(hidden).toContain("`parentSimulationIds`");
+    expect(hidden).toContain("`observationIds`");
+    expect(hidden).toContain("`expectedChanges`");
     expect(chapter(facts({ agentObserve: false }), "contract.md")).not.toContain("with `autosim observe operator`");
     expect(chapter(facts({ agentObserve: true }), "observation.md")).toBe(today);
   });

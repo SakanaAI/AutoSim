@@ -30,7 +30,7 @@ Before each `autosim run`, `autosim init` or `autosim iter`, show the user this 
 
 1. **Dataset:** id, what one trajectory is, fields with units, number of trajectories, grid or 0D, `dt`.
 2. **Splits:** the split rule, the input and horizon frames, the window counts per split, and whether a held-out test split exists (from the `autosim problem new --check` output).
-3. **Metrics:** validation RMSE against the persistence baseline (its value), each custom metric with its direction (`lower` or `higher`) and the threshold the user called good enough, the `objective` if any, and the goal criteria. On oscillating or cyclic data, say whether a metric beyond RMSE covers the oscillation (skill `autosim-prepare-data`, section 3).
+3. **Metrics:** validation RMSE against the persistence baseline (its value), each custom metric with its direction (`lower` or `higher`) and the threshold the user called good enough, the `objective` if any, and the goal criteria. Check `--solved-rmse` (default `1e-4`, absolute in raw data units): when persistence RMSE is small, propose `--solved-rmse 0` or a scaled value so the run does not stop early on a coarse fit. On noisy data, report whether `penalties.dynamics` is enabled or set to `false` in `metrics/<id>.json`. On oscillating or cyclic data, say whether a metric beyond RMSE covers the oscillation (skill `autosim-prepare-data`, section 3).
 4. **Agent:** harness, model and effort as `autosim doctor --agent` printed them.
 5. **Iterations and run folder:** the iteration count, the new `--kb` folder (outside the application repository), and whether the run continues an earlier one with `--previous-kb`.
 6. **Expected time and tokens:** iterations times the per-iteration figure. Measured figures: on real datasets with Claude Opus 5.5 at effort `high`, 10 to 15 minutes and 1.3 to 1.8 M tokens per iteration (about 90% cached input); `plankton-patches` with the same agent, 12 to 21 minutes and about 2.5 M tokens per iteration; small 1D problems at effort `xhigh`, about 0.85 M tokens per iteration. Ask the user to check their usage limit first (`/usage` in Claude Code, `/status` in Codex CLI).
@@ -67,11 +67,17 @@ Give the user the command to inspect rollouts, equations, metrics and code in th
 autosim viz ui runs/smoke
 ```
 
-Pause and ask whether to refine live application files (`descriptions/<id>.md`, `goals/<id>.json`, `rubrics/<id>.json`, `metrics/<id>.py` + `.json`, `references/`) before spending iterations on a full search. A flat or near-persistence prediction on oscillating data is a sign that RMSE alone ranks the versions: propose a metric for the oscillation.
+Pause and walk through five checks with the user before spending iterations on a full search:
+
+1. **Visual behavior vs data:** Inspect predicted and true trajectories side by side in `autosim viz ui`. Look for qualitative failures that scalar RMSE can hide, such as blurring, excessive damping, mean reversion, or static persistence (on oscillating data, a flat or near-persistence curve signals that RMSE alone ranks the versions).
+2. **Fitted parameters:** Read the fitted values in `runs/smoke/summary.md` and `runs/smoke/analysis-content/parameters.json`. Flag parameters that stayed stuck at their initial defaults, pinned on optimizer bounds, or fell outside published physical ranges; offer the `autosim-find-literature` skill to check ranges against primary sources.
+3. **Active vs dead terms:** Open the linked math-to-code panel in the viewer (**Code** tab) and check whether each described equation term is genuinely active in the rollout or effectively zeroed out, overridden, or bypassed.
+4. **Metric alignment:** Ask whether the top-ranked version is the one the scientist prefers. If a shortcut ranks first or a physically better rollout is penalized, update `metrics/<id>.py` and `metrics/<id>.json` (including `penalties.dynamics` on noisy data), `goals/<id>.json`, or `rubrics/<id>.json` before continuing.
+5. **Next refinement:** Agree on concrete edits to the live application files (`descriptions/<id>.md`, `goals/<id>.json`, `rubrics/<id>.json`, `metrics/<id>.py` + `.json`, `references/`) or have the user attach notes in the viewer with **Annotate** and paste them via **Copy notes for agent**.
 
 ## 5. Launch the full search
 
-Ask how many iterations (`N`) to run. Each iteration makes up to 3 agent calls (selection, modification, write-up). While the setup and the metrics are still changing, 2 or 3 iterations per run keep each cycle short; once the user has checked the setup and the metrics on a smoke run, a longer search (10 or more iterations) is fine. Show the launch summary again for the chosen `N` and wait for a yes.
+Ask how many iterations (`N`) to run. Each iteration makes up to 3 agent calls (selection, modification, write-up). While hypotheses, metrics, and state representations are still evolving, recommend short scientist-in-the-loop cycles of 2 to 5 iterations with viewer review and `--previous-kb` continuation between cycles. Reserve longer searches of 10 or more iterations for once the metrics, goal, and splits consistently reward the physical behavior the user wants. Show the launch summary again for the chosen `N` and wait for a yes.
 
 - To build on the versions of `runs/smoke`, continue it with `--previous-kb` and a new `--kb`, whether or not the application files changed since:
   ```sh

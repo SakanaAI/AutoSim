@@ -295,6 +295,54 @@ describe("runIteration", () => {
     expect(kb.getSimulation(a.simulationId)?.metrics.stability).toBe(50);
   });
 
+  it("propagates parentDiagnostics from the parent's Analysis record after call 3 overwrites notes", async () => {
+    const diagEval: EvalClient = {
+      async evaluate() {
+        return EvalResponse.parse({
+          ran: true, shapeOk: true, finite: true, valRmse: 0.1,
+          errorTrace: {
+            summary: "worst field: temp (rmse 0.1)",
+            localization: {}, spectral: {}, perField: {}, conservation: {}, stability: 1.0, worstStep0Rmse: null,
+          },
+        });
+      },
+    };
+    const seenParentDiagnostics: Array<string | null | undefined> = [];
+    const stub = new StubAnalysis();
+    const recordingMethod: AnalysisMethod = {
+      name: "recording",
+      async run(ctx) {
+        seenParentDiagnostics.push(ctx.parentDiagnostics);
+        return stub.run(ctx);
+      },
+    };
+    const summarizer = {
+      name: "stub-summary",
+      async summarize() {
+        return {
+          summary: "Narrative summary without a diagnostics marker.",
+          call: { prompt: "", provenance: {}, tokens: null, durationMs: 0, failure: null },
+        };
+      },
+    };
+    const loopDeps: LoopDeps = {
+      kb,
+      evalClient: diagEval,
+      method: recordingMethod,
+      selector: new StubSelection(),
+      summarizer,
+    };
+
+    const first = await runIteration(loopDeps, { datasetId: "d1", agent: "a", iteration: 0 });
+    expect(first.admitted).toBe(true);
+    expect(kb.getSimulation(first.simulationId)?.notes).toBe("Narrative summary without a diagnostics marker.");
+    expect(kb.getAnalysis(first.analysisId!)?.diagnostics).toBe("worst field: temp (rmse 0.1)");
+
+    const second = await runIteration(loopDeps, { datasetId: "d1", agent: "a", iteration: 1 });
+    expect(second.admitted).toBe(true);
+    expect(seenParentDiagnostics).toEqual([null, "worst field: temp (rmse 0.1)"]);
+  });
+
   it("multi-seed re-validation tags an admitted simulation confirmed", async () => {
     const log = await runIteration(deps(kb), {
       datasetId: "d1", agent: "a",

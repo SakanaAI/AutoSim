@@ -424,9 +424,11 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     for (const l of goalMetricLines(ctx.goal, m)) lines.push(l);
     for (const l of depthLines(m)) lines.push(l);
     // Physics-aware diagnostics (feedback on) — tell the agent WHAT is wrong.
-    if (ctx.bestSimulation.notes) {
-      const d = ctx.bestSimulation.notes.split("diagnostics:")[1];
-      if (d) lines.push(`diagnostics — ${d.trim()}`);
+    // Prefer diagnostics from the parent's creating Analysis record (`parentDiagnostics`), because
+    // call 3 replaces `simulations.notes` with a narrative summary without a `diagnostics:` suffix.
+    const parentDiag = ctx.parentDiagnostics?.trim() || ctx.bestSimulation.notes?.split("diagnostics:")[1]?.trim();
+    if (parentDiag) {
+      lines.push(`diagnostics — ${parentDiag}`);
     }
     // Vision feedback: the error-map Read is front-loaded as STEP 1 (top of the prompt) and targets
     // the agent's OWN LAST ATTEMPT — which may differ from this admitted parent — so it's not repeated here.

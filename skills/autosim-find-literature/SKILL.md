@@ -87,7 +87,7 @@ Name only these existing ways. Each edit is the user's decision and goes through
 | Finding | Where it goes | Skill or reference |
 |---|---|---|
 | Canonical model, scales, parameter ranges with units and source, limiting cases | the problem description: the `description` of `draft.json` before `autosim problem new`, or `descriptions/<id>.md` of an existing application | `autosim-prepare-data`, sections 3 and 5 |
-| Question, hypothesis, criteria | the `goal` of `draft.json`, or `goals/<id>.json`; prompts show at most 300 characters of `question`, 500 of `hypothesis`, and 4 `criteria` of 240 characters each | `autosim-prepare-data`, section 3; `docs/applications.md`, "Scientific goals" |
+| Question, hypothesis, criteria | the `goal` of `draft.json`, or `goals/<id>.json`; prompts show at most 600 characters of `question`, 1000 of `hypothesis`, and 12 `criteria` of 800 characters each | `autosim-prepare-data`, section 3; `docs/applications.md`, "Scientific goals" |
 | A physical component every version must contain, or a shortcut to avoid | `rubrics/<id>.json` (`components`, `cheatSignatures`, `notes`), shown unchanged to every generation call | `autosim-prepare-data`, section 5 |
 | Published reference code under a licence that allows use | `references/<id>.py` or `.jl`, or `references/manifest.json` with `source` (URL and commit) and `notes` | `docs/applications.md`, "Descriptions, rubrics, and references" |
 | Conservation law, bound, positivity, a known period or rate | a custom metric in `metrics/<id>.py` and `metrics/<id>.json`, named in the goal `criteria` to steer the search | `autosim-prepare-data`, section 3 |
