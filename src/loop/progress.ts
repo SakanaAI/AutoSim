@@ -27,7 +27,7 @@ import { versionLabel } from "../util/versionIds.js";
 /** The steps of a run that the progress output names. `controls` (the persistence and homogenizer
  *  references, scored once per dataset) and `test` (the held-out test of the reported version, at
  *  the end of a dataset) belong to a dataset; the other four to an iteration. */
-export type LoopPhase = "controls" | "selection" | "generation" | "evaluation" | "write-up" | "test";
+export type LoopPhase = "controls" | "selection" | "generation" | "evaluation" | "confirm" | "write-up" | "test";
 export type PhaseKey = LoopPhase | "preparing";
 
 /** A step starts or ends. `ms`, `failure` and `usage` are set on the end. */
@@ -57,6 +57,7 @@ export const PHASE_LABEL: Record<PhaseKey, string> = {
   selection: "selecting a parent",
   generation: "writing the candidate model",
   evaluation: "evaluating the simulation",
+  confirm: "confirming on a second seed",
   "write-up": "writing the analysis",
   test: "scoring the held-out test",
 };
@@ -67,7 +68,7 @@ const CALL_NAME: Partial<Record<PhaseKey, string>> = {
 };
 
 const AGENT_PHASES: ReadonlySet<PhaseKey> = new Set(["selection", "generation", "write-up"]);
-const EVAL_PHASES: ReadonlySet<PhaseKey> = new Set(["controls", "evaluation", "test"]);
+const EVAL_PHASES: ReadonlySet<PhaseKey> = new Set(["controls", "evaluation", "confirm", "test"]);
 
 export const HEARTBEAT_TTY_SECONDS = 30;
 export const HEARTBEAT_LOG_SECONDS = 120;

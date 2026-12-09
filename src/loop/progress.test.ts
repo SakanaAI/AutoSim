@@ -276,9 +276,10 @@ describe("the loop's step events", () => {
     expect(events).toEqual([
       "-/2 controls start", "-/2 controls end",
       "1/2 generation start", "1/2 generation end", "1/2 evaluation start", "1/2 evaluation end",
-      "1/2 write-up start", "1/2 write-up end",
+      "1/2 confirm start", "1/2 confirm end", "1/2 write-up start", "1/2 write-up end",
       "2/2 selection start", "2/2 selection end", "2/2 generation start", "2/2 generation end",
-      "2/2 evaluation start", "2/2 evaluation end", "2/2 write-up start", "2/2 write-up end",
+      "2/2 evaluation start", "2/2 evaluation end", "2/2 confirm start", "2/2 confirm end",
+      "2/2 write-up start", "2/2 write-up end",
       "-/2 test start", "-/2 test end",
     ]);
   });

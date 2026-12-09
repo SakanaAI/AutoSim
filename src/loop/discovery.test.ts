@@ -259,6 +259,54 @@ describe("runIteration", () => {
     expect(kb.parentsOf(log.simulationId)).toEqual([realParent]);
   });
 
+  it("falls back to proposal.json parentSimulationIds when # PARENT: header is omitted", async () => {
+    const first = await runIteration({ kb, evalClient: new StubEvalClient(), method: new StubAnalysis() }, {
+      datasetId: "d1", agent: "a", iteration: 0,
+    });
+    const second = await runIteration({ kb, evalClient: new StubEvalClient(), method: new StubAnalysis() }, {
+      datasetId: "d1", agent: "a", iteration: 1,
+    });
+    expect(first.admitted && second.admitted).toBe(true);
+    // Selection picks second, while candidate omits # PARENT: and declares first in proposal.json.
+    const proposalParentMethod: AnalysisMethod = {
+      name: "proposal-parent",
+      async run() {
+        return {
+          candidate: {
+            runCode: "def rollout(d, s, dt, n):\n    return d",
+            language: "python", tags: ["agent"], notes: "",
+            parentDeclarationWaived: { expected: "one" as const, received: 0 },
+            proposal: {
+              parentSimulationIds: [first.simulationId],
+              observationIds: ["obs-1"],
+              hypothesis: "Revising the earlier root fixes drift over longer horizons.",
+              change: "Adjust damping coefficient on root.",
+              expectedChanges: { valRmse: "decrease" as const },
+            },
+          },
+          comparedSimulationIds: [first.simulationId], findings: "f", parents: [],
+        };
+      },
+    };
+    const traces: TraceEvent[] = [];
+    const phases: string[] = [];
+    const log = await runIteration(
+      { kb, evalClient: new StubEvalClient(), method: proposalParentMethod, selector: new StubSelection() },
+      {
+        datasetId: "d1", agent: "a", iteration: 2, confirmSeeds: 1,
+        emitTrace: (e) => traces.push(e),
+        onPhase: (e) => phases.push(`${e.phase}:${e.state}`),
+      },
+    );
+    expect(log.admitted).toBe(true);
+    expect(traces[0]!.declaredParents).toEqual([first.simulationId]);
+    expect(traces[0]!.parentDeclarationWaived).toEqual({ expected: "one", received: 0 });
+    expect(typeof traces[0]!.timingMs.confirm).toBe("number");
+    expect(kb.parentsOf(log.simulationId)).toEqual([first.simulationId]);
+    expect(phases).toContain("confirm:start");
+    expect(phases).toContain("confirm:end");
+  });
+
   it("admits a passing candidate without fit() and harvests no calibration", async () => {
     const log = await runIteration(deps(kb), {
       datasetId: "d1", agent: "a",

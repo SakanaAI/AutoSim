@@ -9,13 +9,13 @@ import { state, on, version, bestId } from "./state.js";
 // the reference controls, the held-out test, the start of the run, the analysis content) belong to
 // a dataset or to the run and get no stepper.
 const PHASES = ["Selection", "Modification", "Evaluation", "Write-up"];
-const PHASE_INDEX = { selection: 0, generation: 1, evaluation: 2, "write-up": 3 };
+const PHASE_INDEX = { selection: 0, generation: 1, evaluation: 2, confirm: 2, "write-up": 3 };
 
 // Steps in plain words (phaseKey of status.json, and lastError.where.step).
 const STEP_LABEL = {
   preparing: "preparing the run", controls: "scoring the reference controls", selection: "selecting a parent",
-  generation: "writing the candidate model", evaluation: "evaluating the simulation", "write-up": "writing the analysis",
-  test: "scoring the held-out test", startup: "starting the run", content: "writing the analysis content",
+  generation: "writing the candidate model", evaluation: "evaluating the simulation", confirm: "confirming on a second seed",
+  "write-up": "writing the analysis", test: "scoring the held-out test", startup: "starting the run", content: "writing the analysis content",
 };
 export const stepLabel = (k) => STEP_LABEL[k] || k || "";
 

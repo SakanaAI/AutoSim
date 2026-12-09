@@ -18,6 +18,7 @@ one when it ends. The steps are:
 | selecting a parent | the agent reads the simulation tree and chooses the version to modify (skipped on a dataset's first iteration) | selection call |
 | writing the candidate model | the agent writes one new program from the parent | generation call |
 | evaluating the simulation | the evaluator runs the candidate on the validation windows and scores it | none |
+| confirming on a second seed | each admitted candidate is re-scored on a fresh validation seed | none |
 | writing the analysis | the agent writes what the attempt changed and what the evaluation showed | write-up call |
 | scoring the held-out test | the reported version is evaluated on the test split, at the end of each dataset | none |
 

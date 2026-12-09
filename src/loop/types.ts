@@ -434,7 +434,7 @@ export interface TraceEvent {
    *  in EITHER direction, which made every claim about vision feedback unfalsifiable. Observability
    *  only: never a metric, never read by the gate, selection, or any objective. */
   imageFeedback?: import("../analysis/imageFeedback.js").ImageFeedback;
-  timingMs: { agent: number; eval: number; selection?: number; summary?: number };
+  timingMs: { agent: number; eval: number; confirm?: number; selection?: number; summary?: number };
   /** Token usage parsed from the agent transcript (best-effort; kept in the trace line).
    *
    *  ⚠️ This is call 2's usage ONLY. An iteration makes up to THREE framework agent calls, and

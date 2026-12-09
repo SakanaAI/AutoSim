@@ -644,7 +644,13 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // only name a node of the tree offered this iteration, so a header copied verbatim with the parent's
   // code cannot jump a child back to an ancestor.
   const parsedParents = parseParentDeclarations(result.candidate.runCode);
-  const declaredParents = parsedParents.ids.map((id) => ({ id }));
+  // Fall back to proposal.json parentSimulationIds when `# PARENT:` is omitted in source so
+  // lineage and trace.jsonl keep the agent's declared parent while parentDeclarationWaived still
+  // records the source-header omission.
+  const proposalParents = (result.candidate.proposal?.parentSimulationIds ?? []).map((id) => ({ id }));
+  const declaredParents = parsedParents.ids.length > 0
+    ? parsedParents.ids.map((id) => ({ id }))
+    : proposalParents;
   let selectedParents: typeof result.parents = [];
   let lineageError: string | null = null;
   // The library seed is framework-written, so there is no agent proposal to be evidence-bearing.
@@ -1102,6 +1108,8 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // Set on the admit path once this candidate's metrics can be compared against its parent's; read
   // by the trace emit below, which runs after. Null on every rejection and on every root.
   let inertIncrement: InertIncrement | null = null;
+  // Set on the admit path when confirmSeeds > 0; read by emitTrace after confirmation completes.
+  let confirmMs: number | undefined;
 
   // The agent calls of this iteration that failed (no candidate, or an auxiliary call whose record
   // carries a failure): all are recorded in `trace.jsonl`; fatal failures (`generation`,
@@ -1360,6 +1368,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       imageFeedback: result.candidate.imageFeedback,
       timingMs: {
         agent: agentMs, eval: evalMs,
+        ...(confirmMs !== undefined ? { confirm: confirmMs } : {}),
         ...(runSelection ? { selection: selectionMs } : {}),
         ...(summaryCall ? { summary: summaryMs } : {}),
       },
@@ -1549,6 +1558,8 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // candidate on fresh sample seeds (val split only); it is `confirmed` if it still
   // admits on a majority.
   const confirmSeeds = p.confirmSeeds ?? 0;
+  const confirmT0 = confirmSeeds > 0 ? Date.now() : 0;
+  if (confirmSeeds > 0) p.onPhase?.({ phase: "confirm", state: "start" });
   // The confirm-seeds re-evals are INDEPENDENT (each a fresh subprocess with its own mkdtemp
   // scratch + env, keyed on `seed`), and both aggregations below — `confirmations` (a count) and
   // `seedVals` (mean/std) — are order-INVARIANT, so running them concurrently gives byte-identical
@@ -1595,6 +1606,10 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       }
     },
   );
+  if (confirmSeeds > 0) {
+    confirmMs = Date.now() - confirmT0;
+    p.onPhase?.({ phase: "confirm", state: "end", ms: confirmMs });
+  }
   const confirmations = seedResults.filter((r) => r.admitted).length;
   const seedVals: number[] = seedResults.map((r) => r.valRmse).filter((v): v is number => v !== null);
   const confirmed = confirmSeeds > 0 && confirmations >= Math.ceil(confirmSeeds / 2);
@@ -2572,6 +2587,10 @@ export async function runDiscovery(
           // auditable without knowing the schema default that produced the threshold.
           opts.onSolved?.(datasetId, verdict, { iteration: i + 1, of: run.iterations });
           break; // solved → next dataset; no rollover (counts stay capped at the spec)
+        }
+        if (verdict.criterion === "per-channel" && verdict.pooledValRmse !== null && verdict.pooledValRmse <= verdict.threshold && verdict.breaching.length > 0) {
+          const above = verdict.breaching.map((f) => `${f}=${verdict.perChannel[f]}`).join(", ");
+          verboseLog(`[solved] ${datasetId} continuing: pooledValRmse=${verdict.pooledValRmse} <= ${verdict.threshold}, channel(s) above threshold: ${above}\n`);
         }
       }
     }

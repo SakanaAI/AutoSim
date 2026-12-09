@@ -221,7 +221,7 @@ export class RunBundle {
   // summed from each trace event's timingMs. These are the two clocks the walltime profile tracks;
   // the untracked remainder (confirm-seeds / rescore / terminal passes + overhead) is derived in
   // finalize() as durationMs minus measured agent and selection-eval time.
-  private timing = { agentMs: 0, evalMs: 0, timedIters: 0 };
+  private timing = { agentMs: 0, evalMs: 0, confirmMs: 0, timedIters: 0 };
 
   constructor(private readonly kbPath: string, private readonly options: RunBundleOptions = {}) {
     this.dir = dirname(kbPath);
@@ -683,6 +683,7 @@ export class RunBundle {
       if (ev.timingMs) {
         this.timing.agentMs += ev.timingMs.agent ?? 0;
         this.timing.evalMs += ev.timingMs.eval ?? 0;
+        this.timing.confirmMs += ev.timingMs.confirm ?? 0;
         this.timing.timedIters += 1;
       }
 
@@ -765,6 +766,7 @@ export class RunBundle {
       const td = this.timing.timedIters;
       const agentSecondsTotal = this.timing.agentMs / 1000;
       const evalSecondsTotal = this.timing.evalMs / 1000;
+      const confirmSecondsTotal = this.timing.confirmMs / 1000;
       const durationSeconds = durationMs / 1000;
       const timing = {
         runStartIso: new Date(this.startMs).toISOString(),
@@ -775,9 +777,10 @@ export class RunBundle {
         avgAgentSeconds: td > 0 ? agentSecondsTotal / td : null,
         agentSecondsTotal,
         evalSecondsTotal,
+        confirmSecondsTotal,
         // Never negative — clamp the tiny case where finalize's own end-timestamp trails the last
         // trace's (sub-ms) so a rounding wobble can't emit a spurious −0.001.
-        untrackedSeconds: Math.max(0, durationSeconds - agentSecondsTotal - evalSecondsTotal),
+        untrackedSeconds: Math.max(0, durationSeconds - agentSecondsTotal - evalSecondsTotal - confirmSecondsTotal),
       };
       // Executing rate: fraction of candidates that actually ran (produced comparable
       // output). Surfaces empties/broken code that would otherwise masquerade as

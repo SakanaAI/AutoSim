@@ -99,12 +99,12 @@ describe("RunBundle — auditable run artifacts", () => {
     expect(Date.parse(t.runEndIso)).toBeGreaterThanOrEqual(Date.parse(t.runStartIso));
     expect(t.timedIterations).toBe(4); // every iteration contributed a timingMs
     for (const k of ["avgEvalSeconds", "avgAgentSeconds", "agentSecondsTotal", "evalSecondsTotal",
-                     "untrackedSeconds", "durationSeconds"] as const) {
+                     "confirmSecondsTotal", "untrackedSeconds", "durationSeconds"] as const) {
       expect(typeof t[k]).toBe("number");
       expect(t[k]).toBeGreaterThanOrEqual(0); // never negative (untracked is clamped)
     }
-    // The decomposition is complete: agent + eval + untracked == duration (untracked is the remainder).
-    expect(t.agentSecondsTotal + t.evalSecondsTotal + t.untrackedSeconds).toBeCloseTo(t.durationSeconds, 6);
+    // The decomposition is complete: agent + eval + confirm + untracked == duration.
+    expect(t.agentSecondsTotal + t.evalSecondsTotal + t.confirmSecondsTotal + t.untrackedSeconds).toBeCloseTo(t.durationSeconds, 6);
     // avgEvalSeconds is the per-candidate MEAN of the selection eval (total / timed iterations).
     expect(t.avgEvalSeconds).toBeCloseTo(t.evalSecondsTotal / t.timedIterations, 9);
   });
