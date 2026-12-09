@@ -3,7 +3,7 @@
 # One-time setup on npmjs.com (package Settings -> Trusted Publisher -> GitHub Actions):
 #   Organization/User: SakanaAI
 #   Repository: AutoSim
-#   Workflow filename: release.yml
+#   Workflow filename: release.yaml
 name: release
 
 on:
@@ -41,4 +41,4 @@ jobs:
           npm run build
           npx vitest run src/cli/commands/skills.test.ts src/cli/commands/doctor.test.ts src/loop/codeProvenance.test.ts
       - name: Publish to npm with provenance
-        run: npm publish --provenance --access public --loglevel verbose
+        run: npm publish --provenance --access public
