@@ -41,4 +41,4 @@ jobs:
           npm run build
           npx vitest run src/cli/commands/skills.test.ts src/cli/commands/doctor.test.ts src/loop/codeProvenance.test.ts
       - name: Publish to npm with provenance
-        run: npm publish --provenance --access public
+        run: npm publish --provenance --access public --loglevel verbose
