@@ -80,7 +80,7 @@ For a guided setup, run `autosim skills install` in a terminal and choose your a
 
 > Help me model the trajectories in ./my_data. Ask me about the physical question, propose a train/validation/test split and a metric, and show me the setup before launching a one-iteration search.
 
-The bundled skills cover installation, data preparation, search, and literature. You can also install them as a desktop plugin directly from this repository (`/plugin install autosim --marketplace SakanaAI/AutoSim` for Claude Code / Claude Desktop, or `codex plugin marketplace add SakanaAI/AutoSim --ref main && codex plugin add autosim@sakana-autosim` for Codex; see [desktop plugin install](docs/install.md#or-install-as-a-desktop-plugin-claude-desktop-and-codex)), or [prepare an application from the shell](docs/applications.md).
+The bundled skills cover installation, data preparation, search, and literature. You can also [prepare an application from the shell](docs/applications.md).
 
 ## Inspecting results
 
