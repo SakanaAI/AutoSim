@@ -109,7 +109,7 @@ Read the final `[error]` and `fix:` lines. For authentication, quota, or repeate
 
 ## Coding agents
 
-AutoSim supports Claude Code (`claude`), Codex CLI (`codex`), Gemini CLI (`gemini`), OpenCode (`opencode`), Pi (`pi`), Cursor CLI (`cursor`, installed as `agent`), and Antigravity (`antigravity`, installed as `agy`). Use `--agent` to choose a harness, optionally with a model and reasoning effort accepted by that harness. The [coding agent guide](docs/coding-agents.md) covers authentication, local models, custom adapters, and usage costs.
+AutoSim supports Claude Code (`claude`), Codex CLI (`codex`), Gemini CLI (`gemini`), OpenCode (`opencode`), Pi (`pi`), Cursor CLI (`cursor`, installed as `agent`), and Antigravity (`antigravity`, installed as `agy`). Use `--agent` to choose a harness, optionally with a model and reasoning effort accepted by that harness. One iteration makes up to 3 agent calls. Measured per iteration: about 0.7 to 0.9 M tokens with Codex CLI and `gpt-6.2-astra`, 1.2 to 1.8 M with `gpt-6.2-sol`, and 1.3 to 1.8 M with Claude Opus 5.5 at effort `high`, most of it cached input. With Codex, the reasoning effort changed these counts little. Start with a cheaper model at effort `low` and move to a stronger model or a higher effort when the search stops improving. The [coding agent guide](docs/coding-agents.md) covers authentication, local models, custom adapters, and usage costs.
 
 ## Safety
 
