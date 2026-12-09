@@ -1,0 +1,10 @@
+{
+  "turbulent_radiative_layer_2D": [
+    {
+      "file": "athena_kh_cpp.txt",
+      "tags": ["generator", "reference"],
+      "source": "github.com/PrincetonUniversity/athena @ src/pgen/kh.cpp (Athena++)",
+      "notes": "Closest published Athena++ pgen (KH mixing layer); TRL adds radiative cooling that is strongest in the mixed gas, while the hot and cold phases are in thermal equilibrium (see the dataset description)."
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+# Extra `solvers`: scientific libraries that candidate programs may use. The agent prompt lists the
+# ones that import in the environment (`python -m autosim_eval libraries`).
+sympy>=1.12
+findiff>=0.10
+xarray>=2023.1
+py-pde>=0.33
+pysindy>=1.7
+optuna>=3.5

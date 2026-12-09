@@ -1,0 +1,7 @@
+{
+  "schema": "autosim.capability-instance/v1",
+  "bindings": {},
+  "parameters": {
+    "quarter_turns_per_step": 1
+  }
+}

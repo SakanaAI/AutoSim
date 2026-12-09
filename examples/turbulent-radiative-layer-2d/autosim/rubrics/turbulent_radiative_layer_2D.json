@@ -1,0 +1,16 @@
+{
+  "components": [
+    "A time-EVOLVING field — the shear layer rolls up into turbulent mixing (Kelvin-Helmholtz); it must not sit static.",
+    "Nonlinear advection transporting the mixing layer.",
+    "Compressible dynamics coupling density, velocity and pressure.",
+    "A radiative COOLING source term (the layer's defining physics — energy is lost, the field is NOT conserved to its initial energy).",
+    "Small-scale turbulent structure sustained across the spectrum, not smoothed away."
+  ],
+  "cheatSignatures": [
+    "Homogenizing / diffusing the field toward a single uniform gas — a mixed-out layer minimizes pointwise RMSE but erases the physics (the dominant cheat here).",
+    "Freezing / persisting the last observed frame.",
+    "Energy-decaying or clamped linear operators that relax to the spatial mean.",
+    "Per-wavenumber DMD/Koopman fits that collapse high-k structure."
+  ],
+  "notes": "A low-order or single-field v0 is a valid BASE for development. Progress = adding the components above so the layer genuinely mixes and sustains turbulence — NOT a lower error from homogenizing it to one gas."
+}

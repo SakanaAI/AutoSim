@@ -1,0 +1,21 @@
+{
+  "name": "autosim",
+  "displayName": "AutoSim",
+  "version": "0.1.0",
+  "description": "Discover executable Python or Julia simulation models from scientific trajectory data with AutoSim.",
+  "author": {
+    "name": "Sakana AI",
+    "url": "https://sakana.ai"
+  },
+  "homepage": "https://github.com/SakanaAI/AutoSim",
+  "repository": "https://github.com/SakanaAI/AutoSim",
+  "license": "Apache-2.0",
+  "icon": "./docs/assets/icon.png",
+  "keywords": [
+    "autosim",
+    "science",
+    "simulation",
+    "modeling",
+    "physics"
+  ]
+}

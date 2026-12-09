@@ -1,0 +1,64 @@
+# Julia candidates on Linux: the install smoke with bubblewrap working and the `julia` extra of
+# `autosim setup`, ending with one Julia program scored by the evaluator. A cold run takes about
+# 22 minutes (nearly all Julia precompilation), so it runs only when the files of the Julia setup
+# change, and by hand (workflow_dispatch). The Julia depot is cached by the package list.
+name: julia
+
+on:
+  push:
+    branches: [main, public]
+    paths:
+      - py/julia-packages.json
+      - py/requirements-julia.txt
+      - src/cli/commands/setup.ts
+      - py/autosim_eval/**
+      - .github/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: julia-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AUTOSIM_AGENT_SANDBOX: none
+  npm_config_fund: "false"
+  npm_config_audit: "false"
+
+jobs:
+  julia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: python -m pip install --disable-pip-version-check uv
+      # Julia candidates run only under bubblewrap. Ubuntu 24.04 restricts unprivileged user
+      # namespaces through AppArmor; the runner allows them for this job.
+      - name: bubblewrap
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / --unshare-net true
+      # The smoke keeps the Julia depot in <work dir>/julia-depot; restored, it saves the package
+      # installation and most of the precompilation (about 20 minutes on a cold runner).
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/smoke/julia-depot
+          key: julia-depot-${{ runner.os }}-${{ hashFiles('py/julia-packages.json', 'py/requirements-julia.txt') }}
+      - name: npm ci
+        run: npm ci
+      - name: Install smoke with Julia
+        env:
+          SMOKE_JULIA: "1"
+        run: .github/scripts/pack-install-smoke.sh "$RUNNER_TEMP/smoke"

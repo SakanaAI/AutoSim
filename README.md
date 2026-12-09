@@ -1,0 +1,152 @@
+<p align="center">
+  <img src="docs/assets/banner-light.png#gh-light-mode-only" alt="AutoSim" width="460">
+  <img src="docs/assets/banner-dark.png#gh-dark-mode-only" alt="AutoSim" width="460">
+</p>
+
+<p align="center">
+  <a href="https://arxiv.org/abs/2612.11280"><img src="https://img.shields.io/badge/arXiv-2612.11280-b31b1b.svg" alt="arXiv"></a>
+  <a href="https://arxiv.org/pdf/2612.11280"><img src="https://img.shields.io/badge/Paper-PDF-red.svg" alt="Paper PDF"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
+</p>
+
+# Agents that write simulators from data
+
+Give AutoSim trajectories of a physical system and a question about its dynamics. Your coding agent writes a simulation program and revises it using feedback from AutoSim’s evaluator. The result is source code you can read, run, and edit, alongside the predictions and scores for each version.
+
+[Interactive blog](https://pub.sakana.ai/autosim/) · [Quickstart](#getting-started) · [Contributing](#contributing) · [Citation](#citation)
+
+![Observed and simulated trajectories side by side, followed by the search history and the Gray–Scott equations paired with their Python implementation.](docs/assets/autosim-overview.gif)
+
+## How it works
+
+We call this **programmatic regression**. AutoSim searches over complete programs, so the agent can revise the equations, boundary conditions, numerical method, and fitted parameters together. In the paper, AutoSim achieved the lowest median error at the final prediction step on 9 of 20 physical datasets among the eight methods compared, counting ties.
+
+1. **Propose a simulator.** The agent writes a `rollout` function that predicts how the system evolves from an initial observation. It can also write a `fit` function to estimate parameters from the training trajectories.
+2. **Evaluate its predictions.** AutoSim compares the simulated trajectories with validation data and scores them against a simple baseline that repeats the last observed frame.
+3. **Revise and inspect.** The agent records what changed and can build on an earlier version. AutoSim saves the programs, scores, and analyses in a local SQLite knowledge base. At the end of the search, the evaluator tests the selected version on a separate test split.
+
+## Install
+
+Use macOS or Linux with Git, Node.js 22.13 or newer (including npm), and either [uv](https://docs.astral.sh/uv/) or Python 3.10–3.14. On Linux, install `bubblewrap` (`bwrap`). The local evaluation check below runs without a model account. To search for new programs, you’ll also need an authenticated [coding agent](#coding-agents).
+
+From a working directory outside an existing repository, build and install the CLI:
+
+```sh
+git clone https://github.com/SakanaAI/AutoSim.git
+cd AutoSim
+npm ci
+npm pack
+npm install -g ./autosim-*.tgz
+autosim --version
+autosim setup
+autosim doctor
+cd ..
+```
+
+`autosim setup` creates the Python environment for the evaluator. If a check fails, `autosim doctor` prints a `fix:` line. See the [installation guide](docs/install.md) for install locations, npm permissions, optional scientific libraries, and Julia support.
+
+## Getting started
+
+### Check the evaluator on a damped wave
+
+From the directory beside your AutoSim clone, create a separate project. The example generates a small synthetic dataset locally and runs without a model account.
+
+```sh
+autosim example copy first-run --stage
+cd first-run
+autosim evaluate --app autosim --datasets damped_wave --program autosim/tools/reference_damped_wave.py
+```
+
+Look for `"scored": true` and `evaluation.valRmse` near `1.6e-8` in the JSON output. That is the error of the supplied reference simulator, confirming that the local setup works.
+
+### Search with your coding agent
+
+Stay in `first-run`. The example below uses Claude Code. Replace `claude` in both commands with your authenticated agent. The first command makes one short provider call to verify login. The search uses your agent’s model and quota.
+
+**Before running a live agent**, choose an environment appropriate for your data. AutoSim invokes agents with approval prompts disabled. On macOS the agent has your account’s file permissions. Linux with working `bubblewrap` isolates the application and its declared data roots. See [sandbox scope and limitations](docs/sandbox.md).
+
+```sh
+autosim doctor --agent claude
+autosim run --app autosim --datasets damped_wave --agent claude --iterations 2 --kb ../runs/first/kb.sqlite
+autosim viz ui ../runs/first
+```
+
+Two iterations are enough to inspect the workflow. Open the local URL printed by `autosim viz ui` to compare predictions with the data and inspect each program (press Ctrl-C to stop the viewer). Read `../runs/first/summary.md` for the selected program, validation metrics, and held-out test status. Use a fresh directory for each run.
+
+### Bring your own data
+
+Start in a dedicated project folder with your trajectories. Describe what the fields measure, their units and sampling interval, what the simulator will know at prediction time, and which physical behavior matters to you. Reserve independent trajectories for validation and testing.
+
+For a guided setup, run `autosim skills install` in a terminal and choose your agent and installation scope. Then open the project folder in your agent and ask:
+
+> Help me model the trajectories in ./my_data. Ask me about the physical question, propose a train/validation/test split and a metric, and show me the setup before launching a one-iteration search.
+
+The bundled skills cover installation, data preparation, search, and literature. You can also [install them as a desktop plugin](docs/install.md#or-install-as-a-desktop-plugin-claude-desktop-and-codex) or [prepare an application from the shell](docs/applications.md).
+
+## Inspecting results
+
+The viewer follows a running search or opens a finished one. Select a version to compare rollout, residual, metrics, and code. Math-to-code mappings, when available, connect terms in a model with their implementation. From `first-run`, inspect the run from the terminal with:
+
+```sh
+autosim simulation best --dataset damped_wave --kb ../runs/first
+```
+
+To see how a simulator evolved, compare a version with its parent. The [viewer guide](docs/viewer.md) covers plots and annotations. The [run bundle reference](docs/run-bundle.md) describes the saved programs, scores, and test status.
+
+## Metrics and views
+
+Validation RMSE measures prediction error. Decide what else matters for your system. For an oscillating signal, a flat prediction can score well on RMSE while missing every oscillation. Comparing the predicted period and amplitude can reveal that failure.
+
+Define a [custom metric](docs/applications.md#custom-metrics-and-penalties) in `metrics/` and name it in your goal criteria to steer the agent. The [selection objective](docs/applications.md#selection-objective) chooses which version AutoSim reports. Add a [view](docs/views.md) to compare a spectrum, phase portrait, or other domain-specific plot across versions.
+
+## The insight loop
+
+After a short search, inspect a failed prediction, revise the goal or metrics, and continue from the saved versions using `--previous-kb` and a fresh `--kb`. If you change the underlying data, split, or fields, start a new run. See [continuing a run](docs/run-options.md#continuing-a-run).
+
+## When a run stops on an error
+
+Read the final `[error]` and `fix:` lines. For authentication, quota, or repeated agent failures, AutoSim prints the command to run after you fix the cause. A candidate that fails an evaluation is recorded as a search outcome. See [exit codes](docs/steps.md#exit-codes), [run progress](docs/run-status.md), and [continuation rules](docs/run-options.md#continuing-a-run).
+
+## Coding agents
+
+AutoSim supports Claude Code (`claude`), Codex CLI (`codex`), Gemini CLI (`gemini`), OpenCode (`opencode`), Pi (`pi`), Cursor CLI (`cursor`, installed as `agent`), and Antigravity (`antigravity`, installed as `agy`). Use `--agent` to choose a harness, optionally with a model and reasoning effort accepted by that harness. The [coding agent guide](docs/coding-agents.md) covers authentication, local models, custom adapters, and usage costs.
+
+## Safety
+
+On Linux with working `bubblewrap`, candidates run with a read-only filesystem, no network, and hidden application and data directories. The coding agent keeps provider network access and can access files outside the hidden directories. On macOS, Python candidates use a weaker in-process guard, and Julia candidates require Linux with `bubblewrap`. See the [sandbox guide](docs/sandbox.md) before running searches on sensitive data.
+
+## Contributing
+
+Bug reports, clearer examples, domain-specific metrics, and code contributions are welcome.
+
+- **Report a problem.** [Open an issue](https://github.com/SakanaAI/AutoSim/issues) with your AutoSim version, operating system, exact command, expected result, and the error you saw. A small synthetic example is ideal for reproducing a data or evaluator issue.
+- **Propose a change.** Fork the repository, create a branch from `main`, and keep the change focused. For a new scientific example, describe the data source and license, the train/validation/test split, and how to interpret the baseline.
+- **Check your change.** From your checkout, run `npm ci`, `npm run build`, and `npm run typecheck`. For changes to the evaluator or search loop, set up the test dependencies and run the relevant suites using the [developer guide](CLAUDE.md#commands).
+- **Open a pull request** against `main`. Explain what changed, how you verified it, and link any related issue. Include a before-and-after example for changes to evaluator output or the viewer.
+
+## Citation
+
+If you use AutoSim or build on this work, please cite the preprint *Programmatic Discovery of Physical Dynamics*:
+
+```bibtex
+@misc{wilson2026programmaticdiscoveryphysicaldynamics,
+      title={Programmatic Discovery of Physical Dynamics}, 
+      author={Dennis G. Wilson and Robert Tjarko Lange and Aravinth Kulanthaivelu and Stefania Druga},
+      year={2026},
+      eprint={2612.11280},
+      archivePrefix={arXiv},
+      primaryClass={cs.AI},
+      url={https://arxiv.org/abs/2612.11280}, 
+}
+```
+
+## Documentation
+
+- [Install and first run](docs/install.md), [applications and datasets](docs/applications.md), [glossary](docs/glossary.md)
+- [Run options](docs/run-options.md), [running in steps](docs/steps.md), [run bundle](docs/run-bundle.md)
+- [Analysis and math-to-code mappings](docs/analysis-content.md), [exploration measures](docs/exploration-measures.md), [viewer data format](docs/protocols/viewer-data.md)
+- [System design](docs/design.md), [agent prompts](docs/prompts.md), [developer guide](CLAUDE.md)
+
+## License
+
+AutoSim is distributed under the [Apache License 2.0](LICENSE).

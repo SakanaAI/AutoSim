@@ -1,0 +1,67 @@
+{
+  "schema": "autosim.simulator-capability/v1",
+  "id": "rotation-python",
+  "runtime": {
+    "language": "python",
+    "entrypoint": "source/simulation.py",
+    "rollout": "rollout",
+    "fit": null,
+    "configure": "configure",
+    "projectLockSha256": null
+  },
+  "ports": {
+    "inputs": [
+      {
+        "name": "initial_window",
+        "kind": "dense_tensor",
+        "axes": ["time", "y", "x", "field"],
+        "dtype": "float64",
+        "suppliedBy": "framework",
+        "causal": true,
+        "semantic": "observed state history",
+        "units": ""
+      },
+      {
+        "name": "scalars",
+        "kind": "dense_tensor",
+        "axes": ["parameter"],
+        "dtype": "float64",
+        "suppliedBy": "framework",
+        "causal": true,
+        "semantic": "trajectory parameters",
+        "units": ""
+      }
+    ],
+    "outputs": [
+      {
+        "name": "trajectory",
+        "kind": "dense_tensor",
+        "axes": ["time", "y", "x", "field"],
+        "dtype": "float64",
+        "suppliedBy": "framework",
+        "causal": true,
+        "semantic": "forecast state",
+        "units": ""
+      }
+    ]
+  },
+  "parameters": {
+    "quarter_turns_per_step": {
+      "type": "integer",
+      "minimum": -3,
+      "maximum": 3,
+      "default": 1,
+      "mutableBy": "agent"
+    }
+  },
+  "sourceFiles": ["source/simulation.py"],
+  "resources": {
+    "maxWallSeconds": 60,
+    "maxCpuSeconds": 60
+  },
+  "provenance": {
+    "origin": "manual_bootstrap",
+    "source": "hermetic non-CFD protocol fixture",
+    "parentCapabilityHash": null
+  }
+}

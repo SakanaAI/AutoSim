@@ -1,0 +1,57 @@
+{
+ "schema": "autosim.analysis-content-provenance/v1",
+ "generatedBy": "agent",
+ "harness": "autosim analysis-content",
+ "model": "fake-ok",
+ "date": "2026-11-15T12:00+09:00",
+ "run": "wave-run",
+ "mappedVersions": [
+  "wave-v1",
+  "wave-v2"
+ ],
+ "trackedVersions": [
+  "wave-v1",
+  "wave-v2"
+ ],
+ "sourceSha256": {
+  "wave-v1": "90a443c865cd33723c4bb9498f4caddbc07fe0ded90de4d500af8cfe0d5dc65e",
+  "wave-v2": "e24d7cef1cb78f7fa70921154c2f582892555f651491b52a34042ed77d21ab70"
+ },
+ "versions": {
+  "wave-v1": {
+   "generatedBy": "agent",
+   "model": "fake-ok",
+   "date": "2026-11-15T12:00+09:00"
+  },
+  "wave-v2": {
+   "generatedBy": "agent",
+   "model": "fake-ok",
+   "date": "2026-11-15T12:00+09:00"
+  }
+ },
+ "method": "During a run, the write-up call of each admitted attempt writes the version's mapping as a section of its reply, and the run makes no separate call; `autosim analyze` makes one agent call per admitted version that has no valid mapping. Both are given the version's numbered source, the problem statement, its parent's mapping, its recorded change text and its fit record; the reply gives the entries and the significant parameters. Fitted values in parameters.json come from the run's fit record (`parameters()` output, else a number of the recorded fit text); a fitted parameter without a recorded value carries valueKind initial.",
+ "checks": "Before writing: the reply parses as JSON; it has 1 to 14 entries; every entry has a term, a category of the documented list, an equation without $ delimiters of at most 600 characters whose \\text{...} groups hold at most 4 words, a description and 1 to 4 line ranges inside the version's source; term names are unique; sourceSha256 is the SHA-256 of the source given to the call. A failed check of a separate call triggers one repair round; a second failure, or a failed mapping section of a write-up reply, is recorded in calls.jsonl and nothing is written.",
+ "discoveries": {
+  "file": "discoveries.md",
+  "generatedBy": "agent",
+  "model": "fake-ok",
+  "date": "2026-11-15T12:00+09:00",
+  "words": 71,
+  "inputs": [
+   "wave-v1",
+   "wave-v2",
+   "kb.sqlite (simulations, lineage, analyses, datasets)",
+   "trace.jsonl (proposal, decision, eval message)",
+   "analysis-content/mappings"
+  ],
+  "checks": "No heading, table or code block; 1 to 2 opening sentences, then 1 to 10 list lines and nothing after them; each list line has a mechanism in bold and joins no two version changes with a semicolon; no score change (two numbers joined by an arrow, or two decimals joined by \"to\") and no number next to a score name; 15 to 250 words; names the best version and no version the run does not have. Other numbers are not checked automatically."
+ },
+ "plainSummary": {
+  "file": "plain-summary.md",
+  "generatedBy": "agent",
+  "model": "fake-ok",
+  "date": "2026-11-15T12:00+09:00",
+  "words": 47,
+  "checks": "At most 2 sentences in one paragraph, no heading, list or table, no digit (so no number and no version name), none of the characters $ \\ ` ^ _ { } = * # |, and 15 to 65 words. Written from the same reply as the discoveries text."
+ }
+}

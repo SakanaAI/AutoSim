@@ -1,0 +1,2 @@
+# Extra `media`: MP4 output in `autosim viz animate` and custom views (without it, GIF).
+imageio-ffmpeg>=0.4.9

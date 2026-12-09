@@ -1,0 +1,156 @@
+# Continuous integration of AutoSim.
+#
+# test (Ubuntu): npm ci and the build, typecheck, the Python environment of `autosim setup` with the
+#   `test` extra, the vitest suite, the install smoke (npm pack, a global install into a fresh
+#   prefix, setup, doctor, problem new and a two-iteration run with a scripted agent on an
+#   application directory outside the package: .github/scripts/pack-install-smoke.sh), and the
+#   Python suite.
+# install (macOS): the install smoke only, on pushes; macOS minutes cost more than Linux minutes.
+# sandbox (Ubuntu): bubblewrap working, the agent sandbox on: the tests that run only under
+#   bubblewrap, and the install smoke, whose scripted agent and candidate programs then run in the
+#   agent sandbox and the evaluator sandbox.
+# The Julia job is in julia.yml: it runs only when the files of the Julia setup change.
+#
+# No step calls a model provider: the run of the smoke uses a scripted agent.
+name: ci
+
+on:
+  push:
+    branches: [main, public]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Pushes queue (one running, the newest pending), so every pushed state of a busy branch gets a
+# result; a pull request cancels its superseded run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Bubblewrap is not installed on the runners: the agent runs without the dataset-hiding sandbox,
+  # as on macOS, and the evaluator uses its in-process guard.
+  AUTOSIM_AGENT_SANDBOX: none
+  npm_config_fund: "false"
+  npm_config_audit: "false"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: python -m pip install --disable-pip-version-check uv
+      - name: npm ci and build
+        run: npm ci && npm run build
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Python environment (core, media and test)
+        id: python
+        run: |
+          venv="$RUNNER_TEMP/autosim-python"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/config"
+          node dist/cli/index.js setup --venv "$venv" --python "$(command -v python3.12)"
+          # PyTorch (an oracle of the Python suite) from the CPU index: the default Linux wheel
+          # pulls the CUDA libraries.
+          uv pip install --python "$venv/bin/python" --index-url https://download.pytorch.org/whl/cpu torch
+          node dist/cli/index.js setup --venv "$venv" --python "$(command -v python3.12)" --extras media,test
+          echo "AUTOSIM_EVAL_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
+          echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" >> "$GITHUB_ENV"
+      - name: Doctor
+        run: node dist/cli/index.js doctor
+      # The first evaluations of a fresh runner start Python with cold caches; 5 s (the vitest default)
+      # is too short for them.
+      - name: vitest
+        run: npx vitest run --testTimeout=30000
+      # The smoke and the Python suite also run after a vitest failure, so one run reports all three.
+      - name: Install smoke outside the checkout
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        run: |
+          unset AUTOSIM_EVAL_PYTHON XDG_CONFIG_HOME
+          .github/scripts/pack-install-smoke.sh "$RUNNER_TEMP/smoke"
+      - name: Python suite
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        working-directory: py
+        run: '"$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests autosim_render/tests tests -q'
+
+  install:
+    if: github.event_name == 'push'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: npm ci
+        run: npm ci
+      - name: Install smoke outside the checkout (pip installer)
+        env:
+          SMOKE_SETUP_ARGS: --installer pip
+        run: .github/scripts/pack-install-smoke.sh "$RUNNER_TEMP/smoke"
+
+  sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AUTOSIM_AGENT_SANDBOX: "on"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: python -m pip install --disable-pip-version-check uv
+      # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor; the runner allows them
+      # for this job.
+      - name: bubblewrap
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / --unshare-net true
+      - name: npm ci and build
+        run: npm ci && npm run build
+      - name: Python environment (core, media and test)
+        run: |
+          venv="$RUNNER_TEMP/autosim-python"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/config"
+          node dist/cli/index.js setup --venv "$venv" --python "$(command -v python3.12)"
+          uv pip install --python "$venv/bin/python" --index-url https://download.pytorch.org/whl/cpu torch
+          node dist/cli/index.js setup --venv "$venv" --python "$(command -v python3.12)" --extras media,test
+          echo "AUTOSIM_EVAL_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
+          echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" >> "$GITHUB_ENV"
+      - name: Doctor reports bubblewrap
+        run: node dist/cli/index.js doctor | tee "$RUNNER_TEMP/doctor.txt" && grep -q '^pass  sandbox' "$RUNNER_TEMP/doctor.txt"
+      - name: Tests that run under bubblewrap
+        run: >-
+          npx vitest run --testTimeout=30000 src/analysis/agentSandbox.test.ts src/analysis/isolationMounts.test.ts
+          src/analysis/agent.test.ts src/analysis/agentKbView.test.ts src/analysis/agentObserve.test.ts
+          src/analysis/auxCall.test.ts src/goal/goal.test.ts src/goal/run.test.ts src/loop/metricWorkerFailure.test.ts
+      - name: Python sandbox tests
+        if: ${{ !cancelled() }}
+        working-directory: py
+        run: '"$AUTOSIM_EVAL_PYTHON" -m pytest autosim_eval/tests/test_sandbox.py tests/test_metric_sandbox.py -q'
+      - name: Install smoke with both sandboxes
+        if: ${{ !cancelled() }}
+        run: |
+          unset AUTOSIM_EVAL_PYTHON XDG_CONFIG_HOME
+          .github/scripts/pack-install-smoke.sh "$RUNNER_TEMP/smoke"

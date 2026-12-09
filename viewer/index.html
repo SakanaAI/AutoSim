@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AutoSim viewer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="vendor/katex/katex.min.js"></script>
+</head>
+<body>
+  <header class="masthead" id="masthead">
+    <div class="mast-top">
+      <span class="wordmark">AutoSim</span><span class="crumb">/</span><select id="run-select" class="run-select" aria-label="Run" title="Open another run"></select>
+      <div class="mast-right">
+        <button class="tour-btn" id="tour-btn" aria-label="Walkthrough" title="Show the walkthrough of the page again">?</button>
+        <button class="annotate-btn" id="annotate-btn" title="Attach notes to parts of the page, then copy them for your coding agent">Annotate <span id="annot-count">(0)</span></button>
+        <button class="status-pill" id="status-pill" aria-haspopup="dialog" title="Run status, progress, logs and run information"></button>
+      </div>
+    </div>
+    <h1 id="run-title" data-annot="header:title">Loading the run data…</h1>
+    <p class="run-summary" id="run-summary" data-annot="header:summary"></p>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <section class="left" id="left">
+      <div class="left-head">
+        <nav class="tabs" id="left-tabs" role="tablist">
+          <button role="tab" data-tab="tree" class="active">Tree</button>
+          <button role="tab" data-tab="graph">Graph</button>
+        </nav>
+        <span class="q" data-glossary title="Terms used on this page">?</span>
+        <button class="panel-toggle" id="left-collapse" aria-label="Minimize Model versions" title="Minimize Model versions (the results take the full width)">&#x2039;&#x2039;</button>
+      </div>
+      <div class="left-hint" id="left-hint">Click to inspect<span id="hint-compare"> · Shift+click or <b>+</b> to compare</span></div>
+      <div class="left-toolbar" id="left-toolbar">
+        <span class="tb-group" id="tree-tools">
+          <button class="tb" data-act="fit" title="Fit the whole tree in the panel">Fit</button>
+          <button class="tb" data-act="zoom-in" title="Zoom in">+</button>
+          <button class="tb" data-act="zoom-out" title="Zoom out">&minus;</button>
+          <button class="tb" data-act="best" title="Center on the best version">Best</button>
+          <label class="tb-check" id="rejected-toggle-wrap"><input type="checkbox" id="rejected-toggle" checked> Show rejected (<span id="rejected-count">0</span>)</label>
+        </span>
+        <span class="tb-group" id="graph-tools" hidden>
+          <label class="tb-check"><input type="checkbox" id="graph-log"> Log scale</label>
+          <span class="tb-metric" id="graph-metric-label"></span>
+        </span>
+      </div>
+      <div class="left-canvas" id="left-canvas">
+        <svg id="tree-svg" class="tree-svg" role="tree" aria-label="Program versions"></svg>
+        <svg id="graph-svg" class="graph-svg" style="display:none"></svg>
+        <div class="colorbar" id="colorbar"></div>
+      </div>
+      <div class="hover-strip" id="hover-strip" aria-live="polite"></div>
+    </section>
+    <button class="left-rail" id="left-rail" hidden aria-label="Show Model versions" title="Show Model versions: the tree of program versions and the metric graph"><b>&#x203A;&#x203A;</b><span>Model versions</span></button>
+
+    <section class="right" id="right">
+      <nav class="tabs right-tabs" id="right-tabs" role="tablist">
+        <button role="tab" data-tab="results" class="active">Results</button>
+        <button role="tab" data-tab="explanation">Explanation</button>
+        <button role="tab" data-tab="code">Code</button>
+      </nav>
+      <div class="tab-pane" id="pane-results"></div>
+      <div class="tab-pane" id="pane-explanation" hidden></div>
+      <div class="tab-pane" id="pane-code" hidden></div>
+    </section>
+  </main>
+
+  <section class="bottom" id="bottom">
+    <details class="fold" id="fold-discoveries" open>
+      <summary><span class="fold-title">Run summary</span></summary>
+      <div class="fold-body" id="discoveries" data-annot="discoveries"></div>
+    </details>
+    <details class="fold" id="fold-params">
+      <summary><span class="fold-title">Global parameters</span></summary>
+      <div class="fold-body" id="params"></div>
+    </details>
+    <details class="fold" id="fold-dataset">
+      <summary><span class="fold-title">Dataset &amp; split</span></summary>
+      <div class="fold-body" id="dataset"></div>
+    </details>
+  </section>
+
+  <footer class="foot">The programs, equations and text on this page were written by AI agents during the search. The plots show the outputs of those programs next to the data.</footer>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <aside class="drawer" id="drawer" hidden role="dialog" aria-label="Run status">
+    <div class="drawer-head"><h2>Run status</h2><button class="icon-btn" id="drawer-close" aria-label="Close">&times;</button></div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <div class="popover" id="popover" hidden></div>
+  <div class="modal-back" id="modal-back" hidden>
+    <div class="modal" role="dialog" aria-label="Notes for your agent">
+      <div class="drawer-head"><h2>Notes for your agent</h2><button class="icon-btn" id="modal-close" aria-label="Close">&times;</button></div>
+      <p class="muted">Markdown that cites the run, versions, metrics, equations and code lines. Paste it into Claude, Codex or another coding agent.</p>
+      <div class="note-list" id="note-list"></div>
+      <p class="muted" style="margin:6px 0 2px">Markdown to paste:</p>
+      <textarea id="notes-md" readonly></textarea>
+      <div class="modal-actions"><button class="btn" id="notes-copy">Copy notes for agent</button><button class="btn ghost" id="notes-clear">Clear all notes</button><span class="muted" id="notes-copied"></span></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

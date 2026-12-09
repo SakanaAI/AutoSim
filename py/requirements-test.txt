@@ -1,0 +1,4 @@
+# Python test suite.
+numpy>=1.26
+pytest>=8
+torch>=2.2

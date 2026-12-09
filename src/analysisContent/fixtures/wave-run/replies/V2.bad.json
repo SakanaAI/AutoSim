@@ -1,0 +1,6 @@
+{
+ "overview": "A field that decays by a fitted factor per step.",
+ "entries": [
+  {"term": "linear decay", "category": "decay", "equation": "x_{n+1} = g\\,x_n", "description": "Each step multiplies the state by the fitted factor g.", "lines": [[30, 31]]}
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "schema": "autosim-metrics/1",
+ "metrics": [
+  {
+   "name": "valRmse",
+   "builtin": true,
+   "direction": "lower",
+   "unit": "field units",
+   "description": "Root mean square error over the scored fields and steps of the validation windows"
+  },
+  {
+   "name": "valDampedWaveCorrMean",
+   "function": "corr_mean",
+   "direction": "higher",
+   "unit": "1",
+   "description": "Pattern correlation of the displacement, mean over the steps of the window (1 is ideal)"
+  },
+  {
+   "name": "valDampedWaveCorrLast",
+   "function": "corr_last",
+   "direction": "higher",
+   "unit": "1",
+   "description": "Pattern correlation of the displacement at the last step of the window (1 is ideal)"
+  },
+  {
+   "name": "valDampedWaveAmpRatio",
+   "function": "amp_ratio",
+   "direction": "higher",
+   "unit": "1",
+   "description": "Amplitude ratio of the displacement, prediction over truth (1 is ideal)"
+  }
+ ],
+ "penalties": {
+  "dynamics": true,
+  "variance": true
+ }
+}

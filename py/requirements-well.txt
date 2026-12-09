@@ -1,0 +1,4 @@
+# Extra `well`: datasets in the layout of The Well read through its loader (`the_well`), for
+# applications whose ProblemSpec sets `well_access_by_path` or names a published dataset of The Well.
+# Installs PyTorch.
+the_well>=1.1

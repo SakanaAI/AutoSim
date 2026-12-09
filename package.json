@@ -1,0 +1,56 @@
+{
+  "name": "autosim",
+  "version": "0.1.0",
+  "description": "AutoSim: a coding agent writes simulation code from data; AutoSim evaluates it, gates it and keeps it in a knowledge base",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "autosim": "dist/cli/main.js"
+  },
+  "files": [
+    "dist/**/*.js",
+    "py/dataset_registry.py",
+    "py/seed_kb.py",
+    "py/requirements*.txt",
+    "py/julia-packages.json",
+    "py/autosim_eval/",
+    "py/autosim_render/",
+    "viewer/",
+    "adapters/",
+    "examples/damped-wave/",
+    "examples/plankton-patches/",
+    "examples/turbulent-radiative-layer-2d/",
+    "skills/",
+    "docs/",
+    "!docs/assets/autosim-overview.gif",
+    "!dist/fixtures/",
+    "!dist/**/*Fixtures.js",
+    "!py/**/tests/",
+    "!**/__pycache__/**",
+    "!**/*.pyc"
+  ],
+  "scripts": {
+    "build": "tsc -p .",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "prepack": "npm run clean && npm run build",
+    "autosim": "tsx src/cli/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@roberttlange/headless": "0.6.1",
+    "commander": "^12.1.0",
+    "yaml": "^2.5.1",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

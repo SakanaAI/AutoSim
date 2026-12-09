@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 460" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3457b8"/>
+    </marker>
+    <marker id="arrowMute" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#9aa6b4"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1060" height="460" fill="#ffffff"/>
+
+  <text x="40" y="34" font-size="15" font-weight="700" fill="#1a2433" letter-spacing="0.3">System overview</text>
+  <text x="181" y="34" font-size="12.5" fill="#8592a3">two planes across a JSON boundary</text>
+
+  <!-- ===== plane containers ===== -->
+  <rect x="250" y="66" width="330" height="356" rx="18" fill="#f6f8fc" stroke="#dbe2ec" stroke-width="1.5"/>
+  <text x="272" y="92" font-size="12" font-weight="700" fill="#3457b8" letter-spacing="0.6">CONTROL PLANE</text>
+  <text x="272" y="108" font-size="11" fill="#8592a3">TypeScript · Node 22+ · single KB writer</text>
+
+  <rect x="660" y="66" width="360" height="356" rx="18" fill="#f7f8f6" stroke="#e0e3dc" stroke-width="1.5"/>
+  <text x="682" y="92" font-size="12" font-weight="700" fill="#5a7d4f" letter-spacing="0.6">DATA PLANE</text>
+  <text x="682" y="108" font-size="11" fill="#8592a3">Python subprocesses · stateless · never open the KB</text>
+
+  <!-- faint JSON boundary in the gap -->
+  <line x1="620" y1="130" x2="620" y2="410" stroke="#c9d1db" stroke-width="1.3" stroke-dasharray="3 5"/>
+  <text x="620" y="404" font-size="10.5" fill="#aeb7c2" text-anchor="middle" transform="rotate(-90 620 404)" letter-spacing="1">JSON</text>
+
+  <!-- ===== cross-boundary arrows (drawn under cards) ===== -->
+  <!-- seed JSON (dashed, leftward) -->
+  <line x1="748" y1="150" x2="502" y2="150" stroke="#9aa6b4" stroke-width="1.6" stroke-dasharray="5 5" marker-end="url(#arrowMute)"/>
+  <rect x="560" y="135" width="86" height="14" fill="#f6f8fc"/>
+  <text x="603" y="146" font-size="10.5" fill="#9aa6b4" text-anchor="middle" font-style="italic">seed JSON</text>
+  <!-- EvalRequest / EvalResponse -->
+  <line x1="500" y1="240" x2="738" y2="240" stroke="#3457b8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="738" y1="266" x2="500" y2="266" stroke="#3457b8" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="619" y="234" font-size="10.5" fill="#3457b8" text-anchor="middle">EvalRequest JSON →</text>
+  <text x="619" y="280" font-size="10.5" fill="#3457b8" text-anchor="middle">← EvalResponse JSON</text>
+
+  <!-- ===== external actors ===== -->
+  <g fill="#1a2433" opacity="0.05">
+    <rect x="44" y="127" width="150" height="50" rx="12"/>
+    <rect x="44" y="223" width="150" height="56" rx="12"/>
+  </g>
+  <rect x="44" y="124" width="150" height="50" rx="12" fill="#ffffff" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="119" y="154" font-size="14" font-weight="600" fill="#1a2433" text-anchor="middle">Human / operator</text>
+  <rect x="44" y="220" width="150" height="56" rx="12" fill="#ffffff" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="119" y="245" font-size="14" font-weight="600" fill="#1a2433" text-anchor="middle">Headless agent</text>
+  <text x="119" y="263" font-size="10.5" fill="#8592a3" text-anchor="middle">writes simulation.py</text>
+  <line x1="194" y1="149" x2="338" y2="149" stroke="#3457b8" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M194,247 C260,247 300,166 336,155" fill="none" stroke="#3457b8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- ===== control-plane cards ===== -->
+  <g fill="#1a2433" opacity="0.05">
+    <rect x="340" y="127" width="160" height="52" rx="12"/>
+    <rect x="340" y="215" width="160" height="52" rx="12"/>
+  </g>
+  <rect x="340" y="124" width="160" height="52" rx="12" fill="#ffffff" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="420" y="155" font-size="14.5" font-weight="600" fill="#1a2433" text-anchor="middle">autosim CLI</text>
+  <rect x="340" y="212" width="160" height="52" rx="12" fill="#ffffff" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="420" y="243" font-size="14.5" font-weight="600" fill="#1a2433" text-anchor="middle">Discovery loop</text>
+  <line x1="420" y1="176" x2="420" y2="208" stroke="#3457b8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="420" y1="264" x2="420" y2="316" stroke="#3457b8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- KB cylinder -->
+  <g>
+    <path d="M347,332 v46 a73,11 0 0 0 146,0 v-46" fill="#eef2fb" stroke="#3457b8" stroke-width="1.6"/>
+    <ellipse cx="420" cy="332" rx="73" ry="11" fill="#ffffff" stroke="#3457b8" stroke-width="1.6"/>
+    <text x="420" y="360" font-size="14" font-weight="600" fill="#1a2433" text-anchor="middle">KB</text>
+    <text x="420" y="377" font-size="10" fill="#6b7789" text-anchor="middle">node:sqlite · single writer</text>
+  </g>
+
+  <!-- ===== data-plane cards ===== -->
+  <g fill="#1a2433" opacity="0.05">
+    <rect x="720" y="128" width="240" height="46" rx="12"/>
+    <rect x="720" y="220" width="240" height="58" rx="12"/>
+    <rect x="720" y="330" width="240" height="52" rx="12"/>
+  </g>
+  <rect x="720" y="125" width="240" height="46" rx="12" fill="#ffffff" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="840" y="153" font-size="14" font-weight="600" fill="#1a2433" text-anchor="middle">seed_kb.py</text>
+  <rect x="720" y="217" width="240" height="58" rx="12" fill="#ffffff" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="840" y="242" font-size="14.5" font-weight="600" fill="#1a2433" text-anchor="middle">autosim_eval</text>
+  <text x="840" y="260" font-size="10.5" fill="#8592a3" text-anchor="middle">trusted parent + untrusted simulation child</text>
+  <rect x="720" y="327" width="240" height="52" rx="12" fill="#ffffff" stroke="#d5dde5" stroke-width="1.5"/>
+  <text x="840" y="350" font-size="14" font-weight="600" fill="#1a2433" text-anchor="middle">autosim_render</text>
+  <text x="840" y="368" font-size="10.5" fill="#8592a3" text-anchor="middle">post-hoc rollout + animate</text>
+</svg>

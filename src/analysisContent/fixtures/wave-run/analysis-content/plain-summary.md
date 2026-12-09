@@ -1,0 +1,1 @@
+The search looks for a short program that predicts how a fading pattern on a grid changes from one moment to the next. The best program learns how fast the pattern fades from the recorded past and follows the recordings much more closely than a fixed rate.
