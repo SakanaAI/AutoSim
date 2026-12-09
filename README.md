@@ -1,6 +1,9 @@
 <p align="center">
-  <img src="docs/assets/banner-light.png#gh-light-mode-only" alt="AutoSim" width="460">
-  <img src="docs/assets/banner-dark.png#gh-dark-mode-only" alt="AutoSim" width="460">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.png">
+    <img src="docs/assets/banner-light.png" alt="AutoSim" width="460">
+  </picture>
 </p>
 
 <p align="center">
