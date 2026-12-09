@@ -36,13 +36,12 @@ describe("autosim doctor", () => {
     expect(app[0]).toMatchObject({ status: "pass", detail: expect.stringMatching(/damped-wave at .*: damped_wave/) });
     // The template lies in the repository of this checkout, which also holds the evaluator.
     expect(app[1]).toMatchObject({ status: "warn", detail: expect.stringMatching(/^the AutoSim package lies inside .*, so the sandbox cannot hide/) });
-    expect(app[1]?.fix).toContain(`cd ${packageRoot()} && npm ci && npm pack && npm install -g ./autosim-*.tgz`);
+    expect(app[1]?.fix).toContain("npm install -g @sakana-ai/autosim");
   }, 120_000);
 
-  it("names the tarball install of docs/install.md, never an npm package named autosim", () => {
+  it("names the npm global install of docs/install.md for installed packages", () => {
     const installed = tmp();
-    expect(reinstallFix(installed)).toBe(
-      "git clone https://github.com/SakanaAI/AutoSim && cd AutoSim && npm ci && npm pack && npm install -g ./autosim-*.tgz   (docs/install.md, step 2)");
+    expect(reinstallFix(installed)).toBe("npm install -g @sakana-ai/autosim   (docs/install.md, step 2)");
     const checkout = tmp();
     writeFileSync(join(checkout, ".git"), "gitdir: elsewhere\n");
     expect(reinstallFix(checkout)).toBe(`cd ${checkout} && npm ci && npm run build`);

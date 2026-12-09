@@ -1,9 +1,26 @@
 {
-  "name": "autosim",
+  "name": "@sakana-ai/autosim",
   "version": "0.1.0",
-  "description": "AutoSim: a coding agent writes simulation code from data; AutoSim evaluates it, gates it and keeps it in a knowledge base",
+  "description": "Agents that write simulators from data",
   "license": "Apache-2.0",
-  "private": true,
+  "homepage": "https://pub.sakana.ai/autosim/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SakanaAI/AutoSim.git"
+  },
+  "bugs": {
+    "url": "https://github.com/SakanaAI/AutoSim/issues"
+  },
+  "keywords": [
+    "autosim",
+    "simulation",
+    "scientific-computing",
+    "scientific-discovery",
+    "ai-agents",
+    "coding-agents",
+    "program-search",
+    "physics"
+  ],
   "type": "module",
   "bin": {
     "autosim": "dist/cli/main.js"

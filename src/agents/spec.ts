@@ -110,13 +110,15 @@ export function lookupCommand(command: string, env: NodeJS.ProcessEnv): string |
 
 /** The headless CLI the adapter runs, in this order: `AUTOSIM_HEADLESS_BIN`, the package's own
  *  dependency (`<package root>/node_modules/.bin/headless`), the copy hoisted beside the package in
- *  a project or global install (`<package root>/../.bin/headless`), then `headless` on PATH. The
- *  pinned dependency comes before PATH, so a run uses the version AutoSim was tested with. */
+ *  a project or global install (`<package root>/../.bin/headless` or `<package root>/../../.bin/headless`
+ *  for scoped packages), then `headless` on PATH. The pinned dependency comes before PATH, so a run
+ *  uses the version AutoSim was tested with. */
 export function headlessBinary(env: NodeJS.ProcessEnv = process.env): string | null {
   if (env.AUTOSIM_HEADLESS_BIN) return lookupCommand(env.AUTOSIM_HEADLESS_BIN, env);
   const root = packageRoot();
   return executable(join(root, "node_modules", ".bin", "headless"))
     ?? executable(join(dirname(root), ".bin", "headless"))
+    ?? executable(join(dirname(dirname(root)), ".bin", "headless"))
     ?? lookupCommand("headless", env);
 }
 

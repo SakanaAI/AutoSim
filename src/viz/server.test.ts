@@ -118,7 +118,7 @@ describe("viewer server", () => {
       const res = await get(s.port, path);
       expect([400, 403, 404], `${path} -> ${res.status}`).toContain(res.status);
       expect(res.body).not.toContain("secret");
-      expect(res.body).not.toContain('"name": "autosim"');
+      expect(res.body).not.toContain('"@sakana-ai/autosim"');
     }
   });
 

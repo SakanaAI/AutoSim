@@ -48,7 +48,7 @@ log "npm install -g $source_arg (prefix $prefix)"
 npm install --global --prefix "$prefix" "$source_arg" >"$work/npm-install.log" 2>&1 \
   || { tail -n 40 "$work/npm-install.log"; exit 1; }
 autosim="$prefix/bin/autosim"
-pkg="$(cd "$prefix/lib/node_modules/autosim" && pwd)"
+pkg="$(cd "$prefix/lib/node_modules/@sakana-ai/autosim" && pwd)"
 manifest() { (cd "$pkg" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256); }
 manifest >"$work/manifest-before.txt"
 log "installed $(wc -l <"$work/manifest-before.txt" | tr -d ' ') files in $pkg"
@@ -170,7 +170,7 @@ for s in autosim-quickstart autosim-prepare-data autosim-search autosim-find-lit
   [ -f "$work/skills-out/$s/SKILL.md" ] || { echo "autosim skills install missed $s" >&2; exit 1; }
 done
 [ -x "$pkg/adapters/headless.sh" ] || { echo "adapters/headless.sh is not executable" >&2; exit 1; }
-[ -x "$pkg/node_modules/.bin/headless" ] || [ -x "$pkg/../.bin/headless" ] \
+[ -x "$pkg/node_modules/.bin/headless" ] || [ -x "$pkg/../.bin/headless" ] || [ -x "$pkg/../../.bin/headless" ] \
   || { echo "the headless CLI dependency is not installed with the package" >&2; exit 1; }
 log "adapters: $(cd "$pkg/adapters" && ls | tr '\n' ' ')"
 # Default analysis-content generation on the smoke run.

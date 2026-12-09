@@ -29,12 +29,10 @@ When the user wants reference papers (physical parameter ranges, canonical model
 
 ## 1. Check the installation
 
-First check whether `autosim` is on `PATH` (`which autosim`). If it is not installed yet (for example after installing the AutoSim desktop plugin), tell the user that the plugin installs the skills and the `autosim` CLI runs locally (requires Node.js 22.13+, Python 3.10 to 3.14 or `uv`, and Git), and ask for a yes before cloning and installing it:
+First check whether `autosim` is on `PATH` (`which autosim`). If it is not installed yet (for example after installing the AutoSim desktop plugin), tell the user that the plugin installs the skills and the `autosim` CLI runs locally (requires Node.js 22.13+, Python 3.10 to 3.14 or `uv`, and Git), and ask for a yes before installing it:
 
 ```sh
-git clone https://github.com/SakanaAI/AutoSim && cd AutoSim
-npm ci && npm pack
-npm install -g ./autosim-*.tgz
+npm install -g @sakana-ai/autosim
 ```
 
 Once `autosim` is on `PATH`:

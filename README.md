@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://arxiv.org/abs/2612.11280"><img src="https://img.shields.io/badge/arXiv-2612.11280-b31b1b.svg" alt="arXiv"></a>
   <a href="https://arxiv.org/pdf/2612.11280"><img src="https://img.shields.io/badge/Paper-PDF-red.svg" alt="Paper PDF"></a>
+  <a href="https://www.npmjs.com/package/@sakana-ai/autosim"><img src="https://img.shields.io/npm/v/%40sakana-ai%2Fautosim.svg" alt="npm"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
 </p>
 
@@ -29,27 +30,22 @@ We call this **programmatic regression**. AutoSim searches over complete program
 
 Use macOS or Linux with Git, Node.js 22.13 or newer (including npm), and either [uv](https://docs.astral.sh/uv/) or Python 3.10–3.14. On Linux, install `bubblewrap` (`bwrap`). The local evaluation check below runs without a model account. To search for new programs, you’ll also need an authenticated [coding agent](#coding-agents).
 
-From a working directory outside an existing repository, build and install the CLI:
+Install the CLI from npm and create the Python environment:
 
 ```sh
-git clone https://github.com/SakanaAI/AutoSim.git
-cd AutoSim
-npm ci
-npm pack
-npm install -g ./autosim-*.tgz
+npm install -g @sakana-ai/autosim
 autosim --version
 autosim setup
 autosim doctor
-cd ..
 ```
 
-`autosim setup` creates the Python environment for the evaluator. If a check fails, `autosim doctor` prints a `fix:` line. See the [installation guide](docs/install.md) for install locations, npm permissions, optional scientific libraries, and Julia support.
+`autosim setup` creates the Python environment for the evaluator. If a check fails, `autosim doctor` prints a `fix:` line. See the [installation guide](docs/install.md) for building from source, install locations, npm permissions, optional scientific libraries, and Julia support.
 
 ## Getting started
 
 ### Check the evaluator on a damped wave
 
-From the directory beside your AutoSim clone, create a separate project. The example generates a small synthetic dataset locally and runs without a model account.
+From a fresh working directory, create an example project. The example generates a small synthetic dataset locally and runs without a model account.
 
 ```sh
 autosim example copy first-run --stage
@@ -81,7 +77,7 @@ For a guided setup, run `autosim skills install` in a terminal and choose your a
 
 > Help me model the trajectories in ./my_data. Ask me about the physical question, propose a train/validation/test split and a metric, and show me the setup before launching a one-iteration search.
 
-The bundled skills cover installation, data preparation, search, and literature. You can also [install them as a desktop plugin](docs/install.md#or-install-as-a-desktop-plugin-claude-desktop-and-codex) or [prepare an application from the shell](docs/applications.md).
+The bundled skills cover installation, data preparation, search, and literature. You can also install them as a desktop plugin directly from this repository (`/plugin install autosim --marketplace SakanaAI/AutoSim` for Claude Code / Claude Desktop, or `codex plugin marketplace add SakanaAI/AutoSim --ref main && codex plugin add autosim@sakana-autosim` for Codex; see [desktop plugin install](docs/install.md#or-install-as-a-desktop-plugin-claude-desktop-and-codex)), or [prepare an application from the shell](docs/applications.md).
 
 ## Inspecting results
 

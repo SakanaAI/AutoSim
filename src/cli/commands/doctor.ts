@@ -50,22 +50,18 @@ interface DoctorOptions {
   live?: LiveRunner | false;
 }
 
-/** The global install of docs/install.md (step 2): a tarball packed from a clone. The package is not
- *  published on npm, so a fix never names `npm install -g autosim`. */
-const TARBALL_INSTALL = "npm ci && npm pack && npm install -g ./autosim-*.tgz";
+/** The global install of docs/install.md (step 2): the published npm package `@sakana-ai/autosim`. */
+const NPM_INSTALL = "npm install -g @sakana-ai/autosim";
 const INSTALL_DOC = "(docs/install.md, step 2)";
 
-/** The command of the global install: packed from this checkout, or from a new clone. */
-function globalInstallCommand(root: string): string {
-  return existsSync(join(root, ".git"))
-    ? `cd ${root} && ${TARBALL_INSTALL}`
-    : `git clone https://github.com/SakanaAI/AutoSim && cd AutoSim && ${TARBALL_INSTALL}`;
+/** The command of the global install. */
+function globalInstallCommand(): string {
+  return NPM_INSTALL;
 }
 
-/** How AutoSim is installed again: `npm ci` in a checkout, the global install of docs/install.md
- *  otherwise. */
+/** How AutoSim is installed again: `npm ci` in a checkout, `npm install -g @sakana-ai/autosim` otherwise. */
 export function reinstallFix(root: string = packageRoot()): string {
-  return existsSync(join(root, ".git")) ? `cd ${root} && npm ci && npm run build` : `${globalInstallCommand(root)}   ${INSTALL_DOC}`;
+  return existsSync(join(root, ".git")) ? `cd ${root} && npm ci && npm run build` : `${NPM_INSTALL}   ${INSTALL_DOC}`;
 }
 
 /** The fix of a missing bubblewrap on this platform. */
@@ -499,8 +495,8 @@ export function doctor(o: DoctorOptions, env: NodeJS.ProcessEnv = process.env): 
       if (inside.length) {
         checks.push({
           name: "application", status: "warn",
-          detail: `${inside.map(([n]) => n).join(" and ")} ${inside.length > 1 ? "lie" : "lies"} inside ${hidden[hidden.length - 1]}, so the sandbox cannot hide that directory from candidate programs; install AutoSim globally from a tarball (docs/install.md) and keep the environment of autosim setup outside the application repository`,
-          fix: inside.map(([n]) => (n === "the AutoSim package" ? globalInstallCommand(root) : "autosim setup")).join(" && ") +
+          detail: `${inside.map(([n]) => n).join(" and ")} ${inside.length > 1 ? "lie" : "lies"} inside ${hidden[hidden.length - 1]}, so the sandbox cannot hide that directory from candidate programs; install AutoSim globally from npm (docs/install.md) and keep the environment of autosim setup outside the application repository`,
+          fix: inside.map(([n]) => (n === "the AutoSim package" ? globalInstallCommand() : "autosim setup")).join(" && ") +
             (inside.some(([n]) => n === "the AutoSim package") ? `   ${INSTALL_DOC}` : ""),
         });
       }

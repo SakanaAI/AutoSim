@@ -47,12 +47,12 @@ describe("run.json records the commit of the code that runs", () => {
   it("an installed package inside the user's repository: no commit, the package version instead", () => {
     const project = tmp("autosim-codeprov-project-");
     execFileSync("git", ["init", "-q"], { cwd: project });
-    const installed = join(project, "node_modules", "autosim");
+    const installed = join(project, "node_modules", "@sakana-ai", "autosim");
     mkdirSync(installed, { recursive: true });
     expect(repositoryState(installed)?.repository).toBe(project);
     const fields = runGitFields(project, installed);
     expect(fields.git).toEqual({ sha: null, status: null, dirty: null, root: installed, repository: null });
-    expect(fields.package).toEqual({ name: "autosim", version: JSON.parse(readFileSync(join(here, "package.json"), "utf8")).version });
+    expect(fields.package).toEqual({ name: "@sakana-ai/autosim", version: JSON.parse(readFileSync(join(here, "package.json"), "utf8")).version });
     expect(fields.bundleGit?.repository).toBe(project);
   });
 });

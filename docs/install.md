@@ -6,7 +6,7 @@ This guide takes you from a fresh machine to your first AutoSim run. It assumes 
 
 | Component | Purpose | Location |
 |---|---|---|
-| AutoSim | `autosim` CLI (TypeScript), Python data plane (evaluator, metrics, rendering), the viewer page (`viewer/`), and bundled Agent Skills (`skills/`) | npm global prefix (for example `/usr/local/lib/node_modules/autosim`) |
+| AutoSim | `autosim` CLI (TypeScript), Python data plane (evaluator, metrics, rendering), the viewer page (`viewer/`), and bundled Agent Skills (`skills/`) | npm global prefix (for example `/usr/local/lib/node_modules/@sakana-ai/autosim`) |
 | Agent skills | Guides installed by `autosim skills install` (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, `autosim-find-literature`) | `~/.agents/skills/` and detected `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/skills/`, `~/.cursor/skills/` |
 | Python environment | Core numerical and visualization libraries (`py/requirements.txt`), created by `autosim setup` | `~/.cache/autosim/python` (or `$XDG_CACHE_HOME/autosim/python`) |
 | Setup record | Records the interpreter path for all subsequent commands | `~/.config/autosim/python.json` (or `$XDG_CONFIG_HOME/autosim/python.json`) |
@@ -32,17 +32,24 @@ The installed AutoSim package is never modified after installation.
 
 ## 2. Install AutoSim
 
-Build the tarball from a clone and install it globally:
+Install the published package globally from npm:
+
+```sh
+npm install -g @sakana-ai/autosim
+autosim --version
+```
+
+Or build the tarball from a source clone:
 
 ```sh
 git clone https://github.com/SakanaAI/AutoSim && cd AutoSim
 npm ci                              # install build dependencies
-npm pack                            # compile and write autosim-<version>.tgz
-npm install -g ./autosim-*.tgz
+npm pack                            # compile and write sakana-ai-autosim-<version>.tgz
+npm install -g ./sakana-ai-autosim-*.tgz
 autosim --version
 ```
 
-Do not run `npm install -g github:SakanaAI/AutoSim` or `npm pack github:SakanaAI/AutoSim` directly: compiled `dist/` files are built during `npm pack` from a clone with dev dependencies installed (or distributed as release tarballs).
+Do not run `npm install -g github:SakanaAI/AutoSim` or `npm pack github:SakanaAI/AutoSim` directly: compiled `dist/` files are built during `npm pack` from a clone with dev dependencies installed (or distributed on npm and in release tarballs).
 
 - If npm 11 prints a warning that install scripts are not covered by `allowScripts`, ignore it: `npm ci` in the clone names `cbor-extract`, `esbuild`, `fsevents` and `protobufjs`, and `npm install -g` names `protobufjs` and `cbor-extract`. AutoSim does not depend on those install scripts; the build, the tarball and the tests work without them.
 - If `npm install -g` hits a permissions error, set a user prefix (`npm config set prefix ~/.local` and add `~/.local/bin` to `PATH`) or use a Node version manager.
@@ -128,14 +135,14 @@ Example output:
 ```text
 pass  node            Node 22.14.0
 pass  node sqlite     node:sqlite loads
-pass  package         autosim 0.1.0 at /usr/local/lib/node_modules/autosim
+pass  package         @sakana-ai/autosim 0.1.0 at /usr/local/lib/node_modules/@sakana-ai/autosim
 pass  python          Python 3.12.13 at ~/.cache/autosim/python/bin/python, chosen by the environment of autosim setup
 pass  python imports  11 modules of the data plane import
 info  python extras   imageio_ffmpeg (media) no, the_well (well) no, juliacall (julia) no, sympy (solvers) no, ...
 info  julia           not set up (Python candidates only; autosim setup --extras julia adds Julia)
 warn  sandbox         bubblewrap does not exist on darwin: candidate programs run under an in-process guard ...
                       fix: no command: bubblewrap does not exist on darwin; run AutoSim on Linux with bubblewrap to isolate candidates and the agent
-pass  headless        /usr/local/lib/node_modules/autosim/node_modules/.bin/headless
+pass  headless        /usr/local/lib/node_modules/@sakana-ai/autosim/node_modules/.bin/headless
 pass  headless node   v22.14.0 on PATH meets the headless CLI (node >=22)
 pass  agent           Claude Code (claude), model opus (from ~/.claude/settings.json), effort the agent's default; chosen by option; /usr/local/bin/claude (2.1.0 (Claude Code))
 pass  agent live      claude:opus replied in 4.4 s (one call through the agent adapter)
@@ -197,11 +204,11 @@ autosim run --app my-project/autosim --datasets my_problem --iterations 2 --kb r
 ## Updating and removing
 
 ```sh
-git pull && npm ci && npm pack && npm install -g ./autosim-*.tgz   # update from your clone
-autosim setup                                                      # install any new Python requirements
-autosim skills install                                             # update bundled coding-agent skills
-npm uninstall -g autosim                                           # uninstall CLI
-rm -rf ~/.cache/autosim ~/.config/autosim                          # remove Python env and config
+npm install -g @sakana-ai/autosim@latest   # update CLI from npm
+autosim setup                              # install any new Python requirements
+autosim skills install                     # update bundled coding-agent skills
+npm uninstall -g @sakana-ai/autosim        # uninstall CLI
+rm -rf ~/.cache/autosim ~/.config/autosim  # remove Python env and config
 ```
 
 All optional `AUTOSIM_*` environment variables are listed in [docs/run-options.md](run-options.md).
