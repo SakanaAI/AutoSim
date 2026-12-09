@@ -184,7 +184,7 @@ After a sanity run, edit the live files directly:
 - `descriptions/<id>.md` (domain context shown to the agent)
 - `goals/<id>.json` and `rubrics/<id>.json`
 - `views/<id>.py` (plots and animations of each version; see section 3)
-- `metrics/<id>.py` and `metrics/<id>.json` (verify with `autosim evaluate --app my-project/autosim --datasets <id> --program <candidate.py>` or `eval "$(autosim setup --show)" && PYTHONPATH="$AUTOSIM_EVAL_PYDIR" "$AUTOSIM_EVAL_PYTHON" -m autosim_eval metrics-check --app-dir my-project/autosim --kind <id> --cases cases.npz`)
+- `metrics/<id>.py` and `metrics/<id>.json` (verify with `autosim doctor --app my-project/autosim` and `autosim evaluate --app my-project/autosim --datasets <id> --program <candidate.py>`)
 - `references/` (context snippets, never seed code or hidden ground truth)
 
 A run continued with `--previous-kb` picks up these edits and evaluates the earlier versions again when the metrics or the goal changed (skill `autosim-search`, section 4).

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -141,33 +141,63 @@ describe("autosim skills", () => {
     expect(out.join("")).toMatch(/would install 4 skill\(s\)/);
   });
 
-  it("ships consistent Claude and Codex desktop plugin manifests and icons", () => {
+  it("ships consistent Claude and Codex desktop plugin manifests, skills, and icons", () => {
     const root = packageRoot();
     const readJson = (rel: string): Record<string, unknown> => JSON.parse(readFileSync(join(root, rel), "utf8"));
     const pkgVersion = readJson("package.json").version;
 
-    const claudePlugin = readJson(".claude-plugin/plugin.json");
+    const claudeDir = join(root, "plugins", "claude");
+    const claudePlugin = readJson("plugins/claude/.claude-plugin/plugin.json");
     const claudeMarket = readJson(".claude-plugin/marketplace.json") as { name: string; plugins: Array<Record<string, unknown>> };
-    const agentPlugin = readJson("plugin.json") as Record<string, unknown>;
+    const codexDir = join(root, "plugins", "codex");
+    const codexPlugin = readJson("plugins/codex/.codex-plugin/plugin.json") as Record<string, unknown>;
     const codexMarket = readJson(".agents/plugins/marketplace.json") as { name: string; plugins: Array<Record<string, unknown>> };
 
     expect(claudePlugin.name).toBe("autosim");
     expect(claudePlugin.version).toBe(pkgVersion);
-    expect(existsSync(join(root, String(claudePlugin.icon)))).toBe(true);
+    expect(claudePlugin.icon).toBe("./.claude-plugin/icon.png");
+    expect(existsSync(join(claudeDir, String(claudePlugin.icon)))).toBe(true);
     expect(claudeMarket.name).toBe("sakana-autosim");
-    expect(claudeMarket.plugins).toEqual([expect.objectContaining({ name: "autosim", source: "./", version: pkgVersion })]);
+    expect(claudeMarket.plugins).toEqual([
+      expect.objectContaining({ name: "autosim", source: "./plugins/claude", version: pkgVersion }),
+    ]);
 
-    expect(agentPlugin.name).toBe("autosim");
-    expect(agentPlugin.version).toBe(pkgVersion);
-    const openai = (agentPlugin.extensions as Record<string, Record<string, unknown>>)["com.openai"]!;
-    expect(openai.requires_local_executor).toBe(true);
-    const iface = openai.interface as Record<string, string>;
+    expect(codexPlugin.name).toBe("autosim");
+    expect(codexPlugin.version).toBe(pkgVersion);
+    expect(codexPlugin.skills).toBe("./skills/");
+    const iface = codexPlugin.interface as Record<string, string>;
     for (const key of ["logo", "logoDark", "composerIcon", "composerIconDark"]) {
-      expect(existsSync(join(root, iface[key]!))).toBe(true);
+      expect(existsSync(join(codexDir, iface[key]!))).toBe(true);
     }
     expect(codexMarket.name).toBe("sakana-autosim");
     expect(codexMarket.plugins).toEqual([
-      expect.objectContaining({ name: "autosim", source: { source: "local", path: "./" } }),
+      expect.objectContaining({ name: "autosim", source: { source: "local", path: "./plugins/codex" } }),
     ]);
+
+    const bundledNames = listBundledSkills(skillsSourceDir()).map((s) => s.name);
+    for (const pluginDir of [claudeDir, codexDir]) {
+      const pluginSkills = listBundledSkills(join(pluginDir, "skills")).map((s) => s.name);
+      expect(pluginSkills).toEqual(bundledNames);
+      for (const name of bundledNames) {
+        const canonical = readFileSync(join(skillsSourceDir(), name, "SKILL.md"), "utf8");
+        const shipped = readFileSync(join(pluginDir, "skills", name, "SKILL.md"), "utf8");
+        expect(shipped).toBe(canonical);
+      }
+    }
+
+    // Claude community directory hygiene: restricted file types and <500 KiB non-image budget.
+    const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = join(dir, entry.name);
+      return entry.isDirectory() ? walk(full) : [full];
+    });
+    let nonImageBytes = 0;
+    for (const file of walk(claudeDir)) {
+      const name = file.slice(claudeDir.length + 1);
+      const base = name.split("/").pop()!;
+      expect(base.toLowerCase()).not.toMatch(/^(package\.json|package-lock\.json|claude\.md|claude\.local\.md|agents\.md)$/);
+      expect(base).toMatch(/^(LICENSE|.*\.(md|json|png))$/);
+      if (!base.endsWith(".png")) nonImageBytes += statSync(file).size;
+    }
+    expect(nonImageBytes).toBeLessThan(500 * 1024);
   });
 });

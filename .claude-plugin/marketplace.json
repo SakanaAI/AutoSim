@@ -11,7 +11,7 @@
   "plugins": [
     {
       "name": "autosim",
-      "source": "./",
+      "source": "./plugins/claude",
       "description": "Discover executable Python or Julia simulation models from scientific trajectory data with AutoSim.",
       "version": "0.1.0",
       "category": "science",

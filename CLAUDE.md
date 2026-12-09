@@ -126,6 +126,7 @@ examples/               the example applications (damped-wave starter, plankton 
                         radiative layer) and local-LLM setup recipes
 fixtures/               fit-detection fixtures shared by both planes
 skills/                 bundled Agent Skills installed via `autosim skills install`
+plugins/                Claude (`plugins/claude/`) and Codex (`plugins/codex/`) desktop plugin bundles
 docs/                   guides, design, run bundle, viewer data protocol
 ```
 
