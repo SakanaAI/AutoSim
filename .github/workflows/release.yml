@@ -10,6 +10,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,16 +24,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: "https://registry.npmjs.org"
+          node-version: 24
           cache: npm
       - name: Verify tag matches package.json version
+        if: github.ref_type == 'tag'
         run: |
           tag="${GITHUB_REF_NAME#v}"
           pkg="$(node -p "require('./package.json').version")"
           [ "$tag" = "$pkg" ] || { echo "tag v$tag does not match package.json version $pkg" >&2; exit 1; }
       - name: Install, typecheck, build, and verify manifests
         run: |
+          node --version
+          npm --version
           npm ci
           npm run typecheck
           npm run build
