@@ -1,0 +1,41 @@
+# Publish @sakana-ai/autosim to npm on version tags (v*) using npm Trusted Publishing (OIDC).
+#
+# One-time setup on npmjs.com (package Settings -> Trusted Publisher -> GitHub Actions):
+#   Organization/User: SakanaAI
+#   Repository: AutoSim
+#   Workflow filename: release.yml
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+      - name: Verify tag matches package.json version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          [ "$tag" = "$pkg" ] || { echo "tag v$tag does not match package.json version $pkg" >&2; exit 1; }
+      - name: Install, typecheck, build, and verify manifests
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npx vitest run src/cli/commands/skills.test.ts src/cli/commands/doctor.test.ts src/loop/codeProvenance.test.ts
+      - name: Publish to npm with provenance
+        run: npm publish --provenance --access public
