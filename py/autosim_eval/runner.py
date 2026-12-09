@@ -500,6 +500,34 @@ def _read_rolled(z, name: str, n: int) -> list[dict[str, Any]]:
     ]
 
 
+_THREAD_ENV_KEYS = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+)
+
+
+def _default_cpu_threads() -> int:
+    """Usable CPU count for candidate subprocesses, respecting Linux affinity masks."""
+    try:
+        if hasattr(os, "sched_getaffinity"):
+            n = len(os.sched_getaffinity(0))
+            if n > 0:
+                return n
+    except OSError:
+        pass
+    return max(1, os.cpu_count() or 1)
+
+
+def _apply_default_thread_caps(env: dict[str, str]) -> None:
+    """Cap default BLAS/OpenMP thread pools to process CPU affinity unless caller set them."""
+    threads = str(_default_cpu_threads())
+    for key in _THREAD_ENV_KEYS:
+        env.setdefault(key, threads)
+
+
 def _spawn_simulation_child(scratch: str, sim_lang: str = "python") -> tuple[int, str]:
     """Run the sandboxed model child; return (returncode, stderr_tail). ``sim_lang`` selects
     the child's simulation language — julia runs juliacall in-process and is bwrap-only (enforced by
@@ -513,6 +541,7 @@ def _spawn_simulation_child(scratch: str, sim_lang: str = "python") -> tuple[int
         [py_dir, os.path.dirname(os.path.dirname(os.path.abspath(python)))])
     block = sandbox.blocked_roots(extra=app_roots)
     env = dict(os.environ)
+    _apply_default_thread_caps(env)
     env["AUTOSIM_INTERNAL_SIM_LANG"] = sim_lang  # fallback path reads this; the bwrap path gets it via --setenv
     # The child never loads an application: the parent resolved its roots into `block` above.
     env.pop("AUTOSIM_APP_DIR", None)

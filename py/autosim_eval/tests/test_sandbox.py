@@ -99,3 +99,15 @@ def test_runaway_model_times_out_as_not_running(monkeypatch):
     r = _run(spin)
     assert r["ran"] is False
     assert "tim" in r["message"].lower()
+
+
+def test_default_thread_caps_respect_caller_overrides(monkeypatch):
+    """Default BLAS/OpenMP thread caps use CPU affinity without overriding caller settings."""
+    monkeypatch.setattr(runner, "_default_cpu_threads", lambda: 4)
+    env = {"OMP_NUM_THREADS": "2"}
+    runner._apply_default_thread_caps(env)
+    assert env["OMP_NUM_THREADS"] == "2"
+    assert env["OPENBLAS_NUM_THREADS"] == "4"
+    assert env["MKL_NUM_THREADS"] == "4"
+    assert env["NUMEXPR_NUM_THREADS"] == "4"
+    assert env["VECLIB_MAXIMUM_THREADS"] == "4"

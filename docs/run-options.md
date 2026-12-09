@@ -69,7 +69,7 @@ A run that stops on exit `25`, `26` or `75` prints the same kind of command on i
 
 ## Automatic stops and exit codes
 
-- **Solved dataset (exit `0`):** prints `stopped early: solved at iteration N of M` when validation RMSE meets `--solved-rmse`.
+- **Solved dataset (exit `0`):** prints `stopped early: solved at iteration N of M` when every scored channel of the reported version meets `--solved-rmse` (falling back to pooled validation RMSE when no per-channel readouts exist).
 - **Stalled search (exit `24`):** 5 consecutive iterations reject the same simulation without evaluating it.
 - **Failed agent calls (exit `25`):** 2 consecutive iterations end with a failed agent or metric-worker call.
 - **Agent failure (exit `26`):** the agent's provider refuses its credentials (HTTP 401 or 403, an expired login, an invalid API key), the agent CLI or its provider does not know the model (HTTP 404, model not found; the fix names the model and where the agent lists its models), or the agent CLI is missing or exits with an error on every attempt. The run stops at the first such call.
@@ -91,7 +91,7 @@ All variables are optional.
 | `AUTOSIM_HEADLESS_BIN` | bundled headless CLI | Path to an alternate headless CLI binary ([coding agents](coding-agents.md)) |
 | `AUTOSIM_AGENT_BUDGET_SECONDS` | `900` | Per-call adapter time budget in seconds (720 s per attempt, 420 s idle cap; AutoSim enforces budget + 60 s) |
 | `AUTOSIM_EVAL_WALL_SECONDS` | `3600` | Wall-clock limit per candidate evaluation (seconds) |
-| `AUTOSIM_EVAL_CPU_SECONDS` | `3600` | CPU time limit per candidate evaluation (seconds) |
+| `AUTOSIM_EVAL_CPU_SECONDS` | `3600` | CPU time limit per candidate evaluation (seconds, summed across threads; multi-threaded CPU solvers such as JAX or OpenBLAS may need a higher cap or explicit thread limits) |
 | `AUTOSIM_EVAL_CONCURRENCY` | `4` | Maximum concurrent evaluations |
 | `AUTOSIM_EVAL_SCRATCH_DIR` | run dir under `$TMPDIR` | Directory for temporary evaluation arrays (point at fast storage with free space for 3D data) |
 | `AUTOSIM_JULIA_DEPOT` | `~/.julia` | Precompiled Julia depot for Julia candidates |

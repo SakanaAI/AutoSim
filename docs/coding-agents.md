@@ -117,7 +117,7 @@ Any harness that supports an OpenAI-compatible endpoint (OpenCode, Pi, Codex CLI
 }
 ```
 
-Then run with `--agent opencode:ollama/qwen3-coder:30b`. Use a model with at least a 128k context window: prompts grow to tens of thousands of tokens as versions accumulate.
+Then run with `--agent opencode:ollama/qwen3-coder:30b`. Use a model with at least a 128k context window and at least a 16k output-token limit: prompts grow to tens of thousands of tokens as versions accumulate, and smaller context or output caps (such as 32k context or 8k output) can truncate generated solvers and write-ups.
 
 ### Pi with a vLLM server
 
