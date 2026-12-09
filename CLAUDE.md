@@ -67,7 +67,7 @@ Preserve these when changing code.
 - **Two planes across a JSON boundary.** The TypeScript control plane (`src/`) owns all state and
   orchestration. Stateless Python evaluator, observation, and render subprocesses
   (`py/autosim_eval/`, `py/autosim_render/`) do the numerical work and never open the KB; the viewer
-  data (`py/autosim_render/viewer_data.py`) read a read-only copy of it. They communicate across the
+  data (`py/autosim_render/viewer_data.py`) reads a read-only copy of it. They communicate across the
   eval boundary through JSON validated by the Zod schemas in `src/protocol/` (`evalProtocol`,
   `records`, `seed`, `runspec`). The evaluator (`src/eval/`) and the analysis method (`src/analysis/`)
   are injected into the loop, so tests replace both with stubs.

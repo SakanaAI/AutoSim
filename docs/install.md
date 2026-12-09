@@ -130,7 +130,7 @@ pass  node            Node 22.14.0
 pass  node sqlite     node:sqlite loads
 pass  package         autosim 0.1.0 at /usr/local/lib/node_modules/autosim
 pass  python          Python 3.12.13 at ~/.cache/autosim/python/bin/python, chosen by the environment of autosim setup
-pass  python imports  14 modules of the data plane import
+pass  python imports  11 modules of the data plane import
 info  python extras   imageio_ffmpeg (media) no, the_well (well) no, juliacall (julia) no, sympy (solvers) no, ...
 info  julia           not set up (Python candidates only; autosim setup --extras julia adds Julia)
 warn  sandbox         bubblewrap does not exist on darwin: candidate programs run under an in-process guard ...

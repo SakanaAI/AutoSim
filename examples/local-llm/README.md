@@ -78,7 +78,8 @@ cell, the table shows that the loop works with each model; it does not rank the 
   (`@mariozechner/pi-coding-agent`) on `damped_wave`.
 - gpt-oss-120b found a harmonic tide model with the M2, S2, K1 and O1 constituents on `tides_sf`.
 - Run wall time was 5 to 60 minutes. The median generation call took 141 s (Qwen3-Coder, 45 calls) and
-  158 s (gpt-oss-120b, 29 calls); 1 of 74 generation calls took longer than the default budget of 660 s.
+  158 s (gpt-oss-120b, 29 calls); 1 of 74 generation calls took longer than the 660 s budget used
+  in that test (the current default is 900 s).
 - AutoSim handled the errors of these models: invented `candidate.json` keys (rejected by the
   preflight, then repaired or recorded as no candidate), malformed equation mappings in write-ups (not
   used), and loops of `echo` commands after the files were written (the call ends at its budget).
