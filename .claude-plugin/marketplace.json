@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "AutoSim skills for scientific simulation discovery from trajectory data.",
-    "version": "0.1.0"
+    "version": "0.1.1"
   },
   "plugins": [
     {
       "name": "autosim",
       "source": "./plugins/claude",
       "description": "Discover executable Python or Julia simulation models from scientific trajectory data with AutoSim.",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "category": "science",
       "tags": [
         "autosim",
