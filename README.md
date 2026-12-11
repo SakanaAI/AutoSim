@@ -17,7 +17,7 @@
 
 Give AutoSim trajectories of a physical system and a question about its dynamics. Your coding agent writes a simulation program and revises it using feedback from AutoSim’s evaluator. The result is source code you can read, run, and edit, alongside the predictions and scores for each version.
 
-[Interactive blog](https://pub.sakana.ai/autosim/) · [Quickstart](#getting-started) · [Contributing](#contributing) · [Citation](#citation)
+[Interactive blog](https://pub.sakana.ai/autosim/) · [Quickstart](#getting-started) · [Contributing](#contributing) · [Citation](#citation) · [Contact](https://docs.google.com/forms/d/e/1FAIpQLSf7ZDfvOMcC9dS-QXYpv9DTA8qeGrtswziTUQYJvyiR_8l6iA/viewform)
 
 ![Observed and simulated trajectories side by side, followed by the search history and the Gray–Scott equations paired with their Python implementation.](docs/assets/autosim-overview.gif)
 
