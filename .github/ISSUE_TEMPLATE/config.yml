@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://github.com/SakanaAI/AutoSim/blob/main/docs/install.md
+    about: Installation, troubleshooting, and application setup guides
+  - name: Maintainer Contact Form
+    url: https://docs.google.com/forms/d/e/1FAIpQLSf7ZDfvOMcC9dS-QXYpv9DTA8qeGrtswziTUQYJvyiR_8l6iA/viewform
+    about: Direct contact form for collaborations or private questions

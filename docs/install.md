@@ -51,6 +51,8 @@ autosim --version
 
 Do not run `npm install -g github:SakanaAI/AutoSim` or `npm pack github:SakanaAI/AutoSim` directly: compiled `dist/` files are built during `npm pack` from a clone with dev dependencies installed (or distributed on npm and in release tarballs).
 
+To run AutoSim inside a Linux container with Node.js 22, Python 3.12, `uv`, and `bubblewrap` preconfigured (for GitHub Codespaces or local Docker/VS Code), open the repository with `.devcontainer/devcontainer.json`.
+
 - If npm 11 prints a warning that install scripts are not covered by `allowScripts`, ignore it: `npm ci` in the clone names `cbor-extract`, `esbuild`, `fsevents` and `protobufjs`, and `npm install -g` names `protobufjs` and `cbor-extract`. AutoSim does not depend on those install scripts; the build, the tarball and the tests work without them.
 - If `npm install -g` hits a permissions error, set a user prefix (`npm config set prefix ~/.local` and add `~/.local/bin` to `PATH`) or use a Node version manager.
 

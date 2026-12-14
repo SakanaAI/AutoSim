@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+title: "AutoSim: Programmatic Discovery of Physical Dynamics"
+message: "If you use AutoSim or build on this work, please cite the preprint."
+type: software
+authors:
+  - family-names: Wilson
+    given-names: Dennis G.
+  - family-names: Lange
+    given-names: Robert Tjarko
+  - family-names: Kulanthaivelu
+    given-names: Aravinth
+  - family-names: Druga
+    given-names: Stefania
+repository-code: "https://github.com/SakanaAI/AutoSim"
+url: "https://pub.sakana.ai/autosim/"
+license: Apache-2.0
+preferred-citation:
+  type: article
+  title: "Programmatic Discovery of Physical Dynamics"
+  authors:
+    - family-names: Wilson
+      given-names: Dennis G.
+    - family-names: Lange
+      given-names: Robert Tjarko
+    - family-names: Kulanthaivelu
+      given-names: Aravinth
+    - family-names: Druga
+      given-names: Stefania
+  year: 2026
+  journal: "arXiv preprint arXiv:2612.11280"
+  url: "https://arxiv.org/abs/2612.11280"
+  identifiers:
+    - type: other
+      value: "arXiv:2612.11280"
+      description: "arXiv preprint"

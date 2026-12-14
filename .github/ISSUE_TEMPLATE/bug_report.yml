@@ -1,0 +1,60 @@
+name: Bug Report
+description: Report a crash, wrong score, sandbox issue, or CLI bug in AutoSim
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the behavior you saw and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Command and reproduction steps
+      description: Exact command(s) run and a minimal synthetic dataset or example if possible.
+      placeholder: |
+        autosim run --app autosim --datasets damped_wave --agent claude --iterations 1 --kb ../runs/repro/kb.sqlite
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AutoSim version
+      description: Output of `autosim --version`
+      placeholder: "0.1.1"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "Ubuntu 24.04 / macOS 15.x"
+    validations:
+      required: true
+  - type: input
+    id: runtimes
+    attributes:
+      label: Node.js and Python versions
+      description: Output of `node --version` and `python3 --version`
+      placeholder: "Node v22.14.0, Python 3.12.13"
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent specification
+      description: Value passed to `--agent` (or `reference` / `stub`)
+      placeholder: "claude / codex:gpt-6.2-astra / reference"
+    validations:
+      required: false
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`autosim doctor` output"
+      description: Paste the output of `autosim doctor` (redact any private paths or keys if needed).
+      render: text
+    validations:
+      required: false

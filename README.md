@@ -42,7 +42,17 @@ autosim setup
 autosim doctor
 ```
 
-`autosim setup` creates the Python environment for the evaluator. If a check fails, `autosim doctor` prints a `fix:` line. See the [installation guide](docs/install.md) for building from source, install locations, npm permissions, optional scientific libraries, and Julia support.
+`autosim setup` creates the Python environment for the evaluator. If a check fails, `autosim doctor` prints a `fix:` line. See the [installation guide](docs/install.md) for building from source, install locations, npm permissions, optional scientific libraries, Julia support, and the Linux devcontainer.
+
+### Editor plugins
+
+Install the bundled AutoSim skills (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, `autosim-find-literature`) directly from this repository:
+
+- **Claude Code / Claude Desktop:** `/plugin install autosim --marketplace SakanaAI/AutoSim`
+- **Codex CLI / Codex Desktop:** `codex plugin marketplace add SakanaAI/AutoSim --ref main && codex plugin add autosim@sakana-autosim`
+- **Other agents or local copies:** `autosim skills install`
+
+The plugin installs the skills only; install the `autosim` CLI (`npm install -g @sakana-ai/autosim`) and Python environment (`autosim setup`) separately.
 
 ## Getting started
 

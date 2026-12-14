@@ -1,0 +1,21 @@
+name: Feature or Example Request
+description: Propose a new feature, domain metric, coding agent adapter, or scientific example
+title: "[request]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the feature, metric, or example dataset and what problem it addresses.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: |
+        For a new scientific example, include the data source and license, train/validation/test split, and how to interpret the baseline.
+        For a feature or metric, include proposed CLI flags or configuration.
+    validations:
+      required: false
