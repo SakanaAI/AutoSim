@@ -1,0 +1,24 @@
+{
+ "schema": "autosim-viewer-data/1",
+ "title": "AutoSim runs",
+ "runs": [
+  {
+   "key": "gray-scott",
+   "title": "Gray\u2013Scott Reaction\u2013Diffusion (The Well)",
+   "description": "",
+   "label": "Gray\u2013Scott Reaction\u2013Diffusion (The Well)",
+   "datasetId": "gray_scott_reaction_diffusion",
+   "versions": 9,
+   "rollout": "field2d"
+  },
+  {
+   "key": "plankton-patches",
+   "title": "Plankton patches in a drifting layer (synthetic)",
+   "description": "Synthetic data generated for this example by a model that is not given. Each trajectory holds two dimensionless concentration fields on a doubly periodic square of side 48 length units, sampled on a 48 x 48 grid (spacing 1 length unit) every 1 time unit:",
+   "label": "Plankton patches in a drifting layer (synthetic)",
+   "datasetId": "plankton_patches",
+   "versions": 5,
+   "rollout": "field2d"
+  }
+ ]
+}
