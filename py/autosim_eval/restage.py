@@ -50,10 +50,10 @@ REQUEST_PROVENANCE: dict[str, str] = {
     "comparisonCode": "kb: kb_meta.comparisonCode",
     "fieldNames": "kb: datasets.fieldNames",
     "staticFieldNames": "kb: datasets.staticFieldNames",
-    "exposeStaticFields": "run.json: spec.staticFields",
+    "exposeStaticFields": "derived: (spec.staticFields is not False) and bool(staticFieldNames) (matches deliversStaticFields)",
     "fit": "run.json: spec.fit",
     "objective": "run.json: spec.selectionObjective, else application (mirrors evalObjective())",
-    "nScoredFields": "run.json: spec.nScoredFields (omitted when unset, so an absent lever is byte-identical)",
+    "nScoredFields": "run.json: spec.nScoredFieldsBy[datasetId], else legacy spec.nScoredFields (omitted when unset)",
     "seed": "argument, else the staged v2 npz `seed`, else the eval default 0",
     "rolloutHorizon": "argument (the requested deep horizon)",
     "fitHorizon": "kb: simulations.metrics.admissionHorizon — fit at admission, roll long",
@@ -271,12 +271,11 @@ def build_restage_request(
         "accessCode": kb["accessCode"],
         "comparisonCode": kb["comparisonCode"],
         "fieldNames": kb["fieldNames"],
-        # Static context is delivered exactly as the loop delivers it: the NAMES always (the parent
-        # validates the declared channels either way) and the treatment switch from the run's own spec.
-        # Dropping these hands the candidate `static_fields = nothing`, which an acoustic solver takes
-        # as a homogeneous rho = c = 1 medium — a silently different program, not a failed one.
+        # Static context is delivered whenever the dataset declares static fields (matching
+        # src/loop/staticFields.ts deliversStaticFields), unless a legacy control bundle set
+        # spec.staticFields = false.
         "staticFieldNames": kb["staticFieldNames"],
-        "exposeStaticFields": spec.get("staticFields") is True,
+        "exposeStaticFields": (spec.get("staticFields") is not False) and bool(kb["staticFieldNames"]),
         "usedCapabilities": kb["usedCapabilities"],
         # Fit needs its train split; else val-only (matches discovery.reEvalSplits). val stays first.
         "splits": ["val", "train"] if do_fit else ["val"],
@@ -292,8 +291,13 @@ def build_restage_request(
     if fit_horizon is not None:
         req["fitHorizon"] = fit_horizon
     # Optional run-level levers — only when the run used them, so an absent lever is byte-identical.
-    if spec.get("nScoredFields") is not None:
-        req["nScoredFields"] = spec["nScoredFields"]
+    n_scored_by = spec.get("nScoredFieldsBy")
+    if isinstance(n_scored_by, dict) and kb["datasetId"] in n_scored_by:
+        n_scored = n_scored_by[kb["datasetId"]]
+    else:
+        n_scored = spec.get("nScoredFields")
+    if n_scored is not None:
+        req["nScoredFields"] = n_scored
     # The float32 staging bar. A re-stage exists to produce a viewable artifact, and the artifact most
     # worth re-staging is a SOLVING candidate's — precisely the case fp16 cannot represent.
     if spec.get("solvedRmse") is not None:

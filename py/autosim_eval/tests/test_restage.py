@@ -247,13 +247,42 @@ def test_static_field_treatment_is_reproduced(tmp_path):
     assert req["staticFieldNames"] == names
 
 
-def test_static_field_names_ride_even_when_the_treatment_was_off(tmp_path):
-    """The loop always sends the declared NAMES (the parent validates the channels either way) and
-    gates only the delivery switch, so a control-arm restage must match the control arm, not guess."""
-    b = _current_bundle(tmp_path, static_field_names=["density"], spec={"fit": True})
-    req = build_restage_request(b, "rotation-s001", 8, str(tmp_path / "o.npz"))
-    assert req["exposeStaticFields"] is False
-    assert req["staticFieldNames"] == ["density"]
+def test_static_fields_deliver_by_default_and_respect_legacy_control_off(tmp_path):
+    """Current public runs omit spec.staticFields and deliver static fields whenever staticFieldNames
+    is non-empty (matching deliversStaticFields); legacy control-arm bundles set staticFields=False."""
+    b_pub = _current_bundle(tmp_path / "pub", static_field_names=["density"], spec={"fit": True})
+    req_pub = build_restage_request(b_pub, "rotation-s001", 8, str(tmp_path / "o1.npz"))
+    assert req_pub["exposeStaticFields"] is True
+    assert req_pub["staticFieldNames"] == ["density"]
+
+    b_empty = _current_bundle(tmp_path / "empty", static_field_names=[], spec={"fit": True})
+    req_empty = build_restage_request(b_empty, "rotation-s001", 8, str(tmp_path / "o2.npz"))
+    assert req_empty["exposeStaticFields"] is False
+    assert req_empty["staticFieldNames"] == []
+
+    b_ctrl = _current_bundle(
+        tmp_path / "ctrl", static_field_names=["density"], spec={"fit": True, "staticFields": False}
+    )
+    req_ctrl = build_restage_request(b_ctrl, "rotation-s001", 8, str(tmp_path / "o3.npz"))
+    assert req_ctrl["exposeStaticFields"] is False
+    assert req_ctrl["staticFieldNames"] == ["density"]
+
+
+def test_n_scored_fields_by_dataset_and_legacy_fallback(tmp_path):
+    """Public runs record per-dataset scored channels in spec.nScoredFieldsBy[datasetId]; legacy
+    bundles record spec.nScoredFields. Matching datasets forward the count; others omit it."""
+    b_match = _current_bundle(
+        tmp_path / "match", spec={"fit": True, "nScoredFieldsBy": {"rotation": 1, "other": 2}}
+    )
+    assert build_restage_request(b_match, "rotation-s001", 8, "o")["nScoredFields"] == 1
+
+    b_other = _current_bundle(
+        tmp_path / "other", spec={"fit": True, "nScoredFieldsBy": {"cylinder_sim": 2}}
+    )
+    assert "nScoredFields" not in build_restage_request(b_other, "rotation-s001", 8, "o")
+
+    b_legacy = _current_bundle(tmp_path / "legacy", spec={"fit": True, "nScoredFields": 2})
+    assert build_restage_request(b_legacy, "rotation-s001", 8, "o")["nScoredFields"] == 2
 
 
 def test_legacy_bundle_without_static_columns_restages_as_the_control(tmp_path):
