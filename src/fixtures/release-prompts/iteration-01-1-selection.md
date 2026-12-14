@@ -25,7 +25,7 @@ One entry per line, oldest first: why each parent was chosen (`selection`) and w
 
 Each line is `id ← parents [tags] {failure mode} operator-judged=<what the framework's own diagnosis called for> — measurements`. The `operator-judged` field is a recorded reading, not an instruction: weigh it like any other measurement.
 
-- rotation-v1 (root) [agent, release-agent, confirmed] — valRMSE 0.5868
+- rotation-v1 (root) [agent, release-agent] — valRMSE 0.5868
 
 ### Read before you choose — the `autosim` tools are available to you now
 

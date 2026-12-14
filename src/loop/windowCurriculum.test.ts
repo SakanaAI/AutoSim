@@ -208,30 +208,14 @@ describe("the vision render is fed the RUN's channel layout (agent.ts has no KB 
   });
 });
 
-describe("confirm-seeds re-evaluates at the ADMISSION horizon, not the baked one", () => {
-  it("each confirm eval carries the same rolloutHorizon as the candidate eval", async () => {
+describe("admitted candidates run a single selection evaluation without confirm-seeds", () => {
+  it("runs zero extra confirmation seed evaluations in runDiscovery", async () => {
     const kb = new KB(":memory:");
     kb.addDataset({ id: "d1" });
     const ev = new RecordingEval(16);
     await runDiscovery(deps(kb, ev), spec({ iterations: 4, windowHorizon: 4 }));
     const confirms = ev.requests.filter((r) => r.seed !== undefined);
-    expect(confirms.length).toBe(4); // 4 iterations x 1 seed (CONFIRM_SEEDS)
-
-    // Every confirm runs at the candidate's own admission horizon — the PIN, not the seed-baked 16.
-    for (const r of confirms) expect(r.rolloutHorizon).toBe(4);
-    // A confirm at the seed-baked 16 would measure `confirmations` and seedValMean/Std against a
-    // different horizon than `admissionHorizon`.
-    expect(confirms.some((r) => r.rolloutHorizon === 16)).toBe(false);
-  });
-
-  it("under the default fixed schedule the confirm eval omits rolloutHorizon (byte-identical)", async () => {
-    const kb = new KB(":memory:");
-    kb.addDataset({ id: "d1" });
-    const ev = new RecordingEval(16);
-    await runDiscovery(deps(kb, ev), spec({ iterations: 1 }));
-    const confirms = ev.requests.filter((r) => r.seed !== undefined);
-    expect(confirms).toHaveLength(1);
-    for (const r of confirms) expect(r.rolloutHorizon).toBeUndefined();
+    expect(confirms).toHaveLength(0);
   });
 });
 

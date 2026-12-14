@@ -55,8 +55,6 @@ AutoSim admits any candidate that reaches tier `execution`. All four stored `mcT
 | `mc1_finite` | Finite rollout with temporal amplitude within `0.5` to `2.5` times the target over the selection horizon |
 | `error` | Meets `mc1_finite`, validation RMSE <= `1e5`, stability ratio <= `1000`, and conservation drifts <= `1e5` (printed as `error_bounded` in run logs; this is the highest passing tier) |
 
-Every admitted candidate is re-evaluated once on a fresh confirmation seed and marked confirmed if it still passes.
-
 ## Architecture and trust boundaries
 
 AutoSim owns dataset access, scoring, admission, durable state, and provenance. The trusted evaluator withholds validation and test targets from candidate programs and agent prompts. Preventing the coding agent process itself from reading held-out data files requires the Linux `bubblewrap` sandbox with data stored inside hidden application roots (or listed in `AUTOSIM_SANDBOX_HIDE`).

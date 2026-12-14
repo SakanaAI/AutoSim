@@ -33,7 +33,7 @@ Other run-related commands:
 These defaults have no CLI toggle in the public release (details in [design](design.md)):
 
 - The KB starts with each dataset's description, rubric, and reference sources (if provided); `--previous-kb` copies a prior run's KB instead and brings it up to date with the current application files ([continuing a run](#continuing-a-run)).
-- Admission requires tier `execution` (the program ran and returned the expected shape); every admitted candidate is re-scored on one fresh confirmation seed.
+- Admission requires tier `execution` (the program ran and returned the expected shape).
 - The reported version applies the dynamics gate (`valDynamicsPenalty < 0.7`) and code-copy check unless the application sets `penalties.dynamics: false`.
 - Declared static fields are passed to `rollout()`, and scored channels follow `ProblemSpec.n_scored_fields` (default: all channels).
 - Every scored rollout of admitted candidates is retained for replay.
@@ -98,4 +98,4 @@ All variables are optional.
 
 Variables prefixed with `AUTOSIM_INTERNAL_` (parent-to-child channels) and `AUTOSIM_TEST_` (test harness) are not user settings.
 
-See [glossary.md](glossary.md) for the four meanings of **seed** (seed JSON, evaluation seed, confirmation seed, and sample seed).
+See [glossary.md](glossary.md) for the three meanings of **seed** (seed JSON, evaluation seed, and sample seed).

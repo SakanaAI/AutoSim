@@ -21,7 +21,6 @@ import { replyIsProgramNotProse } from "../analysis/summaryPrompt.js";
 import {
   evaluateMc, tierLabel, ADMISSION_TIER, AMP_BAND,
 } from "../selection/criterion.js";
-import { mapLimit, evalConcurrency } from "../util/concurrency.js";
 import { selectionHorizonFor, TERMINAL_HORIZON, terminalHorizonFor } from "../selection/windowSchedule.js";
 import { query as lexicalQuery } from "../retrieval/lexical.js";
 import { crossDatasetSimulations } from "../retrieval/crossDataset.js";
@@ -144,9 +143,6 @@ export interface IterationParams {
    *  `rolloutHorizon` from the eval request so the seed-baked horizon applies (the default, and the
    *  only value that preserves an application's per-dataset horizon caps). */
   selectionHorizon?: number;
-  /** Multi-seed re-validation count: re-check an admitted candidate on this many fresh seeds; tag
-   *  `confirmed` if it admits on a majority. A run passes `CONFIRM_SEEDS`; absent = 0 (off). */
-  confirmSeeds?: number;
   /** Optional per-iteration audit sink. Called for every iteration. */
   emitTrace?: (e: TraceEvent) => void;
   /** Called when each agent call of the iteration starts (progress output). */
@@ -1108,8 +1104,6 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // Set on the admit path once this candidate's metrics can be compared against its parent's; read
   // by the trace emit below, which runs after. Null on every rejection and on every root.
   let inertIncrement: InertIncrement | null = null;
-  // Set on the admit path when confirmSeeds > 0; read by emitTrace after confirmation completes.
-  let confirmMs: number | undefined;
 
   // The agent calls of this iteration that failed (no candidate, or an auxiliary call whose record
   // carries a failure): all are recorded in `trace.jsonl`; fatal failures (`generation`,
@@ -1368,7 +1362,6 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       imageFeedback: result.candidate.imageFeedback,
       timingMs: {
         agent: agentMs, eval: evalMs,
-        ...(confirmMs !== undefined ? { confirm: confirmMs } : {}),
         ...(runSelection ? { selection: selectionMs } : {}),
         ...(summaryCall ? { summary: summaryMs } : {}),
       },
@@ -1554,70 +1547,6 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     };
   }
 
-  // 5b. CONFIRM — multi-seed re-validation. Re-evaluate the admitted
-  // candidate on fresh sample seeds (val split only); it is `confirmed` if it still
-  // admits on a majority.
-  const confirmSeeds = p.confirmSeeds ?? 0;
-  const confirmT0 = confirmSeeds > 0 ? Date.now() : 0;
-  if (confirmSeeds > 0) p.onPhase?.({ phase: "confirm", state: "start" });
-  // The confirm-seeds re-evals are INDEPENDENT (each a fresh subprocess with its own mkdtemp
-  // scratch + env, keyed on `seed`), and both aggregations below — `confirmations` (a count) and
-  // `seedVals` (mean/std) — are order-INVARIANT, so running them concurrently gives byte-identical
-  // results in less wall time than a serial loop.
-  const seedResults = await mapLimit(
-    Array.from({ length: confirmSeeds }, (_, i) => i + 1), // seeds 1..confirmSeeds
-    evalConcurrency(),
-    async (s): Promise<{ valRmse: number | null; admitted: boolean }> => {
-      try {
-        const rev = await evalClient.evaluate({
-          simulationId, datasetId: p.datasetId, runCode: result.candidate.runCode,
-          language: result.candidate.language, capabilityBundle: result.candidate.capabilityBundle,
-          usedCapabilities: result.candidate.usedCapabilities ?? [],
-          accessCode: dataset.accessCode,
-          comparisonCode: kb.getMeta("comparisonCode") ?? "", fieldNames: dataset.fieldNames,
-          staticFieldNames: dataset.staticFieldNames, exposeStaticFields: deliversStaticFields(dataset),
-          // Fit on confirm. `splits:["val"]` with `fit:true` is a SILENT NO-OP — `fit()` runs only
-          // when `train` is requested (runner.py writes `train_fit.npz` only then; simulation_runner.py
-          // gates on that file). Without `train`, `confirmations` (⇒ the `confirmed` flag) and
-          // `seedValMean`/`seedValStd` (the confidence bound) would grade the candidate's UNFITTED
-          // fallback — a different program than the one admitted.
-          //
-          // `val` stays FIRST and present: selection is `val > test > first`, and the `val*Penalty`
-          // facets + `rollout_horizon` are computed on the SELECTION split, which is what this path
-          // scores. (The neighbouring `scoreHeldOutTest` needs `val` ABSENT, for the mirror reason.)
-          // No `fitHorizon` is needed: `rolloutHorizon` below pins the WHOLE eval — train included — to
-          // the admission depth, so `fit()` sees exactly the supervision the candidate was admitted on.
-          splits: reEvalSplits(
-            result.candidate.runCode, result.candidate.capabilityBundle,
-          ),
-          fit: true, feedback: false, seed: s,
-          objective: evalObjective(), nScoredFields: p.nScoredFields,
-          // Re-confirm at the SAME horizon the candidate was admitted at. Without it a node admitted at
-          // window 2 is confirmed against the seed-baked 16, and `confirmations` / `seedValMean` /
-          // `seedValStd` mix horizons with `admissionHorizon`: two different measurements under one name.
-          rolloutHorizon: p.selectionHorizon,
-        });
-        // The confirm re-eval runs at the CURRENT selection horizon (undefined ⇒ the seed-baked one),
-        // gated with the default amplitude band.
-        const admitted = evaluateMc(rev).admit;
-        return { valRmse: rev.valRmse !== null && Number.isFinite(rev.valRmse) ? rev.valRmse : null, admitted };
-      } catch {
-        return { valRmse: null, admitted: false }; // a failed re-eval just doesn't count
-      }
-    },
-  );
-  if (confirmSeeds > 0) {
-    confirmMs = Date.now() - confirmT0;
-    p.onPhase?.({ phase: "confirm", state: "end", ms: confirmMs });
-  }
-  const confirmations = seedResults.filter((r) => r.admitted).length;
-  const seedVals: number[] = seedResults.map((r) => r.valRmse).filter((v): v is number => v !== null);
-  const confirmed = confirmSeeds > 0 && confirmations >= Math.ceil(confirmSeeds / 2);
-  const seedMean = seedVals.length ? seedVals.reduce((a, b) => a + b, 0) / seedVals.length : null;
-  const seedStd = seedMean !== null
-    ? Math.sqrt(seedVals.reduce((a, b) => a + (b - seedMean) ** 2, 0) / seedVals.length)
-    : null;
-
   // 6. EMIT — store simulation + analysis + lineage
   const metrics: Record<string, number> = {};
   if (ev.trainRmse !== null) metrics.trainRmse = ev.trainRmse;
@@ -1732,8 +1661,6 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   if (ev.valNTotalIc !== null && ev.valNTotalIc !== undefined) metrics.valNTotalIc = ev.valNTotalIc;
   if (ev.testRmse !== null && ev.testRmse !== undefined) metrics.testRmse = ev.testRmse;
   if (ev.oodRmse !== null && ev.oodRmse !== undefined) metrics.oodRmse = ev.oodRmse;
-  if (confirmSeeds > 0) metrics.confirmations = confirmations;
-  if (seedMean !== null) { metrics.seedValMean = seedMean; metrics.seedValStd = seedStd ?? 0; }
   // Horizon provenance. `admissionHorizon` is the horizon this node was ADMITTED at and is
   // written ONCE — re-scoring on window-advance never overwrites it, because the onset-vs-admission
   // facet needs the per-node admission horizon, not the current window.
@@ -1800,7 +1727,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   kb.addSimulation({
     id: simulationId,
     datasetId: p.datasetId,
-    tags: confirmed ? [...result.candidate.tags, "confirmed"] : result.candidate.tags,
+    tags: result.candidate.tags,
     runCode: result.candidate.runCode,
     language: result.candidate.language,
     capabilityBundle: result.candidate.capabilityBundle ?? null,
@@ -1983,10 +1910,6 @@ export interface DiscoveryOptions {
  * dataset in order, on one shared KB. A run uses one agent, with no per-iteration round-robin.
  */
 const HORIZON_SLICES = [1, 4, 8, 16] as const;
-
-/** Fresh sample seeds on which each admitted candidate of a run is re-validated (val split, at its
- *  admission horizon); it is tagged `confirmed` when it admits on a majority of them. */
-export const CONFIRM_SEEDS = 1;
 
 /** The three agent calls of an iteration, as the progress lines name them. */
 export type AgentCallKind = "selection" | "generation" | "write-up";
@@ -2456,7 +2379,6 @@ export async function runDiscovery(
         rolloutDir: opts.rolloutDir,
         rejectedRetention: opts.rejectedRetention,
         solvedRmse: run.solvedRmse, // fp32 staged frames for a solving candidate (see solved.ts)
-        confirmSeeds: CONFIRM_SEEDS,
         emitTrace: opts.onTrace,
         ...(opts.writeupMapping ? { writeupMapping: opts.writeupMapping, lastOfDataset: i === run.iterations - 1 } : {}),
       });

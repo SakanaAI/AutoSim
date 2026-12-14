@@ -49,15 +49,13 @@ describe("static-field control-plane propagation", () => {
       datasetId: "maze_ds",
       agent: "fixture",
       iteration: 0,
-      confirmSeeds: 1,
     });
     expect(log.admitted).toBe(true);
 
-    // No RE-SCORE role: the window never advances, so no re-score runs. Selection, confirmation and held-out remain.
+    // No RE-SCORE role: the window never advances, so no re-score runs. Selection and held-out remain.
     await scoreHeldOutTest(kb, evalClient, "maze_ds");
 
-    expect(requests.length).toBeGreaterThanOrEqual(3);
-    expect(requests.some((request) => request.seed === 1)).toBe(true);
+    expect(requests.length).toBeGreaterThanOrEqual(2);
     expect(requests.some((request) => request.splits.includes("test"))).toBe(true);
     expect(requests.every((request) =>
       request.exposeStaticFields

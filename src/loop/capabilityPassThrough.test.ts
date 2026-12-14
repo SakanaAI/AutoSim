@@ -19,7 +19,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FIXTURE = resolve(ROOT, "src", "fixtures", "capabilities", "rotation_python");
 
 describe("capability pass-through across evaluation roles", () => {
-  it("keeps the exact bundle for the selection, confirmation and held-out roles", async () => {
+  it("keeps the exact bundle for the selection and held-out roles", async () => {
     const capabilityBundle = packCapabilityDirectory(FIXTURE);
     const runCode = readFileSync(resolve(FIXTURE, "source", "simulation.py"), "utf8");
     const method: AnalysisMethod = {
@@ -59,7 +59,6 @@ describe("capability pass-through across evaluation roles", () => {
       datasetId: "rotation",
       agent: "fixture",
       iteration: 0,
-      confirmSeeds: 1,
       emitTrace: (event) => traces.push(event),
     });
     expect(log.admitted).toBe(true);
@@ -69,9 +68,9 @@ describe("capability pass-through across evaluation roles", () => {
 
     // There is no RE-SCORE role: re-scoring fires only when the window advances, and a pinned
     // horizon never advances. The remaining roles — selection,
-    // confirmation, held-out test — must still carry the exact bundle.
+    // held-out test — must still carry the exact bundle.
     await scoreHeldOutTest(kb, evalClient, "rotation");
-    expect(requests.length).toBeGreaterThanOrEqual(3);
+    expect(requests.length).toBeGreaterThanOrEqual(2);
     expect(requests.some((request) => request.splits?.includes("test"))).toBe(true);
     expect(requests.every(
       (request) => request.capabilityBundle?.capabilityHash === capabilityBundle.capabilityHash

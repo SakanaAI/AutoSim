@@ -139,8 +139,8 @@ def rollout(w, s, dt, n):
 ```
 
 ## Related simulations in the KB
-- rotation-v2 [agent, release-agent, confirmed]
-- rotation-v1 [agent, release-agent, confirmed]
+- rotation-v2 [agent, release-agent]
+- rotation-v1 [agent, release-agent]
 
 ## Optional simulator-capability implementation
 Every result is still a simulation and is scored by the same hidden evaluator. Choose exactly one implementation operation — `inline`, `configure`, `fork` or `author`; when uncertain, choose `inline`. Independently, `uses` IMPORTS listed capabilities into whatever you write. What each means, the directory layout and the copy recipe are in `autosim/references/capabilities.md`. The framework—not you—owns storage, validation, and promotion.

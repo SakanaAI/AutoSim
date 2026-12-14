@@ -38,9 +38,9 @@ describe("runIteration", () => {
     expect(kb.listAnalyses({ datasetId: "d1" })).toHaveLength(1);
   });
 
-  it("threads nScoredFields (velocity-only scoring) into every eval request", async () => {
+  it("threads nScoredFields (velocity-only scoring) into the selection eval request", async () => {
     // Records the outgoing EvalRequest so we can assert the RunSpec-level nScoredFields
-    // reaches the data plane on BOTH the selection eval and each confirm-seeds re-eval.
+    // reaches the data plane on the selection eval.
     const seen: (number | undefined)[] = [];
     const recording: EvalClient = {
       async evaluate(req) {
@@ -52,11 +52,9 @@ describe("runIteration", () => {
     };
     await runIteration({ kb, evalClient: recording, method: new StubAnalysis() }, {
       datasetId: "d1", agent: "a",
-      iteration: 0, nScoredFields: 2, confirmSeeds: 2,
+      iteration: 0, nScoredFields: 2,
     });
-    // selection eval + 2 confirm-seeds evals, all carrying nScoredFields=2.
-    expect(seen.length).toBe(3);
-    expect(seen.every((n) => n === 2)).toBe(true);
+    expect(seen).toEqual([2]);
   });
 
   it("harvests fit() into a first-class calibration when a fitted simulation is admitted", async () => {
@@ -83,33 +81,6 @@ describe("runIteration", () => {
     expect(cals[0]!.simulationIds).toEqual([log.simulationId]);
   });
 
-  it("confirm-seeds: runs ALL N re-evals (parallelized) and aggregates order-invariantly", async () => {
-    // The confirm loop is `mapLimit`-parallel. Correctness must be identical to serial —
-    // `confirmations` is a count and `seedValMean/Std` reduce order-invariantly. A recording client
-    // returns a distinct valRmse per seed and ADMITS seeds 1-3 (rmse 0.01) but not seed 4 (rmse 5.0
-    // and the wrong shape), across a partition-blind concurrency.
-    const seedsSeen: number[] = [];
-    const client: EvalClient = {
-      async evaluate(req) {
-        const s = req.seed ?? 0;
-        if (s > 0) seedsSeen.push(s); // a confirm re-eval (selection eval uses seed 0)
-        const val = s === 4 ? 5.0 : 0.01; // seed 4 returns the wrong shape: below execution
-        return EvalResponse.parse({ ran: true, shapeOk: s !== 4, finite: true, valRmse: val, rolloutHorizon: 4 });
-      },
-    };
-    const log = await runIteration({ kb, evalClient: client, method: new StubAnalysis() }, {
-      datasetId: "d1", agent: "a",
-      iteration: 0, confirmSeeds: 4,
-    });
-    expect(log.admitted).toBe(true);
-    // All four confirm seeds ran (none dropped by the parallelization).
-    expect(seedsSeen.sort()).toEqual([1, 2, 3, 4]);
-    const m = kb.getSimulation(log.simulationId)?.metrics as Record<string, number>;
-    expect(m.confirmations).toBe(3); // seeds 1-3 admit, seed 4 (wrong shape) does not
-    // seedValMean over the four finite vals {0.01,0.01,0.01,5.0} = 1.2575, order-invariant.
-    expect(m.seedValMean).toBeCloseTo((0.01 * 3 + 5.0) / 4, 9);
-  });
-
   it("stages the rollout artifact for an admit, rings it for a reject (only on selection eval)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rollouts-"));
     const dumpSeen: (string | undefined)[] = [];
@@ -129,7 +100,7 @@ describe("runIteration", () => {
     // ADMIT: the staged artifact must PERSIST.
     const admitLog = await runIteration({ kb, evalClient: makeClient(true), method: new StubAnalysis() }, {
       datasetId: "d1", agent: "a",
-      iteration: 0, rolloutDir: dir, confirmSeeds: 1,
+      iteration: 0, rolloutDir: dir,
       visionState,
     });
     expect(admitLog.admitted).toBe(true);
@@ -137,7 +108,6 @@ describe("runIteration", () => {
     expect(admitted).not.toBeNull();
     expect(existsSync(admitted!)).toBe(true);
     expect(visionState.lastAdmitted).toEqual({ id: admitLog.simulationId, rolloutPath: admitted });
-    // Only the SELECTION eval carried dumpRollout — the confirm-seed re-eval did not.
     expect(dumpSeen.filter(Boolean)).toHaveLength(1);
 
     // REJECT (wrong shape, below execution): the staged artifact must LEAVE the admitted namespace.
@@ -293,7 +263,7 @@ describe("runIteration", () => {
     const log = await runIteration(
       { kb, evalClient: new StubEvalClient(), method: proposalParentMethod, selector: new StubSelection() },
       {
-        datasetId: "d1", agent: "a", iteration: 2, confirmSeeds: 1,
+        datasetId: "d1", agent: "a", iteration: 2,
         emitTrace: (e) => traces.push(e),
         onPhase: (e) => phases.push(`${e.phase}:${e.state}`),
       },
@@ -301,10 +271,9 @@ describe("runIteration", () => {
     expect(log.admitted).toBe(true);
     expect(traces[0]!.declaredParents).toEqual([first.simulationId]);
     expect(traces[0]!.parentDeclarationWaived).toEqual({ expected: "one", received: 0 });
-    expect(typeof traces[0]!.timingMs.confirm).toBe("number");
     expect(kb.parentsOf(log.simulationId)).toEqual([first.simulationId]);
-    expect(phases).toContain("confirm:start");
-    expect(phases).toContain("confirm:end");
+    expect(phases).not.toContain("confirm:start");
+    expect(phases).not.toContain("confirm:end");
   });
 
   it("admits a passing candidate without fit() and harvests no calibration", async () => {
@@ -391,15 +360,22 @@ describe("runIteration", () => {
     expect(seenParentDiagnostics).toEqual([null, "worst field: temp (rmse 0.1)"]);
   });
 
-  it("multi-seed re-validation tags an admitted simulation confirmed", async () => {
-    const log = await runIteration(deps(kb), {
-      datasetId: "d1", agent: "a",
-      iteration: 0, confirmSeeds: 2,
+  it("admits a candidate with a single selection evaluation and no confirmation tag", async () => {
+    const reqs: any[] = [];
+    const recording: EvalClient = {
+      async evaluate(req) {
+        reqs.push(req);
+        return EvalResponse.parse({ ran: true, shapeOk: true, finite: true, valRmse: 0.01, rolloutHorizon: 4 });
+      },
+    };
+    const log = await runIteration({ kb, evalClient: recording, method: new StubAnalysis() }, {
+      datasetId: "d1", agent: "a", iteration: 0,
     });
     expect(log.admitted).toBe(true);
+    expect(reqs).toHaveLength(1);
     const sim = kb.getSimulation(log.simulationId);
-    expect(sim?.metrics.confirmations).toBe(2);   // re-admits on both fresh seeds
-    expect(sim?.tags).toContain("confirmed");
+    expect(sim?.metrics.confirmations).toBeUndefined();
+    expect(sim?.tags).not.toContain("confirmed");
   });
 
   it("rejects under execution MC when the simulation does not run, storing no simulation but a dead-end", async () => {
@@ -933,84 +909,7 @@ describe("scoreHeldOutTest fit-at-admission", () => {
   });
 });
 
-// The confirm-seeds re-eval must request `train` beside `val` when it fits. `fit()` runs only when
-// `train` is among the requested splits (runner.py writes train_fit.npz only then;
-// simulation_runner.py gates on the file), so with `splits:["val"]` the multi-seed re-validation
-// would grade the UNFITTED fallback: `confirmations` (⇒ the `confirmed` flag) and
-// `seedValMean`/`seedValStd` (the confidence bound) would describe a different program than the one
-// admitted. `rescoreAtWindow` uses the same rule (`definesFit ? ["val","train"]`).
-describe("confirm-seeds must actually fit", () => {
-  const FIT_CODE = "def fit(train):\n    pass\ndef rollout(w, s, dt, n):\n    return w";
-  const NO_FIT_CODE = "def rollout(w, s, dt, n):\n    return w";
-
-  /** Emits a FIXED candidate. `StubAnalysis` synthesises its own runCode, so it can never carry a
-   *  `def fit(` and could not reach the branch under test — the fixture must supply the source. */
-  const fixedCandidate = (runCode: string): AnalysisMethod => ({
-    name: "fixed",
-    async run() {
-      return {
-        candidate: { runCode, language: "python", tags: ["agent"], notes: "fixture" },
-        comparedSimulationIds: [], findings: "fixture", parents: [], 
-      };
-    },
-  });
-
-  /** Records every request; the candidate's source is whatever StubAnalysis emits. */
-  function recorder(reqs: any[]): EvalClient {
-    return {
-      async evaluate(req) {
-        reqs.push(req);
-        return EvalResponse.parse({ ran: true, shapeOk: true, finite: true, valRmse: 0.01, rolloutHorizon: 4 });
-      },
-    };
-  }
-  const confirmReqs = (reqs: any[]) => reqs.filter((r) => typeof r.seed === "number");
-
-  it("requests the train split on every confirm seed when the candidate defines fit()", async () => {
-    const kb = new KB(":memory:");
-    kb.addDataset({ id: "d1", description: "wave" });
-    const reqs: any[] = [];
-    await runIteration({ kb, evalClient: recorder(reqs), method: fixedCandidate(FIT_CODE) }, {
-      datasetId: "d1", agent: "a",
-      iteration: 0, confirmSeeds: 2,
-    });
-    const confirms = confirmReqs(reqs);
-    expect(confirms.length).toBe(2);
-    for (const r of confirms) {
-      expect(r.splits, "fit() cannot run without the train split").toContain("train");
-      expect(r.splits).toContain("val");
-    }
-  });
-
-  it("keeps `val` in the confirm splits so the selection split stays val", async () => {
-    // Split precedence is val > test > first, and the `val*Penalty` facets + `rollout_horizon`
-    // are computed on the SELECTION split. `["val","train"]` keeps sel=val, which is what the confirm
-    // path scores. (The neighbouring scoreHeldOutTest path needs `val` ABSENT, for the opposite reason.)
-    const kb = new KB(":memory:");
-    kb.addDataset({ id: "d1", description: "wave" });
-    const reqs: any[] = [];
-    await runIteration({ kb, evalClient: recorder(reqs), method: fixedCandidate(FIT_CODE) }, {
-      datasetId: "d1", agent: "a",
-      iteration: 0, confirmSeeds: 1,
-    });
-    expect(confirmReqs(reqs)[0].splits[0]).toBe("val");
-  });
-
-  it("does NOT request train when the candidate defines no fit() — train would be dead weight", async () => {
-    const kb = new KB(":memory:");
-    kb.addDataset({ id: "d1", description: "wave" });
-    const reqs: any[] = [];
-    await runIteration({ kb, evalClient: recorder(reqs), method: fixedCandidate(NO_FIT_CODE) }, {
-      datasetId: "d1", agent: "a",
-      iteration: 0, confirmSeeds: 2,
-    });
-    for (const r of confirmReqs(reqs)) expect(r.splits).toEqual(["val"]);
-  });
-
-});
-
-// The rule lives in ONE place (`reEvalSplits`), because four call sites need it. Pin it directly;
-// the call-site tests above pin that they USE it.
+// The rule lives in ONE place (`reEvalSplits`), because re-evaluation call sites need it. Pin it directly.
 describe("reEvalSplits: the one place the fit-needs-train rule lives", () => {
   const FIT = "def fit(train):\n    pass\ndef rollout(w,s,dt,n):\n    return w";
   const NO_FIT = "def rollout(w,s,dt,n):\n    return w";
