@@ -17,7 +17,7 @@
 
 Give AutoSim trajectories of a physical system and a question about its dynamics. Your coding agent writes a simulation program and revises it using feedback from AutoSim’s evaluator. The result is source code you can read, run, and edit, alongside the predictions and scores for each version.
 
-[Interactive blog](https://pub.sakana.ai/autosim/) · [Quickstart](#getting-started) · [Contributing](#contributing) · [Citation](#citation) · [Contact](https://docs.google.com/forms/d/e/1FAIpQLSf7ZDfvOMcC9dS-QXYpv9DTA8qeGrtswziTUQYJvyiR_8l6iA/viewform)
+[Interactive blog](https://pub.sakana.ai/autosim/) · [Live viewer demo](https://sakanaai.github.io/AutoSim/) · [Quickstart](#getting-started) · [Contributing](#contributing) · [Citation](#citation) · [Contact](https://docs.google.com/forms/d/e/1FAIpQLSf7ZDfvOMcC9dS-QXYpv9DTA8qeGrtswziTUQYJvyiR_8l6iA/viewform)
 
 ![Observed and simulated trajectories side by side, followed by the search history and the Gray–Scott equations paired with their Python implementation.](docs/assets/autosim-overview.gif)
 
@@ -94,7 +94,7 @@ The bundled skills cover installation, data preparation, search, and literature.
 
 ## Inspecting results
 
-The viewer follows a running search or opens a finished one. Select a version to compare rollout, residual, metrics, and code. Math-to-code mappings, when available, connect terms in a model with their implementation. From `first-run`, inspect the run from the terminal with:
+The viewer follows a running search or opens a finished one. Browse the [live static viewer demo](https://sakanaai.github.io/AutoSim/) (`gray-scott` and `plankton-patches`) to inspect rollouts, equations, and math-to-code mappings in your browser without installing AutoSim. Select a version to compare rollout, residual, metrics, and code. Math-to-code mappings, when available, connect terms in a model with their implementation. From `first-run`, inspect the run from the terminal with:
 
 ```sh
 autosim simulation best --dataset damped_wave --kb ../runs/first
