@@ -48,7 +48,8 @@ are excluded from `npm run typecheck`. Node 22.13 or newer is required (the KB u
   `autosim/tools/reference_damped_wave.py` is never given to the agent and serves the install
   check. `examples/plankton-patches/` generates a synthetic
   two-field dataset at staging time; its generating model `autosim/tools/reference_plankton.py` is
-  never given to the agent. `examples/turbulent-radiative-layer-2d/` is a paper dataset of The Well
+  never given to the agent. `examples/driven-oscillator/` is a minimal `pairs`-protocol starter application
+  (`fit` + `predict`, no autoregressive rollout). `examples/turbulent-radiative-layer-2d/` is a paper dataset of The Well
   (needs `autosim setup --extras well` and a download).
 - Without bubblewrap (always on macOS), Python candidates run under a weaker in-process guard with a
   warning, and Julia candidates are refused. `AUTOSIM_AGENT_SANDBOX=none` turns off the agent sandbox
@@ -79,7 +80,8 @@ Preserve these when changing code.
   reaches the tier `execution` (tiers `none < execution < mc1_finite < error`).
 - **Evaluation isolation is parent and child** (`src/eval/subprocess.ts`, `py/autosim_eval/`). The parent
   runs the dataset access code, holds the validation and test targets and scores; the child
-  (`python -m autosim_eval simulation-run`) runs the candidate's `rollout` and optional `fit(train)`.
+  (`python -m autosim_eval simulation-run` for `rollout`, or `pairs-run` for `pairs`) runs the candidate's
+  `rollout` or `predict` entry function and optional `fit(train)`.
   Under bubblewrap the child sees empty dataset roots.
 - **Agents run through one adapter.** `adapters/headless.sh` starts every coding agent through the
   headless CLI; an agent spec is `<harness>[:<model>][@<effort>]` (`docs/coding-agents.md`). Any other

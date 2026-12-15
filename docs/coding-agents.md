@@ -45,6 +45,7 @@ The short form `agent: claude:claude-opus-5-5@high` is equivalent. Model names m
 
 | Task | Examples | Model and effort |
 |---|---|---|
+| Paired regression (`pairs`) | Steady-state transfer functions, constitutive laws, tabular or spatial PDE surrogates | a fast model at effort `low` or `medium` (or a stronger model when complex fitting is needed) |
 | Small systems | 0D time series, ODEs, rigid-body or robot dynamics with a few fields | a fast model at effort `low` or `medium` (for example `claude:sonnet@medium`) |
 | Fields on grids | PDEs on 1D to 3D grids, several coupled fields, sub-stepped solvers | the strongest model of your agent at effort `high` or `xhigh` (for example `claude:claude-opus-5-5@high`) |
 
@@ -177,7 +178,7 @@ Any executable works as an agent. Pass its path to `--agent <path>` or set `comm
 
 | Call | `AUTOSIM_INTERNAL_AGENT_CALL` | Files AutoSim reads |
 |---|---|---|
-| Modification | unset | `simulation.py` (or `simulation.jl`), `proposal.json`, optional `candidate.json` (falls back to last fenced code block defining `rollout` on stdout) |
+| Modification | unset | `simulation.py` (or `simulation.jl`), `proposal.json`, optional `candidate.json` (falls back to last fenced code block defining `$AUTOSIM_INTERNAL_ENTRY_FUNCTION`, defaulting to `rollout`, on stdout) |
 | Selection | `selection` | `$AUTOSIM_INTERNAL_AGENT_REPLY_FILE` (for example `reply.md`), else stdout |
 | Write-up | `summary` | `$AUTOSIM_INTERNAL_AGENT_REPLY_FILE`, else stdout |
 

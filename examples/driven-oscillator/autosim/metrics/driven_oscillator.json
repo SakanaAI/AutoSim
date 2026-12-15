@@ -1,0 +1,31 @@
+{
+  "schema": "autosim-metrics/1",
+  "defaultMetric": "valRmse",
+  "metrics": [
+    {
+      "name": "valRmse",
+      "builtin": true,
+      "direction": "lower",
+      "unit": "mixed",
+      "description": "Root mean square error across gain and phase outputs on validation examples"
+    },
+    {
+      "name": "valGainRelError",
+      "function": "gain_rel_error",
+      "direction": "lower",
+      "unit": "fraction",
+      "description": "Mean relative error of the steady-state gain on validation examples"
+    },
+    {
+      "name": "valPhaseMae",
+      "function": "phase_mae",
+      "direction": "lower",
+      "unit": "rad",
+      "description": "Mean absolute phase lag error in radians on validation examples"
+    }
+  ],
+  "penalties": {
+    "dynamics": false,
+    "variance": false
+  }
+}
