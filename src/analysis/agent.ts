@@ -134,6 +134,7 @@ const ENV_ALLOW = new Set<string>([
   "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "PYTHONPYCACHEPREFIX",
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
   "http_proxy", "https_proxy", "no_proxy", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR",
+  "SAKANA_HOME", "SAKANA_BASE_URL", "SAKANA_CLI_BIN", "SAKANA_BIN",
   "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "OLLAMA_HOST",
   "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_GENAI_USE_VERTEXAI",
   "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_VERTEX_PROJECT_ID", "CLOUD_ML_REGION",
@@ -145,7 +146,7 @@ const ENV_ALLOW = new Set<string>([
 // application names it (`secret_env` in agent.yaml); the adapters never read a credential file themselves.
 const SECRET_ENV = new Set([
   "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CODEX_API_KEY",
-  "GOOGLE_API_KEY", "GEMINI_API_KEY", "CURSOR_API_KEY", "OPENROUTER_API_KEY",
+  "GOOGLE_API_KEY", "GEMINI_API_KEY", "CURSOR_API_KEY", "OPENROUTER_API_KEY", "SAKANA_API_KEY",
   "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
 ]);
 const SECRET_NAME = /(?:secret|token|password|credential|authorization|private[_-]?key|api[_-]?key|access[_-]?key)/i;
@@ -545,7 +546,9 @@ function executionComponents(resolvedCommand: string | null, target: AgentTarget
     ? [{ kind: "codex", path: join(env.CODEX_HOME ?? join(env.HOME ?? "", ".codex"), "config.toml") }]
     : target.harness === "claude"
       ? [{ kind: "claude", path: join(env.CLAUDE_CONFIG_DIR ?? join(env.HOME ?? "", ".claude"), "settings.json") }]
-      : [];
+      : target.harness === "sakana"
+        ? [{ kind: "sakana", path: join(env.SAKANA_HOME ?? join(env.HOME ?? "", ".sakana"), "config.toml") }]
+        : [];
   for (const c of configCandidates) {
     const hash = fileDigest(c.path);
     if (hash) configFingerprints.push({ ...c, sha256: hash });

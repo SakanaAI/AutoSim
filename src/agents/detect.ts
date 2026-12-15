@@ -13,6 +13,8 @@
 //   Gemini CLI   GEMINI_CLI=1. GEMINI_MODEL is visible only when the user set it.
 //   OpenCode     OPENCODE=1 (and AGENT=1, OPENCODE_PID). The model is not exported.
 //   Pi           PI_CODING_AGENT=true. The model is not exported.
+//   Sakana Code  Does not export a launching-agent marker variable yet; runs launched from
+//                Sakana Code pass `--agent` or use `agent.yaml`.
 //
 // Where the model is not visible, the resolution reads the harness's own default model setting
 // (`src/agents/model.ts`). The setup procedure writes the launching agent's own harness and model

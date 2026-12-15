@@ -1,7 +1,7 @@
 #!/bin/sh
 # The AutoSim agent adapter: every agent call of a run goes through the headless CLI (npm package
 # @roberttlange/headless, a dependency of AutoSim), which starts Claude Code, Codex CLI, Gemini CLI,
-# OpenCode, Pi, Cursor CLI, Antigravity and ACP agents behind one command line. AutoSim runs this file for each
+# OpenCode, Pi, Cursor CLI, Antigravity, Sakana Code and ACP agents behind one command line. AutoSim runs this file for each
 # call (docs/coding-agents.md); a user installs nothing on PATH for it. Each attempt runs
 #
 #   headless <agent> --debug --usage --model <model> [--reasoning-effort <effort>]
@@ -10,7 +10,7 @@
 # (Pi with a prompt over ARG_LIMIT bytes: `--prompt @<attempt>.prompt.md` in place of --prompt-file.)
 #
 # Inputs, set by AutoSim from the run's agent (src/agents/spec.ts):
-#   AUTOSIM_INTERNAL_AGENT_HARNESS  the headless agent: claude, codex, gemini, opencode, pi, cursor, antigravity or acp
+#   AUTOSIM_INTERNAL_AGENT_HARNESS  the headless agent: claude, codex, gemini, opencode, pi, cursor, antigravity, sakana or acp
 #   AUTOSIM_INTERNAL_AGENT_MODEL    the model; required, so headless never falls back to a built-in model
 #   AUTOSIM_INTERNAL_AGENT_EFFORT   reasoning effort: low, medium, high or xhigh; unset: the agent's default
 #   AUTOSIM_HEADLESS_BIN            the headless CLI that AutoSim resolved (its own dependency first)
@@ -107,9 +107,9 @@ kill_tree() {
 }
 
 case "$AD_HARNESS" in
-  claude|codex|gemini|opencode|pi|cursor|antigravity|acp) ;;
+  claude|codex|gemini|opencode|pi|cursor|antigravity|sakana|acp) ;;
   "") ad_fail "no agent named (AUTOSIM_INTERNAL_AGENT_HARNESS)" ;;
-  *) ad_fail "unknown agent '$AD_HARNESS' (claude, codex, gemini, opencode, pi, cursor, antigravity, acp)" ;;
+  *) ad_fail "unknown agent '$AD_HARNESS' (claude, codex, gemini, opencode, pi, cursor, antigravity, sakana, acp)" ;;
 esac
 [ -n "$AD_MODEL" ] || ad_fail "no model (AUTOSIM_INTERNAL_AGENT_MODEL); name one with --agent $AD_HARNESS:<model> or in agent.yaml (docs/coding-agents.md)"
 EFFORT="$AD_EFFORT"
@@ -256,7 +256,7 @@ pi_usage() {
 # when there is none. Mode `model`: the same reading for a model the agent CLI or its provider does not
 # know. Mode `limit`: the same reading for a usage-limit refusal. Error texts are the error fields of the events that the provider or the agent
 # CLI raised as errors (Claude Code and Cursor `is_error` and `api_error_status`, Codex `error`,
-# `turn.failed` and error items, Gemini CLI `status: error`, OpenCode and ACP `error`, Pi `stopReason: error`) and the
+# `turn.failed` and error items, Sakana Code `turn.failed`, Gemini CLI `status: error`, OpenCode and ACP `error`, Pi `stopReason: error`) and the
 # plain lines before the final message (headless and agent stderr). The agent's own text (assistant
 # messages, a result that is no error, the final message) is never read in these modes, so an agent
 # that writes "the page returned 403 Forbidden" is not refused. Mode `last`: the last text that reads
@@ -269,7 +269,7 @@ AUTH_PATTERN='failed to authenticate|authentication[ _](error|failed|required)|i
 # account"), OpenCode ("Model not found: <model>"), Pi ("Model "<model>" not found"). Codex's warning
 # "Model metadata for `<model>` not found" names a model it can still use and does not match.
 MODEL_PATTERN='issue with the selected model|model_not_found|model is not supported|model not found|model "[^"]+" not found'
-LIMIT_PATTERN='usage limit|hit your (usage |session |weekly )?limit'
+LIMIT_PATTERN='usage limit|hit your (usage |session |weekly )?limit|usage_limit_reached'
 agent_error() {
   case "$2" in model) _pattern="$MODEL_PATTERN" ;; limit) _pattern="$LIMIT_PATTERN" ;; *) _pattern="$AUTH_PATTERN" ;; esac
   node -e '

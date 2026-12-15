@@ -10,7 +10,7 @@ Complete reference for `autosim run` flags, fixed release behaviors, automatic s
 | `--datasets <csv>` | required | Comma-separated dataset IDs, searched in order on one shared KB |
 | `--app <dir>` | none | Application directory defining datasets ([applications](applications.md)); repeatable. Exported as `AUTOSIM_APP_DIR` to subprocesses and recorded in `run.json` |
 | `--iterations <n>` | `0` | Iterations per dataset (`0` prepares the run and scores reference controls only) |
-| `--agent <spec>` | `agent.yaml`, else launching agent | Coding agent: `claude`, `codex`, `gemini`, `opencode`, `pi`, `cursor`, or `antigravity`, with optional `:<model>` and `@<effort>` (for example `claude:claude-opus-5-5@high`), or a custom adapter path ([coding agents](coding-agents.md)) |
+| `--agent <spec>` | `agent.yaml`, else launching agent | Coding agent: `claude`, `codex`, `gemini`, `opencode`, `pi`, `cursor`, `antigravity`, or `sakana`, with optional `:<model>` and `@<effort>` (for example `claude:claude-opus-5-5@high`), or a custom adapter path ([coding agents](coding-agents.md)) |
 | `--simulation-lang <lang>` | `python` | Candidate language: `python` or `julia` (Julia requires Linux with `bubblewrap`) |
 | `--solved-rmse <value>` | `1e-4` | Early stop per dataset once every scored channel of its reported version has validation RMSE <= `<value>` (absolute, in data units; `0` disables early stop) |
 | `--previous-kb <path>` | none | Continue a finished run by copying its `kb.sqlite` (or run directory) as the starting KB for a new `--kb`, under the current application files ([continuing a run](#continuing-a-run)) |

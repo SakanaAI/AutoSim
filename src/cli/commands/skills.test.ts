@@ -39,11 +39,13 @@ describe("autosim skills", () => {
     const home = tmp();
     mkdirSync(join(home, ".claude"));
     mkdirSync(join(home, ".codex"));
+    mkdirSync(join(home, ".sakana"));
     const dests = resolveSkillDestinations({}, { HOME: home });
     expect(dests).toEqual([
       join(home, ".agents", "skills"),
       join(home, ".claude", "skills"),
       join(home, ".codex", "skills"),
+      join(home, ".sakana", "skills"),
     ]);
   });
 
@@ -53,7 +55,10 @@ describe("autosim skills", () => {
       join(home, ".gemini", "skills"),
       join(home, ".claude", "skills"),
     ]);
-    expect(resolveSkillDestinations({ target: "all" }, { HOME: home })).toHaveLength(5);
+    expect(resolveSkillDestinations({ target: "sakana" }, { HOME: home })).toEqual([
+      join(home, ".sakana", "skills"),
+    ]);
+    expect(resolveSkillDestinations({ target: "all" }, { HOME: home })).toHaveLength(6);
     expect(() => resolveSkillDestinations({ target: "unknown" }, { HOME: home })).toThrow(/unknown skills target/);
     expect(() => resolveSkillDestinations({ target: "claude", dir: tmp() }, { HOME: home })).toThrow(/--dir names one directory/);
   });
@@ -95,6 +100,7 @@ describe("autosim skills", () => {
     mkdirSync(join(repo, "sub", "dir"), { recursive: true });
     expect(projectRoot(join(repo, "sub", "dir"))).toBe(repo);
     expect(resolveSkillDestinations({ project: true, target: "codex" }, { HOME: home }, join(repo, "sub"))).toEqual([join(repo, ".codex", "skills")]);
+    expect(resolveSkillDestinations({ project: true, target: "sakana" }, { HOME: home }, join(repo, "sub"))).toEqual([join(repo, ".sakana", "skills")]);
     expect(() => resolveSkillDestinations({ project: true, dir: tmp() }, { HOME: home })).toThrow(/--dir names one directory/);
     const report = installSkills({ project: true, target: "claude" }, { HOME: home }, skillsSourceDir(), repo);
     expect(report.destinations).toEqual([join(repo, ".claude", "skills")]);

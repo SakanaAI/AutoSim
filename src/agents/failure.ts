@@ -63,6 +63,7 @@ const LOGIN: Record<Harness, string> = {
   pi: "set the API key of Pi's provider again (see `pi --help`)",
   cursor: "log in again with `agent login` (the Cursor CLI), or set CURSOR_API_KEY",
   antigravity: "start `agy` once and sign in again",
+  sakana: "log in again with `sakana login` (or `sakana login --manual`), or set SAKANA_API_KEY",
 };
 
 /** How to install each harness (docs/coding-agents.md, "Supported agents"). */
@@ -74,6 +75,7 @@ const INSTALL: Record<Harness, string> = {
   pi: "npm install -g @earendil-works/pi-coding-agent",
   cursor: "curl https://cursor.com/install -fsS | bash",
   antigravity: "install the Antigravity CLI (`agy`, https://antigravity.google/docs/getting-started.md)",
+  sakana: "curl -fsSL https://dl.code.sakana.ai/cli/install.sh | sh",
 };
 
 /** Where each harness lists the models it accepts. */
@@ -85,6 +87,7 @@ const LIST_MODELS: Record<Harness, string> = {
   pi: "`pi --list-models`",
   cursor: "`agent models`",
   antigravity: "start `agy` and type /model",
+  sakana: "start `sakana` and type /model",
 };
 
 function harnessOf(agent: string): Harness | null {

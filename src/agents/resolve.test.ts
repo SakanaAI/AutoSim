@@ -52,6 +52,8 @@ describe("agent spec strings", () => {
       .toEqual({ kind: "harness", harness: "opencode", model: "ollama/qwen3:32b", effort: null });
     expect(parseAgentSpec("antigravity:gemini-3-pro"))
       .toEqual({ kind: "harness", harness: "antigravity", model: "gemini-3-pro", effort: null });
+    expect(parseAgentSpec("sakana:fugu-max@high"))
+      .toEqual({ kind: "harness", harness: "sakana", model: "fugu-max", effort: "high" });
   });
 
   it("keeps an `@` that is not an effort word in the model (Vertex model ids)", () => {
@@ -68,7 +70,7 @@ describe("agent spec strings", () => {
   });
 
   it("formats what it parses", () => {
-    for (const s of ["claude", "codex:gpt-x", "gemini@low", "pi:openai/gpt-x@high", "antigravity:gemini-3-pro", "/abs/agent"]) {
+    for (const s of ["claude", "codex:gpt-x", "gemini@low", "pi:openai/gpt-x@high", "antigravity:gemini-3-pro", "sakana:fugu-max@high", "/abs/agent"]) {
       expect(formatAgentSpec(parseAgentSpec(s))).toBe(s);
     }
   });
@@ -207,11 +209,12 @@ describe("resolution order", () => {
       "effort high; chosen by detected (CLAUDECODE, CLAUDE_EFFORT)");
   });
 
-  it("prefers the harness's model variable, and takes the model of Codex's config.toml and Antigravity's settings.json", () => {
-    const bin = fakeBin(["claude", "codex", "agy", "headless"]);
+  it("prefers the harness's model variable, and takes the model of Codex's config.toml, Antigravity's settings.json, and Sakana Code's state.json", () => {
+    const bin = fakeBin(["claude", "codex", "agy", "sakana", "headless"]);
     const home = homeWith({
       ".codex/config.toml": "# c\nmodel = \"gpt-config\"\n[profiles.x]\nmodel = \"other\"\n",
       ".gemini/antigravity-cli/settings.json": JSON.stringify({ model: "antigravity-default-model" }),
+      ".sakana/state.json": JSON.stringify({ model: "fugu-max", reasoningEffort: "high" }),
     });
     const claude = resolveRunAgents({ needAgent: true, probe: false,
       env: { ...adapters, PATH: bin, HOME: home, CLAUDECODE: "1", ANTHROPIC_MODEL: "from-env" } });
@@ -226,14 +229,36 @@ describe("resolution order", () => {
       modelFrom: join(home, ".gemini", "antigravity-cli", "settings.json"),
     });
     expect(agy.main.harnessBinary?.path).toBe(join(bin, "agy"));
+    const sakanaFromHome = resolveRunAgents({ agent: "sakana", needAgent: true, probe: false, env: { ...adapters, PATH: bin, HOME: home } });
+    expect(sakanaFromHome.main).toMatchObject({
+      spec: "sakana:fugu-max",
+      harness: "sakana",
+      model: "fugu-max",
+      modelFrom: join(home, ".sakana", "state.json"),
+    });
+    expect(sakanaFromHome.main.harnessBinary?.path).toBe(join(bin, "sakana"));
+    const customSakanaHome = homeWith({ "state.json": JSON.stringify({ model: "sakana-custom" }) });
+    const sakanaFromCustomHome = resolveRunAgents({
+      agent: "sakana", needAgent: true, probe: false, env: { ...adapters, PATH: bin, HOME: scratch(), SAKANA_HOME: customSakanaHome },
+    });
+    expect(sakanaFromCustomHome.main).toMatchObject({
+      spec: "sakana:sakana-custom",
+      modelFrom: join(customSakanaHome, "state.json"),
+    });
+    const sakanaFromEnv = resolveRunAgents({
+      agent: "sakana", needAgent: true, probe: false, env: { ...adapters, PATH: bin, HOME: home, SAKANA_MODEL: "fugu-from-env" },
+    });
+    expect(sakanaFromEnv.main).toMatchObject({ spec: "sakana:fugu-from-env", modelFrom: "SAKANA_MODEL" });
   });
 
   it("stops in one line that says how to set the model when no source has one", () => {
-    const bin = fakeBin(["claude", "agy", "headless"]);
+    const bin = fakeBin(["claude", "agy", "sakana", "headless"]);
     expect(() => resolveRunAgents({ agent: "claude", needAgent: true, probe: false, env: { ...adapters, PATH: bin, HOME: scratch() } }))
       .toThrow(/^agent 'claude': no model for Claude Code; name one with --agent claude:<model> or `model:` in the application's agent\.yaml, or set `model` in ~\/\.claude\/settings\.json \(docs\/coding-agents\.md\)$/);
     expect(() => resolveRunAgents({ agent: "antigravity", needAgent: true, probe: false, env: { ...adapters, PATH: bin, HOME: scratch() } }))
       .toThrow(/^agent 'antigravity': no model for Antigravity; name one with --agent antigravity:<model> or `model:` in the application's agent\.yaml, or set `model` in ~\/\.gemini\/antigravity-cli\/settings\.json \(docs\/coding-agents\.md\)$/);
+    expect(() => resolveRunAgents({ agent: "sakana", needAgent: true, probe: false, env: { ...adapters, PATH: bin, HOME: scratch() } }))
+      .toThrow(/^agent 'sakana': no model for Sakana Code; name one with --agent sakana:<model> or `model:` in the application's agent\.yaml, or set `SAKANA_MODEL` or `model` in ~\/\.sakana\/state\.json \(set with `\/model` in `sakana`\) \(docs\/coding-agents\.md\)$/);
   });
 
   it("drops a launching session's effort the headless CLI cannot pass, and refuses one the user named", () => {

@@ -7,7 +7,7 @@ This guide takes you from a fresh machine to your first AutoSim run. It assumes 
 | Component | Purpose | Location |
 |---|---|---|
 | AutoSim | `autosim` CLI (TypeScript), Python data plane (evaluator, metrics, rendering), the viewer page (`viewer/`), and bundled Agent Skills (`skills/`) | npm global prefix (for example `/usr/local/lib/node_modules/@sakana-ai/autosim`) |
-| Agent skills | Guides installed by `autosim skills install` (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, `autosim-find-literature`) | `~/.agents/skills/` and detected `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/skills/`, `~/.cursor/skills/` |
+| Agent skills | Guides installed by `autosim skills install` (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, `autosim-find-literature`) | `~/.agents/skills/` and detected `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/skills/`, `~/.cursor/skills/`, `~/.sakana/skills/` |
 | Python environment | Core numerical and visualization libraries (`py/requirements.txt`), created by `autosim setup` | `~/.cache/autosim/python` (or `$XDG_CACHE_HOME/autosim/python`) |
 | Setup record | Records the interpreter path for all subsequent commands | `~/.config/autosim/python.json` (or `$XDG_CONFIG_HOME/autosim/python.json`) |
 | Temporary scratch | Split caches, per-eval scratch arrays, and agent working directories | `$TMPDIR` (override eval scratch with `AUTOSIM_EVAL_SCRATCH_DIR`) |
@@ -106,25 +106,26 @@ Julia runs only on Linux with `bubblewrap` because `juliacall` executes outside 
 autosim skills install
 ```
 
-This copies `autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, and `autosim-find-literature` into the skills directories of your coding agents, so your agent knows how to check an installation, prepare scientific data, scaffold problems, run searches, launch `autosim viz ui`, and find reference papers and public datasets for a problem. Run in a terminal, the command asks two questions: install for every project (your home directory: `~/.agents/skills` and `~/.<agent>/skills`) or for this project only (`<project>/.agents/skills` and `<project>/.<agent>/skills`, where the project is the Git repository of the current directory, else the current directory), and for which agents (default: `agents` and each agent with a configuration directory in your home directory, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`).
+This copies `autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, and `autosim-find-literature` into the skills directories of your coding agents, so your agent knows how to check an installation, prepare scientific data, scaffold problems, run searches, launch `autosim viz ui`, and find reference papers and public datasets for a problem. Run in a terminal, the command asks two questions: install for every project (your home directory: `~/.agents/skills` and `~/.<agent>/skills`) or for this project only (`<project>/.agents/skills` and `<project>/.<agent>/skills`, where the project is the Git repository of the current directory, else the current directory), and for which agents (default: `agents` and each agent with a configuration directory in your home directory, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`, `~/.sakana`).
 
 With an option, or when no terminal is attached (for example from a coding agent's shell), it installs without asking, into the home directory by default:
 
 - `--project`: into the current project instead of the home directory: the top level of the Git repository that holds the current directory (`git rev-parse --show-toplevel`, which can be a parent directory), else the current directory;
-- `--target <claude|codex|gemini|cursor|agents|all>` (comma-separated): the agents to install for;
+- `--target <claude|codex|gemini|cursor|sakana|agents|all>` (comma-separated): the agents to install for;
 - `--dir <path>`: into one directory, without the per-agent layout;
 - `--dry-run`: print the directories without writing (run it first when a coding agent installs the skills: without a terminal, the command writes into `~/.agents/skills` and the skills directory of each agent found in your home directory).
 
 `autosim skills list` shows the bundled skills.
 
-### Or install as a desktop plugin (Claude Desktop and Codex)
+### Or install for a desktop app (Claude Desktop, Codex Desktop, and Sakana Code Desktop)
 
-Instead of `autosim skills install`, you can install the same four skills directly from this repository as a plugin:
+Instead of `autosim skills install` for all targets, you can set up skills directly for your desktop coding app:
 
 - **Claude Desktop (Code tab) / Claude Code:** Add `SakanaAI/AutoSim` under **Customize > Plugins > Add marketplace** and install `autosim`, or run `/plugin install autosim --marketplace SakanaAI/AutoSim` (on earlier Claude Code versions: `claude plugin marketplace add SakanaAI/AutoSim && claude plugin install autosim@sakana-autosim`).
 - **Codex Desktop / Codex CLI:** Run `codex plugin marketplace add SakanaAI/AutoSim --ref main` and `codex plugin add autosim@sakana-autosim`, then restart the desktop app.
+- **Sakana Code Desktop / CLI:** Sakana Code discovers Agent Skills automatically from `~/.sakana/skills/` and `~/.agents/skills/` (or `<project>/.sakana/skills/` with `--project`). Install the bundled skills with `autosim skills install --target sakana` (or `autosim skills install`), then open your project folder in Sakana Code Desktop (`⌘O` / **Projects > +**) or run `sakana` in the folder.
 
-The plugin bundles the skills only; steps 2 and 3 (`autosim` CLI and `autosim setup`) still install locally on your machine (`autosim-quickstart` checks for `autosim` and guides the install if it is missing).
+The desktop plugins and skills bundle the guides only; steps 2 and 3 (`autosim` CLI and `autosim setup`) still install locally on your machine (`autosim-quickstart` checks for `autosim` and guides the install if it is missing).
 
 ## 5. Check the installation
 

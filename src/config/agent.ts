@@ -6,7 +6,7 @@
 //   agent: claude:claude-opus-5-5@xhigh      # an agent spec string (src/agents/spec.ts)
 //
 //   agent:
-//     harness: claude                        # claude | codex | gemini | opencode | pi | cursor | antigravity
+//     harness: claude                        # claude | codex | gemini | opencode | pi | cursor | antigravity | sakana
 //     model: claude-opus-5-5                 # optional: the harness's default model when omitted
 //     effort: xhigh                          # optional
 //

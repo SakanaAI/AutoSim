@@ -46,13 +46,14 @@ autosim doctor
 
 ### Editor plugins
 
-Install the bundled AutoSim skills (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, `autosim-find-literature`) directly from this repository:
+Install the bundled AutoSim skills (`autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, `autosim-find-literature`) directly from this repository or via `autosim skills install`:
 
 - **Claude Code / Claude Desktop:** `/plugin install autosim --marketplace SakanaAI/AutoSim`
 - **Codex CLI / Codex Desktop:** `codex plugin marketplace add SakanaAI/AutoSim --ref main && codex plugin add autosim@sakana-autosim`
+- **Sakana Code Desktop / CLI:** `autosim skills install --target sakana` (or `autosim skills install`, which installs into `~/.sakana/skills/` and `~/.agents/skills/` for both Sakana Code Desktop and `sakana` CLI), then open your project folder in Sakana Code Desktop or run `sakana` in the folder
 - **Other agents or local copies:** `autosim skills install`
 
-The plugin installs the skills only; install the `autosim` CLI (`npm install -g @sakana-ai/autosim`) and Python environment (`autosim setup`) separately.
+The plugin or skills install copies the skills only; install the `autosim` CLI (`npm install -g @sakana-ai/autosim`) and Python environment (`autosim setup`) separately.
 
 ## Getting started
 
@@ -125,7 +126,7 @@ Read the final `[error]` and `fix:` lines. For authentication, quota, or repeate
 
 ## Coding agents
 
-AutoSim supports Claude Code (`claude`), Codex CLI (`codex`), Gemini CLI (`gemini`), OpenCode (`opencode`), Pi (`pi`), Cursor CLI (`cursor`, installed as `agent`), and Antigravity (`antigravity`, installed as `agy`). Use `--agent` to choose a harness, optionally with a model and reasoning effort accepted by that harness. One iteration makes up to 3 agent calls. Measured per iteration: about 0.7 to 0.9 M tokens with Codex CLI and `gpt-6.2-astra`, 1.2 to 1.8 M with `gpt-6.2-sol`, and 1.3 to 1.8 M with Claude Opus 5.5 at effort `high`, most of it cached input. With Codex, the reasoning effort changed these counts little. Start with a cheaper model at effort `low` and move to a stronger model or a higher effort when the search stops improving. The [coding agent guide](docs/coding-agents.md) covers authentication, local models, custom adapters, and usage costs.
+AutoSim supports Claude Code (`claude`), Codex CLI (`codex`), Gemini CLI (`gemini`), OpenCode (`opencode`), Pi (`pi`), Cursor CLI (`cursor`, installed as `agent`), Antigravity (`antigravity`, installed as `agy`), and Sakana Code (`sakana`). Use `--agent` to choose a harness, optionally with a model and reasoning effort accepted by that harness. One iteration makes up to 3 agent calls. Measured per iteration: about 0.7 to 0.9 M tokens with Codex CLI and `gpt-6.2-astra`, 1.2 to 1.8 M with `gpt-6.2-sol`, and 1.3 to 1.8 M with Claude Opus 5.5 at effort `high`, most of it cached input. With Codex, the reasoning effort changed these counts little. Start with a cheaper model at effort `low` and move to a stronger model or a higher effort when the search stops improving. The [coding agent guide](docs/coding-agents.md) covers authentication, local models, custom adapters, and usage costs.
 
 ## Safety
 

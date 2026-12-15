@@ -284,6 +284,35 @@ describe("adapters/headless.sh", () => {
       `antigravity --debug --usage --model m-fixture --work-dir ${f.wd} --prompt-file headless.retry-001.prompt.md`);
   });
 
+  it("passes model and effort to Sakana Code, accepts large prompts via stdin, and detects auth and usage-limit failures", () => {
+    const f = fixture({ headless: FAKE_HEADLESS });
+    const big = `Write \`simulation.py\`.\n${"z".repeat(130_000)}\n`;
+    const r = run(f, { AUTOSIM_INTERNAL_AGENT_HARNESS: "sakana", AUTOSIM_INTERNAL_AGENT_EFFORT: "high" }, big);
+    expect(r.status).toBe(0);
+    expect(existsSync(join(f.wd, "headless.retry-001.meta.json"))).toBe(true);
+    expect(read(`${f.log}.argv`).trim()).toBe(
+      `sakana --debug --usage --model m-fixture --reasoning-effort high --work-dir ${f.wd} --prompt-file headless.retry-001.prompt.md`);
+    expect(read(`${f.log}.prompt.1`)).toBe(big.replace(/\n+$/, ""));
+
+    const limitFixture = fixture({ headless: FAKE_HEADLESS });
+    writeFileSync(join(limitFixture.root, "sample.log"),
+      `${JSON.stringify({ type: "turn.failed", error: { message: "429 usage_limit_reached: quota exhausted" } })}\n`);
+    const limitRes = run(limitFixture, {
+      FAKE_MODE: "sample", FAKE_SAMPLE: join(limitFixture.root, "sample.log"), AUTOSIM_INTERNAL_AGENT_HARNESS: "sakana",
+    });
+    expect(limitRes.status).toBe(75);
+    expect(limitRes.stdout.trim().split("\n").at(-1)).toMatch(/^AUTOSIM_INTERNAL_AGENT_USAGE_LIMIT \S+ 429 usage_limit_reached: quota exhausted$/);
+
+    const authFixture = fixture({ headless: FAKE_HEADLESS });
+    writeFileSync(join(authFixture.root, "sample.log"),
+      `${JSON.stringify({ type: "turn.failed", error: { message: "no API key configured" } })}\n`);
+    const authRes = run(authFixture, {
+      FAKE_MODE: "sample", FAKE_SAMPLE: join(authFixture.root, "sample.log"), AUTOSIM_INTERNAL_AGENT_HARNESS: "sakana",
+    });
+    expect(authRes.status).toBe(77);
+    expect(authRes.stdout.trim().split("\n").at(-1)).toMatch(/^AUTOSIM_INTERNAL_AGENT_AUTH_FAILED \S+ no API key configured$/);
+  });
+
   it("still runs attempt 1 when AUTOSIM_AGENT_BUDGET_SECONDS is at or below 420", () => {
     const f = fixture({ headless: FAKE_HEADLESS });
     const r = run(f, { AUTOSIM_AGENT_BUDGET_SECONDS: "60" });
@@ -533,6 +562,7 @@ const REAL_HEADLESS = process.env.AUTOSIM_TEST_HEADLESS || headlessBinary({ PATH
 
 const FAKE_CLAUDE = [
   '[ "${1:-}" = --version ] && { echo "9.9.9 (fake)"; exit 0; }',
+  '[ "${1:-}" = auth ] && { echo \'{"loggedIn":false}\'; exit 1; }',
   'printf \'%s\\n\' "$*" > "$FAKE.claude.argv"',
   'cat > "$FAKE.claude.stdin"',
   PROGRAM,
@@ -543,6 +573,7 @@ const FAKE_CLAUDE = [
 
 const FAKE_CODEX = [
   '[ "${1:-}" = --version ] && { echo "codex-cli 9.9.9"; exit 0; }',
+  '[ "${1:-}" = login ] && { echo "Not logged in"; exit 1; }',
   'printf \'%s\\n\' "$*" > "$FAKE.codex.argv"',
   'cat > "$FAKE.codex.stdin"',
   PROGRAM,
@@ -552,19 +583,30 @@ const FAKE_CODEX = [
   'printf \'{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":50,"reasoning_output_tokens":20}}\\n\'',
 ].join("\n");
 
+const FAKE_SAKANA = [
+  '[ "${1:-}" = --version ] && { echo "sakana 0.2.1"; exit 0; }',
+  'printf \'%s\\n\' "$*" > "$FAKE.sakana.argv"',
+  'cat > "$FAKE.sakana.stdin"',
+  PROGRAM,
+  'printf \'{"type":"thread.started","thread_id":"0001795543200-00c0ffee"}\\n\'',
+  'printf \'{"type":"turn.started"}\\n\'',
+  'printf \'{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"done"}}\\n\'',
+  'printf \'{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":50,"reasoning_output_tokens":0,"context_tokens":200}}\\n\'',
+].join("\n");
+
 describe.skipIf(!REAL_HEADLESS)("the real headless CLI", () => {
-  for (const harness of ["claude", "codex"] as const) {
+  for (const harness of ["claude", "codex", "sakana"] as const) {
     it(`runs ${harness} with the model and effort, the prompt on stdin, and returns the program and tokens`, () => {
-      const f = fixture({ claude: FAKE_CLAUDE, codex: FAKE_CODEX });
+      const f = fixture({ claude: FAKE_CLAUDE, codex: FAKE_CODEX, sakana: FAKE_SAKANA });
       const r = run(f, {
         AUTOSIM_HEADLESS_BIN: REAL_HEADLESS!, AUTOSIM_INTERNAL_AGENT_HARNESS: harness, AUTOSIM_INTERNAL_AGENT_MODEL: "model-x", AUTOSIM_INTERNAL_AGENT_EFFORT: "high",
-        CODEX_HOME: join(f.root, "codexhome"), CLAUDE_CONFIG_DIR: join(f.root, "claudehome"),
+        CODEX_HOME: join(f.root, "codexhome"), CLAUDE_CONFIG_DIR: join(f.root, "claudehome"), SAKANA_HOME: join(f.root, "sakanahome"),
       });
       expect(r.status, r.stderr).toBe(0);
       expect(r.stdout).toContain("```python\ndef rollout(initial_window, scalars, dt, n_steps):");
       const argv = read(`${f.log}.${harness}.argv`);
       expect(argv).toContain("model-x");
-      expect(argv).toMatch(harness === "claude" ? /--effort high/ : /model_reasoning_effort="high"/);
+      expect(argv).toMatch(harness === "codex" ? /model_reasoning_effort="high"/ : /--effort high/);
       expect(read(`${f.log}.${harness}.stdin`)).toBe("Write `simulation.py`.");
       expect(r.stdout.trim().split("\n").at(-1)).toMatch(/^\{"input_tokens": \d+, "output_tokens": \d+\}$/);
     }, 60_000);

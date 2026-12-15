@@ -15,8 +15,9 @@ AutoSim runs all supported agents through [`@roberttlange/headless`](https://git
 | [Pi](https://github.com/earendil-works/pi) | `pi` | `npm install -g @earendil-works/pi-coding-agent` | Set your provider's API key (`pi --help`) |
 | [Cursor CLI](https://cursor.com/docs/cli/headless) | `cursor` | `curl https://cursor.com/install -fsS \| bash` | `agent login`, or set `CURSOR_API_KEY` |
 | [Antigravity](https://antigravity.google/docs/getting-started.md) | `antigravity` | See [Antigravity docs](https://antigravity.google/docs/getting-started.md) (installs as `agy`) | Run `agy` once and sign in |
+| [Sakana Code](https://sakana.ai/code/) | `sakana` | `curl -fsSL https://dl.code.sakana.ai/cli/install.sh \| sh` (CLI), or download the macOS desktop app at [sakana.ai/code](https://sakana.ai/code/) | `sakana login` (or `sakana login --manual`), or set `SAKANA_API_KEY` |
 
-Check which agents are installed with `which claude codex gemini opencode pi agy` (Cursor CLI installs as `agent`, Antigravity installs as `agy`). Run `autosim doctor --agent <spec>` to verify that AutoSim can find your agent and that the agent is logged in: doctor makes one short call through the headless CLI and prints a `fix:` line under every `fail` or `warn` line. Without a named agent (`--agent` or an application's `agent.yaml`), doctor makes no call.
+Check which agents are installed with `which claude codex gemini opencode pi agy sakana` (Cursor CLI installs as `agent`, Antigravity installs as `agy`). Run `autosim doctor --agent <spec>` to verify that AutoSim can find your agent and that the agent is logged in: doctor makes one short call through the headless CLI and prints a `fix:` line under every `fail` or `warn` line. Without a named agent (`--agent` or an application's `agent.yaml`), doctor makes no call.
 
 ## Choosing an agent, model, and effort
 
@@ -26,6 +27,7 @@ Use `--agent <harness>[:<model>][@<effort>]` on the command line:
 autosim run ... --agent claude:claude-opus-5-5@high
 autosim run ... --agent codex:gpt-5.5@medium
 autosim run ... --agent opencode:ollama/qwen3-coder:30b
+autosim run ... --agent sakana:fugu-max@high
 autosim run ... --agent claude                            # uses the model configured in ~/.claude/settings.json
 ```
 
@@ -34,7 +36,7 @@ Or save the choice for an application in `<app>/agent.yaml` (beside `__init__.py
 ```yaml
 # autosim/agent.yaml
 agent:
-  harness: claude          # claude | codex | gemini | opencode | pi | cursor | antigravity
+  harness: claude          # claude | codex | gemini | opencode | pi | cursor | antigravity | sakana
   model: claude-opus-5-5   # optional; defaults to the harness's configured model
   effort: high             # optional: low | medium | high | xhigh
 ```
@@ -89,11 +91,13 @@ AutoSim always passes an explicit model to the agent. If `--agent`, `agent.yaml`
 | Pi | `PI_CODING_AGENT_MODEL`, else `defaultProvider` + `defaultModel` in `~/.pi/agent/settings.json` |
 | Cursor CLI | None (specify model explicitly) |
 | Antigravity | `model` in `~/.gemini/antigravity-cli/settings.json` |
+| Sakana Code | `SAKANA_MODEL`, else `model` in `~/.sakana/state.json` (set with `/model` in `sakana`) |
 
 Notes on resolution:
 - A model switched mid-session (such as `/model` in Claude Code) is not visible to child processes; specify it in `--agent` or `agent.yaml`.
+- Sakana Code does not export a launching-agent marker variable yet, so runs started from Sakana Code Desktop or CLI pass `--agent` (for example `--agent sakana:fugu-max`) or configure `agent.yaml`.
 - If nested inside two agents (for example Codex launched by Claude Code), AutoSim refuses to guess and asks you to pass `--agent` or `agent.yaml`.
-- Supported effort values are `low`, `medium`, `high`, and `xhigh` (Gemini CLI and Antigravity ignore effort). Higher session efforts (such as Claude Code's `max`) are dropped with a notice.
+- Supported effort values are `low`, `medium`, `high`, and `xhigh` (Gemini CLI and Antigravity ignore effort; Sakana Code `fugu-max` accepts `high` and `xhigh`, falling back to `high` for other values). Higher session efforts (such as Claude Code's `max`) are dropped with a notice.
 - Before iteration 1, AutoSim prints the resolved line:
   ```text
   [agent] calls: Claude Code (claude), model claude-opus-5-5 (from ~/.claude/settings.json), effort xhigh; chosen by detected (CLAUDECODE, AI_AGENT, CLAUDE_EFFORT)
@@ -167,7 +171,7 @@ Each iteration runs up to three calls per dataset (about `3N` calls for `--itera
 
 - **Measured time and tokens:** On real scientific datasets with Claude Opus 5.5 at effort `high`, one iteration used 1.3 to 1.8 M tokens (about 90% cached input) and took 10 to 15 minutes. With Codex CLI on two 2D PDE datasets of The Well, one iteration used 0.7 to 0.9 M tokens with `gpt-6.2-astra` and 1.2 to 1.8 M with `gpt-6.2-sol` (about 84% cached input) and took 3 to 8 minutes, at every effort from `low` to `xhigh`. On small 1D synthetic problems with Claude Opus 5.5 at effort `xhigh`, one iteration used ~0.85 M tokens (mostly cached input). Costs scale with archive size and program length. A smaller model reduces the tokens per iteration; a lower effort changes them little, so the number of iterations a search needs sets most of the cost of a run.
 - **Retries and repair:** A failed preflight check triggers at most one repair round. Stalled or empty attempts are retried within the call time budget. Exact counts appear in `call_usage.jsonl` and `metrics.json` (`tokensByCall`).
-- **Usage limits and pacing:** Subscription plans enforce weekly or rolling usage limits in addition to per-window rate limits. Check your remaining allowance before launching a run (`/usage` in Claude Code, `/status` in Codex CLI), and start with 2 or 3 iterations per run so you can inspect results and continue with `--previous-kb` as needed. If your provider refuses a call due to a quota limit, AutoSim exits immediately with code `75`. If the provider refuses the agent's credentials (an expired login, an invalid API key), AutoSim exits with code `26` and prints the provider's message and the login command of the harness. A model name that the agent CLI or its provider does not know (HTTP 404, model not found) also stops the run at the first call with code `26`; the fix names the model and where the agent lists its models (`/model` in Claude Code, Codex CLI, Gemini CLI, and Antigravity, `opencode models`, `pi --list-models`, `agent models` for Cursor). In both cases, run the command the stop prints (a continuation when a version was recorded, otherwise the same command in a new directory).
+- **Usage limits and pacing:** Subscription plans enforce weekly or rolling usage limits in addition to per-window rate limits. Check your remaining allowance before launching a run (`/usage` in Claude Code or Sakana Code, **Settings > Account** in Sakana Code Desktop, `/status` in Codex CLI), and start with 2 or 3 iterations per run so you can inspect results and continue with `--previous-kb` as needed. If your provider refuses a call due to a quota limit, AutoSim exits immediately with code `75`. If the provider refuses the agent's credentials (an expired login, an invalid API key), AutoSim exits with code `26` and prints the provider's message and the login command of the harness. A model name that the agent CLI or its provider does not know (HTTP 404, model not found) also stops the run at the first call with code `26`; the fix names the model and where the agent lists its models (`/model` in Claude Code, Codex CLI, Gemini CLI, Antigravity, and Sakana Code, `opencode models`, `pi --list-models`, `agent models` for Cursor). In both cases, run the command the stop prints (a continuation when a version was recorded, otherwise the same command in a new directory).
 
 ## Writing your own adapter (advanced)
 

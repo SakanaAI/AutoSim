@@ -26,6 +26,7 @@ describe("agent failures", () => {
     expect(loginHint("opencode:ollama/qwen3-coder:30b")).toContain("`opencode auth login`");
     expect(loginHint("cursor")).toContain("`agent login`");
     expect(loginHint("antigravity")).toContain("start `agy` once and sign in again");
+    expect(loginHint("sakana")).toContain("`sakana login`");
     expect(loginHint("pi:some-model")).toContain("Pi's provider");
     expect(loginHint("./my-adapter.sh")).toContain("'./my-adapter.sh'");
   });
@@ -67,6 +68,7 @@ describe("agent failures", () => {
     expect(modelHint("pi:vllm/x")).toContain("`pi --list-models`");
     expect(modelHint("cursor:x")).toContain("`agent models`");
     expect(modelHint("antigravity:x")).toContain("start `agy` and type /model");
+    expect(modelHint("sakana:x")).toContain("start `sakana` and type /model");
     expect(modelHint("gemini:x")).toContain("start `gemini` and type /model");
     expect(modelHint("./my-adapter.sh")).toContain("'./my-adapter.sh'");
   });

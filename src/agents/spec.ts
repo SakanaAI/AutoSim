@@ -31,6 +31,7 @@ export const HARNESSES = {
   pi: { label: "Pi", binary: "pi" },
   cursor: { label: "Cursor CLI", binary: "agent" },
   antigravity: { label: "Antigravity", binary: "agy" },
+  sakana: { label: "Sakana Code", binary: "sakana" },
 } as const satisfies Record<string, { label: string; binary: string }>;
 
 /** The one shipped adapter, in `adapters/` at the package root. */

@@ -11,6 +11,7 @@
 //                $PI_CODING_AGENT_DIR/settings.json (default ~/.pi/agent)
 //   Cursor CLI   none: name the model
 //   Antigravity  `model` of ~/.gemini/antigravity-cli/settings.json
+//   Sakana Code  SAKANA_MODEL; `model` of $SAKANA_HOME/state.json (default ~/.sakana)
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -92,6 +93,9 @@ export function harnessDefaultModel(harness: Harness, env: NodeJS.ProcessEnv): H
       return null;
     case "antigravity":
       return fromFile(homeDir(".gemini", "antigravity-cli", "settings.json"), (j) => str(j.model));
+    case "sakana":
+      return fromEnv("SAKANA_MODEL")
+        ?? fromFile(under(env.SAKANA_HOME, "state.json") ?? homeDir(".sakana", "state.json"), (j) => str(j.model));
   }
 }
 
@@ -105,5 +109,6 @@ export function modelSettingHint(harness: Harness): string {
     case "pi": return "`defaultModel` in ~/.pi/agent/settings.json";
     case "cursor": return "no settings file (Cursor CLI needs the model named)";
     case "antigravity": return "`model` in ~/.gemini/antigravity-cli/settings.json";
+    case "sakana": return "`SAKANA_MODEL` or `model` in ~/.sakana/state.json (set with `/model` in `sakana`)";
   }
 }

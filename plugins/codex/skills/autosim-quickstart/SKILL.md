@@ -52,7 +52,7 @@ Optional extras (`media`, `well`, `solvers`, `julia`, `test`) can be added anyti
 
 Choose the coding agent with the user:
 
-- List the installed agents: `which claude codex gemini opencode pi agy` (Cursor CLI installs as `agent`, Antigravity installs as `agy`).
+- List the installed agents: `which claude codex gemini opencode pi agy sakana` (Cursor CLI installs as `agent`, Antigravity installs as `agy`).
 - Ask which agent, model, and effort to use for search calls (`--agent <harness>:<model>[@<effort>]`). The `damped-wave` install check and `driven-oscillator` starter are small, and a fast model at effort `low` or `medium` is enough for them; `plankton-patches` and `turbulent-radiative-layer-2d` are fields on a grid, where the strongest model at effort `high` finds more of the model.
 - Verify it with `autosim doctor --agent <spec>`; its `agent` line shows the harness, model and effort a run will use, and its `agent live` line makes one short call to the agent (a few tokens) to check that it is logged in. Every `fail` or `warn` line has a `fix:` line under it: show the user both lines and run the fix only after the user agrees. A login command (for example `claude auth login`) runs in the user's own terminal.
 - macOS: tell the user that AutoSim runs the coding agent with approval prompts off and without an OS sandbox (see `docs/sandbox.md` of the AutoSim package).
@@ -143,6 +143,6 @@ autosim viz ui ../runs/first
 autosim simulation best --dataset damped_wave --kb ../runs/first
 ```
 
-`autosim viz ui` serves the viewer on `127.0.0.1` and keeps running until Ctrl+C. Ask the user before starting it: the user runs it in their own terminal, or you start it in the background with `--headless` and give the user the address it prints.
+`autosim viz ui` serves the viewer on `127.0.0.1` and keeps running until Ctrl+C. Prefer giving the user the command to run in their own terminal (it opens their default browser automatically). Only offer to start it in the background with `--headless` if your shell environment keeps background processes alive after a tool call exits; agents whose shell tool cleans up background processes on exit (such as Sakana Code) cannot host the viewer server themselves.
 
 Read `../runs/first/summary.md` to summarize validation RMSE, held-out test status, and the winning program for the user. To check whether fitted values are physically plausible against published ranges, use the `autosim-find-literature` skill (section 5).

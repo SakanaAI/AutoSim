@@ -1,6 +1,6 @@
 // `autosim skills`: list and install the Agent Skills bundled with AutoSim (`skills/<name>/SKILL.md`).
 //
-// Coding agents (Claude Code, Codex CLI, Gemini CLI, Cursor, OpenCode, Pi) read skills from
+// Coding agents (Claude Code, Codex CLI, Gemini CLI, Cursor, OpenCode, Pi, Sakana Code) read skills from
 // `~/.agents/skills/` and/or their own `~/.<agent>/skills/` directory. Shipping the skills inside
 // the package lets a user or agent install them locally with one command (`autosim skills install`)
 // even before a repository is public.
@@ -39,9 +39,10 @@ export const SKILL_TARGETS: Record<string, { dotDir: string; rel: string }> = {
   codex: { dotDir: ".codex", rel: join(".codex", "skills") },
   gemini: { dotDir: ".gemini", rel: join(".gemini", "skills") },
   cursor: { dotDir: ".cursor", rel: join(".cursor", "skills") },
+  sakana: { dotDir: ".sakana", rel: join(".sakana", "skills") },
 };
 
-const AUTO_DETECT_AGENTS = ["claude", "codex", "gemini", "cursor"] as const;
+const AUTO_DETECT_AGENTS = ["claude", "codex", "gemini", "cursor", "sakana"] as const;
 
 export interface SkillsInstallOptions {
   /** auto (default), all, or a comma-separated subset of `SKILL_TARGETS`. */
