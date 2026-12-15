@@ -47,6 +47,9 @@ export interface SelectionPromptContext {
   metricBests: { metric: string; simulationId: string; value: number }[];
   /** Recent diagnoses, most recent last. */
   analyses: { id: string; findings: string; diagnostics?: string; failureMode?: string }[];
+  /** A `pairs` problem with refit splits: the refit tables of recent versions (fitted parameters
+   *  per declared training subset), pre-rendered by `pairsContract.refitTableLines`. */
+  refitTables?: string[];
   /** Zero-dynamics reference readings, when the run computed them. */
   referenceControls?: {
     persistence: { valRmse: number | null };
@@ -234,6 +237,20 @@ export function buildSelectionPrompt(ctx: SelectionPromptContext): string {
         "both has not resolved the dynamics, whatever else its numbers say.",
       );
     }
+    lines.push("");
+  }
+
+  if (ctx.refitTables?.length) {
+    lines.push("## Fits on the declared training subsets");
+    lines.push("");
+    lines.push(
+      "Each version below was fitted once on each training subset the problem declares (`fit`, then " +
+      "`parameters()`), and scored on validation. A parameter that differs between subsets is evidence " +
+      "about the problem's question; the spread over the declared half-subsets shows how much of a " +
+      "difference noise explains.",
+    );
+    lines.push("");
+    for (const l of ctx.refitTables) lines.push(l);
     lines.push("");
   }
 

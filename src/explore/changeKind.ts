@@ -107,6 +107,8 @@ export interface ChangeKindResult {
 /** Options of `classifyChange`. */
 interface ClassifyOptions {
   strings?: StringMode;
+  /** Names of the prediction entry functions (default `rollout`). */
+  entry?: string[];
 }
 
 const MAX_REPORTED_LITERALS = 200;
@@ -994,8 +996,8 @@ export function classifyChange(
   }
   const lits = literalChanges(P.stmts, C.stmts, pairs);
   const result = finish("structural", lits, false, changedLines, changedTokens, approximate);
-  const pr = regionKeys(P.stmts, lang, ["rollout"]);
-  const cr = regionKeys(C.stmts, lang, ["rollout"]);
+  const pr = regionKeys(P.stmts, lang, opts.entry ?? ["rollout"]);
+  const cr = regionKeys(C.stmts, lang, opts.entry ?? ["rollout"]);
   if (pr && cr) {
     const ids = new Interner();
     const dist = (x: string[], y: string[]): number => {

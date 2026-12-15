@@ -323,6 +323,8 @@ export function dynamicsPenaltyOffDatasets(seed: SeedFile, spec: RunSpec): strin
       if (defs.penalties.dynamics === false) off.add(id);
     }
   }
+  // A `pairs` problem has no trajectory, so it has no dynamics penalty either.
+  for (const d of seed.datasets) if (d.protocol?.kind === "pairs") off.add(d.id);
   return spec.datasets.map((d) => d.id).filter((id) => off.has(id));
 }
 

@@ -10,6 +10,7 @@ import { SubprocessObservationClient } from "../../observation/subprocess.js";
 import {
   computeObservationProfile as computeProfile,
   computeOperatorSymbol as computeOperator,
+  computePairsObservation,
 } from "../../observation/profile.js";
 import {
   NonlinearitySpec, OperatorReduction, ReactionBasisSpec,
@@ -157,6 +158,55 @@ export async function observeOperator(
     reduction: reduction.data,
     nonlinearity: parseNonlinearity(options.nonlinearity),
     reactionBasis: parseReactionBasis(options.reactionBasis, options.nullControl),
+  });
+  process.stdout.write(JSON.stringify(response) + "\n");
+  return response;
+}
+
+export interface ObservePairsOptions {
+  dataset: string;
+  input?: string;
+  component?: number;
+  bins?: number;
+  /** `residual`: the stored program whose training residuals are binned. */
+  simulation?: string;
+}
+
+/** `autosim observe binned|residual` on a `pairs` problem: training targets, or a stored program's
+ *  training residuals (fitted and run in the sandboxed evaluator child), binned by one input component. */
+export async function observePairs(
+  kbPath: string,
+  tool: "binned" | "residual",
+  options: ObservePairsOptions,
+  client: ObservationClient = new SubprocessObservationClient(),
+): Promise<ObservationResponse> {
+  const proxy = process.env[OBSERVE_PROXY_ENV];
+  if (proxy) {
+    const out = await proxyObserve(proxy, tool, options.dataset, {
+      input: options.input, component: options.component, bins: options.bins, simulation: options.simulation,
+    });
+    process.stdout.write(JSON.stringify(out) + "\n");
+    return out as ObservationResponse;
+  }
+  const kb = new KB(kbPath);
+  let dataset;
+  let program: { simulationId: string; runCode: string; language: string } | undefined;
+  try {
+    dataset = kb.getDataset(options.dataset);
+    if (tool === "residual") {
+      if (!options.simulation) throw new Error("observe residual: pass --simulation <id>");
+      const sim = kb.getSimulation(options.simulation);
+      if (!sim || sim.datasetId !== options.dataset) {
+        throw new Error(`observe residual: simulation '${options.simulation}' is not a program of '${options.dataset}'`);
+      }
+      program = { simulationId: sim.id, runCode: sim.runCode, language: sim.language ?? "python" };
+    }
+  } finally {
+    kb.close();
+  }
+  if (!dataset) throw new Error(`dataset '${options.dataset}' not found`);
+  const response = await computePairsObservation(client, dataset, tool, {
+    input: options.input, component: options.component, bins: options.bins, program,
   });
   process.stdout.write(JSON.stringify(response) + "\n");
   return response;

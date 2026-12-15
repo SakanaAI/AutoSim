@@ -67,6 +67,8 @@ interface Mark {
 interface KbRead {
   /** Dataset ids of the `datasets` table (a run that never admitted anything still lists them). */
   datasetIds: string[];
+  /** Entry function of each `pairs` dataset (others use `rollout`). */
+  entries: Map<string, string[]>;
   /** Enabled goal metrics per dataset (KB meta `autosim.goal.<datasetId>`). */
   goals: Map<string, Array<{ name: string; direction: "lower" | "higher" | "none" }>>;
   versions: KbVersion[];
@@ -106,9 +108,15 @@ function readKb(path: string): KbRead {
         }));
     }
     const datasetIds: string[] = [];
+    const entries = new Map<string, string[]>();
     if (tables.has("datasets")) {
-      const rows = db.prepare("SELECT id FROM datasets ORDER BY rowid").all() as Array<Record<string, unknown>>;
-      for (const r of rows) datasetIds.push(String(r.id));
+      const dcols = new Set((db.prepare("PRAGMA table_info(datasets)").all() as Array<{ name: string }>).map((r) => r.name));
+      const rows = db.prepare(`SELECT id${dcols.has("protocol") ? ", protocol" : ""} FROM datasets ORDER BY rowid`).all() as Array<Record<string, unknown>>;
+      for (const r of rows) {
+        datasetIds.push(String(r.id));
+        const protocol = parseJson(r.protocol) as { kind?: unknown; entry?: unknown } | null;
+        if (protocol?.kind === "pairs") entries.set(String(r.id), [typeof protocol.entry === "string" ? protocol.entry : "predict"]);
+      }
     }
     const goals = new Map<string, Array<{ name: string; direction: "lower" | "higher" | "none" }>>();
     if (tables.has("kb_meta")) {
@@ -124,7 +132,7 @@ function readKb(path: string): KbRead {
         if (list.length > 0) goals.set(String(r.key).slice("autosim.goal.".length), list);
       }
     }
-    return { datasetIds, goals, versions, marks };
+    return { datasetIds, entries, goals, versions, marks };
   } finally {
     db.close();
   }
@@ -221,7 +229,7 @@ export function loadRunInputs(paths: ExploreInputPaths): RunInput[] {
   const tracePath = bundle && existsSync(join(bundle, "trace.jsonl")) ? join(bundle, "trace.jsonl") : undefined;
   if (!kbPath && !tracePath) throw new Error("exploration measures: no kb.sqlite or trace.jsonl found");
 
-  const kb: KbRead = kbPath ? readKb(kbPath) : { datasetIds: [], goals: new Map(), versions: [], marks: [] };
+  const kb: KbRead = kbPath ? readKb(kbPath) : { datasetIds: [], entries: new Map(), goals: new Map(), versions: [], marks: [] };
   const markByAttempt = new Map(kb.marks.map((m) => [m.attemptId, m]));
   const markBySimulation = new Map(kb.marks.filter((m) => m.simulationId).map((m) => [m.simulationId!, m]));
   const asKind = (k: string | undefined): ChangeKind | null =>
@@ -280,6 +288,7 @@ export function loadRunInputs(paths: ExploreInputPaths): RunInput[] {
       datasetId,
       sources,
       versions,
+      ...(kb.entries.has(datasetId) ? { entry: kb.entries.get(datasetId)! } : {}),
       ...(kb.goals.has(datasetId) ? { goalMetrics: kb.goals.get(datasetId)! } : {}),
       has: {
         rejectedAttempts: events.length > 0,

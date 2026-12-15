@@ -90,6 +90,7 @@ const FAKE_HEADLESS = [
   'case "$mode" in',
   `  file) if [ -n "\${AUTOSIM_INTERNAL_AGENT_REPLY_FILE:-}" ]; then printf 'the reply\\n' > "$AUTOSIM_INTERNAL_AGENT_REPLY_FILE"; else ${PROGRAM}; fi ;;`,
   "  message) msg='Here it is.\n```python\ndef rollout(initial_window, scalars, dt, n_steps):\n    return initial_window\n```' ;;",
+  "  predictmessage) msg='Here it is.\n```python\ndef predict(x):\n    return x\n```' ;;",
   "  replymessage) msg='PARENT: s002' ;;",
   `  limit) printf '{"type":"result","is_error":true,"result":"Claude AI usage limit reached|1794733231"}\\n'; exit 1 ;;`,
   // Claude Code on an expired login: an API-error message, an error result, the final message, exit 1.
@@ -157,6 +158,9 @@ describe("adapters/headless.sh", () => {
     const r = run(g, { FAKE_MODE: "replymessage", AUTOSIM_INTERNAL_AGENT_REPLY_FILE: "reply.md" });
     expect(read(join(g.wd, "reply.md"))).toBe("PARENT: s002\n");
     expect(r.stdout.startsWith("PARENT: s002")).toBe(true);
+    const p = fixture({ headless: FAKE_HEADLESS });
+    expect(run(p, { FAKE_MODE: "predictmessage", AUTOSIM_INTERNAL_ENTRY_FUNCTION: "predict" }).status).toBe(0);
+    expect(read(join(p.wd, "simulation.py"))).toBe("def predict(x):\n    return x\n");
   });
 
   it("ends the call at a usage-limit refusal: exit 75, the marker last on stdout, usage_limit.txt", () => {

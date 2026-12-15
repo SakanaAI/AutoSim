@@ -500,7 +500,7 @@ def _score(req: dict[str, Any], proto: dict, by_split: dict, preds_by_split: dic
             resp["valForecastSkill"] = {k: v for k, v in values.items() if k not in resp}
         if note:
             notes.append(note)
-        if str(req.get("objective", "rmse")) == "application" and values is not None and hook is not None:
+        if str(req.get("objective", "rmse")) == "application" and values is not None and hook is not None and "objective" in hook.functions:
             from . import metric_hooks as mh  # noqa: PLC0415
 
             score, onote = mh.objective_score({"hook": hook, "raw": {**extra.get("raw", {}), **values}})

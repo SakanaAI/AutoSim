@@ -15,10 +15,12 @@ interface ProfileOptions {
 /** Reusable control-plane entry point for CLI and automatic run-path callers. */
 export function computeObservationProfile(
   client: ObservationClient,
-  dataset: Pick<Dataset, "id" | "accessCode" | "fieldNames">,
+  dataset: Pick<Dataset, "id" | "accessCode" | "fieldNames"> & Partial<Pick<Dataset, "protocol">>,
   options: ProfileOptions = {},
 ): Promise<ObservationResponse> {
   return client.observe({
+    // A `pairs` problem gets the pairs profile (training examples, no image).
+    ...(dataset.protocol?.kind === "pairs" ? { protocol: dataset.protocol } : {}),
     datasetId: dataset.id,
     accessCode: dataset.accessCode,
     fieldNames: dataset.fieldNames,
@@ -60,6 +62,30 @@ export function computeOperatorSymbol(
     reduction: options.reduction ?? "radial",
     ...(options.nonlinearity ? { nonlinearity: options.nonlinearity } : {}),
     ...(options.reactionBasis ? { reactionBasis: options.reactionBasis } : {}),
+  });
+}
+
+/** The `binned` and `residual` tools of a `pairs` problem (`py/autosim_eval/pairs_observe.py`): training
+ *  targets, or a stored program's training residuals, binned by one input component. */
+export function computePairsObservation(
+  client: ObservationClient,
+  dataset: Pick<Dataset, "id" | "accessCode" | "fieldNames" | "protocol">,
+  tool: "binned" | "residual",
+  options: { input?: string; component?: number; bins?: number;
+    program?: { simulationId: string; runCode: string; language: string } } = {},
+): Promise<ObservationResponse> {
+  if (dataset.protocol?.kind !== "pairs") {
+    throw new Error(`observe ${tool}: dataset '${dataset.id}' is not a pairs problem`);
+  }
+  return client.observe({
+    datasetId: dataset.id, accessCode: dataset.accessCode, fieldNames: dataset.fieldNames,
+    scalarNames: [], toolName: tool, maxSamples: 4, maxFrames: 32,
+    protocol: dataset.protocol,
+    ...(options.input !== undefined ? { input: options.input } : {}),
+    ...(options.component !== undefined ? { component: options.component } : {}),
+    ...(options.bins !== undefined ? { bins: options.bins } : {}),
+    ...(options.program ? { simulationId: options.program.simulationId, runCode: options.program.runCode,
+      language: options.program.language } : {}),
   });
 }
 

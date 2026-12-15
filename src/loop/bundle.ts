@@ -35,6 +35,8 @@ import type { RunAgents } from "../agents/resolve.js";
 import type { DefaultMetric } from "../config/defaultMetric.js";
 
 import { explorationMetrics } from "../analysis/exploration/record.js";
+import { pairsProtocol, protocolKind } from "../protocol/problemProtocol.js";
+import { PAIRS_SWITCHED_OFF } from "./pairsProtocol.js";
 import { explorationMeasuresAtRunEnd, explorationMeasuresMarkdown } from "../explore/runEnd.js";
 import { runGitFields } from "./codeProvenance.js";
 import { versionLabel } from "../util/versionIds.js";
@@ -346,6 +348,12 @@ export class RunBundle {
           hasDescription: Boolean(d?.description),
           accessCodeHash: d ? sha256(d.accessCode) : null,
           staticFieldNames: d?.staticFieldNames ?? [],
+          // The evaluation protocol of the dataset (`rollout` when its record declares none), and
+          // the pairs declaration (entry function, input and output names) when it has one.
+          protocol: protocolKind(d?.protocol),
+          ...(pairsProtocol(d?.protocol)
+            ? { pairs: pairsProtocol(d?.protocol), switchedOff: PAIRS_SWITCHED_OFF.map((s) => ({ ...s })) }
+            : {}),
         };
       });
       // The skill tree is RUN-CONSTANT, so the bytes are written once here rather than per attempt.

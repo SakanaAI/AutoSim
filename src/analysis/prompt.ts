@@ -27,6 +27,9 @@ import {
 } from "./promptCommon.js";
 import type { BuiltAgentPrompt, PromptOptions } from "./promptCommon.js";
 import { forecastSkillLines } from "./forecastSkill.js";
+import {
+  pairsCalibrationTools, pairsContractLines, pairsHeaderLines, pairsLibraryLines, refitTableLines,
+} from "./pairsContract.js";
 import { goalMetricLines, goalSectionLines } from "../goal/prompt.js";
 import { compareVersionIds } from "../util/versionIds.js";
 
@@ -38,6 +41,9 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   const lines: string[] = [];
   let providerPrefixLineCount = 0;
   const language = languageProfile(ctx.language);
+  const pairs = ctx.pairs ?? null;
+  const entryName = pairs?.entry ?? "rollout";
+  const fitOn = true;
   const hasStaticContext = ctx.staticFieldsEnabled === true && (ctx.staticFieldNames?.length ?? 0) > 0;
   const spatialRank = profileSpatialRank(opts.observationProfile);
   const axes = contractAxes(spatialRank);
@@ -51,7 +57,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   lines.push(`# Task: build a simulation for the dataset "${ctx.datasetId}"`);
   lines.push("");
   // The language notes go FIRST so they override the shared, Python-shaped sections below.
-  for (const l of language.headerLines(langParams)) lines.push(l);
+  for (const l of (pairs ? pairsHeaderLines(pairs, ctx.language, opts.juliaLibs) : language.headerLines(langParams))) lines.push(l);
   // Conservative provider-cache boundary. Everything below can vary between iterations directly
   // (vision, parent/tree/history) or indirectly through stepMode gates embedded in otherwise stable
   // contract/tool sections. Keeping those bytes out prevents a misleading prefix hash across
@@ -160,80 +166,93 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   // agent that over-explores is the failure the emission directives exist to fix, and a skill that
   // read as a prerequisite checklist would attack that fix directly. Everything needed to emit a
   // scoreable candidate (signature, return shape, output file, language) stays in these bytes.
-  lines.push("## Reference files in your working directory (optional reading)");
-  lines.push(
-    "`AGENTS.md` (already in your context) plus `autosim/SKILL.md` and `autosim/references/` hold " +
-    "the run-stable detail: `contract.md` (full signature, time semantics" +
-    ", the `fit` hook, the wall cap), `environment.md` (which libraries and " +
-    "packages actually load HERE, positively and negatively" +
-    ")" +
-    (opts.kbTools ? ", `kb.md` (the exact `autosim` commands this run permits)" : "") +
-    ", `evaluation.md` (splits, what counts as evaluated, the admission gate)" +
-    (opts.observationTools ? ", `observation.md` (the workbench tools and the `proposal.json` field contract)" : "") +
-    ", `capabilities.md` (the inline/configure/fork/author operations)" +
-    ". Open one when you have a specific question — they are REFERENCE, NOT PREREQUISITES, and you " +
-    "can emit a complete candidate from this prompt alone. Before you emit, re-read " +
-    "`autosim/references/contract.md` and check your signature and return shape against it.",
-  );
-  lines.push("");
-
-  lines.push("## rollout contract");
-  // Shrinks to what an emission needs with zero reads: the signature, the shapes, ownership of the
-  // time loop, and the one-line dt trap. The full time-semantics text is in contract.md.
-  // The shapes follow the dataset's spatial rank (two axes when no profile says otherwise).
-  const shape = (...parts: string[]) => `[${[parts[0]!, ...axes, ...parts.slice(1)].join(", ")}]`;
-  const staticShape = `[${[...axes, "F_static"].join(", ")}]`;
-  const rankNote = contractRankNote(spatialRank);
-  lines.push(
-    `Write ${language.contractIntro} with this exact signature:\n\n` +
-    `    ${language.rolloutSignature(rolloutArgs)}\n` +
-    `        # initial_window: ${shape("T", "F")}  (T observed frames; the last is the most recent)\n` +
-    "        # scalars:        [S]     per-trajectory constants\n" +
-    "        # dt:             float   the stored-frame time interval\n" +
-    "        # n_steps:        int     how many future frames to produce\n" +
-    (hasStaticContext
-      ? `        # static_fields:  ${staticShape} ordered channels [${ctx.staticFieldNames!.join(", ")}];\n` +
-        "        #                 read-only context — condition on it, never return it\n"
-      : "") +
-    `        # returns:        ${shape("n_steps", "F_dynamic")}  the predicted trajectory\n\n` +
-    (rankNote ? `${rankNote}\n\n` : "") +
-    "You OWN the time loop: wrap a real solver or write the scheme, and emit the state at " +
-    "t0 + k·dt for k = 1..n_steps. `dt` is the spacing between OUTPUT frames in the dataset's own " +
-    "time units, NOT your solver's internal step — SUBDIVIDE it internally to satisfy CFL and emit " +
-    "only at the `dt` cadence. Full time semantics: `autosim/references/contract.md`.",
-  );
-  // The calibration block ships in the prompt beside the skill tree: as a pointer only it would be
-  // absent from every delivered prompt and hook authorship collapses, even among agents that read
-  // the chapter.
-  lines.push("");
-  for (const l of calibrationLines(langParams)) lines.push(l);
-  if (hasStaticContext) {
+  if (!pairs) {
+    lines.push("## Reference files in your working directory (optional reading)");
     lines.push(
-      `Each train record also carries \`"static_fields"\` with ordered channels ` +
-      `[${ctx.staticFieldNames!.join(", ")}]. Use only train records in fit(); held-out maps and ` +
-      `targets remain unavailable.`,
+      "`AGENTS.md` (already in your context) plus `autosim/SKILL.md` and `autosim/references/` hold " +
+      "the run-stable detail: `contract.md` (full signature, time semantics" +
+      ", the `fit` hook, the wall cap), `environment.md` (which libraries and " +
+      "packages actually load HERE, positively and negatively" +
+      ")" +
+      (opts.kbTools ? ", `kb.md` (the exact `autosim` commands this run permits)" : "") +
+      ", `evaluation.md` (splits, what counts as evaluated, the admission gate)" +
+      (opts.observationTools ? ", `observation.md` (the workbench tools and the `proposal.json` field contract)" : "") +
+      ", `capabilities.md` (the inline/configure/fork/author operations)" +
+      ". Open one when you have a specific question — they are REFERENCE, NOT PREREQUISITES, and you " +
+      "can emit a complete candidate from this prompt alone. Before you emit, re-read " +
+      "`autosim/references/contract.md` and check your signature and return shape against it.",
     );
+    lines.push("");
   }
-  lines.push("");
 
-  // The solver-choice STEER stays (behavioural); the inventory it steers toward moves.
-  lines.push("## Solver choice");
-  lines.push(
-    "FIRST WRAP a real solver in your rollout — do NOT hand-roll an explicit step unless nothing " +
-    "else fits (it stalls at persistence on stiff/turbulent dynamics). Identify the physics family, " +
-    "configure the matching solver (BCs + grid from the input window), and return the trajectory. " +
-    "Which solver libraries actually load in THIS environment — and which explicitly do not — is in " +
-    "`autosim/references/environment.md`.",
-  );
-  lines.push("");
-  for (const l of language.inventoryLines(langParams)) lines.push(l);
-  lines.push("");
-  // The ranked calibration-tool MENU. Under the skill it lives in `environment.md`; otherwise it is
-  // in-prompt. The RULE itself rides the calibration block above in both cases.
-  lines.push(
-    "The ranked fitting tools available here are in `autosim/references/environment.md`.",
-  );
-  lines.push("");
+  if (pairs) {
+    for (const l of pairsContractLines(pairs, ctx.language, fitOn)) lines.push(l);
+    lines.push("");
+    for (const l of pairsLibraryLines(ctx.language)) lines.push(l);
+    lines.push("");
+    for (const l of language.inventoryLines(langParams)) lines.push(l);
+    lines.push("");
+    lines.push(pairsCalibrationTools(ctx.language, fitOn));
+    lines.push("");
+  } else {
+    lines.push("## rollout contract");
+    // Shrinks to what an emission needs with zero reads: the signature, the shapes, ownership of the
+    // time loop, and the one-line dt trap. The full time-semantics text is in contract.md.
+    // The shapes follow the dataset's spatial rank (two axes when no profile says otherwise).
+    const shape = (...parts: string[]) => `[${[parts[0]!, ...axes, ...parts.slice(1)].join(", ")}]`;
+    const staticShape = `[${[...axes, "F_static"].join(", ")}]`;
+    const rankNote = contractRankNote(spatialRank);
+    lines.push(
+      `Write ${language.contractIntro} with this exact signature:\n\n` +
+      `    ${language.rolloutSignature(rolloutArgs)}\n` +
+      `        # initial_window: ${shape("T", "F")}  (T observed frames; the last is the most recent)\n` +
+      "        # scalars:        [S]     per-trajectory constants\n" +
+      "        # dt:             float   the stored-frame time interval\n" +
+      "        # n_steps:        int     how many future frames to produce\n" +
+      (hasStaticContext
+        ? `        # static_fields:  ${staticShape} ordered channels [${ctx.staticFieldNames!.join(", ")}];\n` +
+          "        #                 read-only context — condition on it, never return it\n"
+        : "") +
+      `        # returns:        ${shape("n_steps", "F_dynamic")}  the predicted trajectory\n\n` +
+      (rankNote ? `${rankNote}\n\n` : "") +
+      "You OWN the time loop: wrap a real solver or write the scheme, and emit the state at " +
+      "t0 + k·dt for k = 1..n_steps. `dt` is the spacing between OUTPUT frames in the dataset's own " +
+      "time units, NOT your solver's internal step — SUBDIVIDE it internally to satisfy CFL and emit " +
+      "only at the `dt` cadence. Full time semantics: `autosim/references/contract.md`.",
+    );
+    // The calibration block ships in the prompt beside the skill tree: as a pointer only it would be
+    // absent from every delivered prompt and hook authorship collapses, even among agents that read
+    // the chapter.
+    lines.push("");
+    for (const l of calibrationLines(langParams)) lines.push(l);
+    if (hasStaticContext) {
+      lines.push(
+        `Each train record also carries \`"static_fields"\` with ordered channels ` +
+        `[${ctx.staticFieldNames!.join(", ")}]. Use only train records in fit(); held-out maps and ` +
+        `targets remain unavailable.`,
+      );
+    }
+    lines.push("");
+
+    // The solver-choice STEER stays (behavioural); the inventory it steers toward moves.
+    lines.push("## Solver choice");
+    lines.push(
+      "FIRST WRAP a real solver in your rollout — do NOT hand-roll an explicit step unless nothing " +
+      "else fits (it stalls at persistence on stiff/turbulent dynamics). Identify the physics family, " +
+      "configure the matching solver (BCs + grid from the input window), and return the trajectory. " +
+      "Which solver libraries actually load in THIS environment — and which explicitly do not — is in " +
+      "`autosim/references/environment.md`.",
+    );
+    lines.push("");
+    for (const l of language.inventoryLines(langParams)) lines.push(l);
+    lines.push("");
+    // The ranked calibration-tool MENU. Under the skill it lives in `environment.md`; otherwise it is
+    // in-prompt. The RULE itself rides the calibration block above in both cases.
+    lines.push(
+      "The ranked fitting tools available here are in `autosim/references/environment.md`.",
+    );
+    lines.push("");
+  }
 
   // KB-tool docs are STABLE across iterations, so emit them HERE — inside the
   // cacheable front prefix, before any per-iteration (volatile) context — instead
@@ -258,11 +277,11 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     // below, and the text says so.
     lines.push(opts.agentObserve === false
       ? "The observation evidence for this dataset is below: a trusted profile of permitted training " +
-        "data, as compact JSON. It exposes no raw val/test/OOD trajectories." +
+        `data, as compact JSON. It exposes no raw val/test/OOD ${pairs ? "examples." : "trajectories."}` +
         " The data directories are hidden from your shell in this run, so there is no `autosim observe` command to rerun it."
       : "Use the trusted `autosim observe` tools for the current dataset before choosing a model. " +
         "They inspect permitted training data and return compact JSON; they do not expose raw val/test/OOD " +
-        "trajectories.",
+        (pairs ? "examples." : "trajectories."),
     );
     const automaticIds = opts.automaticObservationIds ?? [];
     const profile = opts.observationProfile ?? {
@@ -306,11 +325,21 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
       lines.push(JSON.stringify(ctx.observations!.map(observationRecord)));
       lines.push("```");
     }
-    lines.push(
-      "Base the candidate on exposed observations. Alongside the simulation, write " +
-      "`proposal.json` — its exact field contract, and the workbench tool list, are in " +
-      "`autosim/references/observation.md`. The framework validates it before numerical evaluation.",
-    );
+    if (pairs) {
+      if (opts.agentObserve !== false) {
+        lines.push("Observation tools: `autosim observe profile`, `autosim observe binned --input <name> [--component <i>] [--bins <n>]`, `autosim observe residual --simulation <id> [--input <name>] [--component <i>]`.");
+      }
+      lines.push(
+        "Alongside the candidate, write `proposal.json` referencing an exposed observation id. " +
+        "The framework validates it before numerical evaluation.",
+      );
+    } else {
+      lines.push(
+        "Base the candidate on exposed observations. Alongside the simulation, write " +
+        "`proposal.json` — its exact field contract, and the workbench tool list, are in " +
+        "`autosim/references/observation.md`. The framework validates it before numerical evaluation.",
+      );
+    }
     lines.push("");
   }
 
@@ -396,7 +425,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     if (m.trainRmse !== undefined) parts.push(`feedback(train)=${m.trainRmse}`);
     if (m.valRmse !== undefined) parts.push(`val(selection)=${m.valRmse}`);
     if (parts.length) {
-      lines.push(`rollout RMSE — ${parts.join(", ")}`);
+      lines.push(`${pairs ? "RMSE over the outputs" : "rollout RMSE"} — ${parts.join(", ")}`);
     }
     // The SAME val RMSE decomposed over the scored channels, keyed by field name: the pooled scalar
     // cannot distinguish a uniformly-mediocre candidate from one that is excellent on the structured
@@ -422,6 +451,11 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     // Application metrics, validation only. Zero lines on every other dataset.
     for (const l of forecastSkillLines(m)) lines.push(l);
     for (const l of goalMetricLines(ctx.goal, m)) lines.push(l);
+    // A `pairs` problem with refit splits: the parent's fitted parameters per declared subset.
+    if (pairs?.refitSplits?.length) {
+      for (const l of refitTableLines(ctx.bestSimulation, pairs.refitSplits,
+        "Fits of this program on the declared training subsets (`fit` once per subset, `parameters()`):")) lines.push(l);
+    }
     for (const l of depthLines(m)) lines.push(l);
     // Physics-aware diagnostics (feedback on) — tell the agent WHAT is wrong.
     // Prefer diagnostics from the parent's creating Analysis record (`parentDiagnostics`), because
@@ -467,39 +501,41 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     lines.push("");
   }
 
-  lines.push("## Optional simulator-capability implementation");
-  lines.push(
-    "Every result is still a simulation and is scored by the same hidden evaluator. Choose " +
-    "exactly one implementation operation — `inline`, `configure`, `fork` or `author`; when " +
-    "uncertain, choose `inline`. Independently, `uses` IMPORTS listed capabilities into whatever " +
-    "you write. What each means, the directory layout and the copy recipe are " +
-    "in `autosim/references/capabilities.md`. The framework—not you—owns storage, validation, " +
-    "and promotion.",
-  );
-  const capabilities = ctx.availableCapabilities ?? [];
-  if (capabilities.length) {
+  if (!pairs) {
+    lines.push("## Optional simulator-capability implementation");
     lines.push(
-      "Available immutable capabilities (read-only inputs; copy before editing, or `uses` them " +
-      `as-is). The shelf spans this dataset only; \`dataset=\` names where each one originated and \`used=\` how many admitted simulations ` +
-      `have implemented or imported it. It is ranked by that reuse evidence (most-used, then ` +
-      `most-recent, first) and capped at ${CAPABILITY_SHELF_LIMIT} entries, so it is not a ` +
-      "complete catalogue of what exists:",
+      "Every result is still a simulation and is scored by the same hidden evaluator. Choose " +
+      "exactly one implementation operation — `inline`, `configure`, `fork` or `author`; when " +
+      "uncertain, choose `inline`. Independently, `uses` IMPORTS listed capabilities into whatever " +
+      "you write. What each means, the directory layout and the copy recipe are " +
+      "in `autosim/references/capabilities.md`. The framework—not you—owns storage, validation, " +
+      "and promotion.",
     );
-    for (const entry of capabilities) {
-      const bundle = entry.bundle;
-      const params = Object.keys(bundle.manifest.parameters);
+    const capabilities = ctx.availableCapabilities ?? [];
+    if (capabilities.length) {
       lines.push(
-        `- ${bundle.capabilityHash} — id=${bundle.manifest.id}; ` +
-        `instance=${bundle.instanceHash}; runtime=${bundle.manifest.runtime.language}; ` +
-        `dataset=${entry.originDatasetId ?? "unknown"}; used=${entry.useCount}; ` +
-        `parameters=${params.length ? params.join(",") : "(none)"}; ` +
-        `path=available_capabilities/${bundle.capabilityHash}`,
+        "Available immutable capabilities (read-only inputs; copy before editing, or `uses` them " +
+        `as-is). The shelf spans this dataset only; \`dataset=\` names where each one originated and \`used=\` how many admitted simulations ` +
+        `have implemented or imported it. It is ranked by that reuse evidence (most-used, then ` +
+        `most-recent, first) and capped at ${CAPABILITY_SHELF_LIMIT} entries, so it is not a ` +
+        "complete catalogue of what exists:",
       );
+      for (const entry of capabilities) {
+        const bundle = entry.bundle;
+        const params = Object.keys(bundle.manifest.parameters);
+        lines.push(
+          `- ${bundle.capabilityHash} — id=${bundle.manifest.id}; ` +
+          `instance=${bundle.instanceHash}; runtime=${bundle.manifest.runtime.language}; ` +
+          `dataset=${entry.originDatasetId ?? "unknown"}; used=${entry.useCount}; ` +
+          `parameters=${params.length ? params.join(",") : "(none)"}; ` +
+          `path=available_capabilities/${bundle.capabilityHash}`,
+        );
+      }
+    } else {
+      lines.push("No reusable capability is available yet; choose `inline` or `author`.");
     }
-  } else {
-    lines.push("No reusable capability is available yet; choose `inline` or `author`.");
+    lines.push("");
   }
-  lines.push("");
 
   // Reusable calibrations + prior analyses surfaced IN-CONTEXT, so the agent
   // adapts them directly instead of a multi-step CLI hunt.
@@ -507,7 +543,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     lines.push("## Reusable calibrations (fit code) — ADAPT, don't copy-paste");
     lines.push(
       "Verbatim `fit()` code harvested from simulations that worked on this dataset. It is often" +
-        ` coupled to a sim's module globals, so ADAPT it into your own \`fit\`/\`rollout\` rather than` +
+        ` coupled to a sim's module globals, so ADAPT it into your own \`fit\`/\`${entryName}\` rather than` +
         " pasting it whole:",
     );
     for (const c of ctx.calibrations) {
@@ -570,8 +606,9 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   lines.push("## Consult the KB before you write");
   lines.push(
     "The calibrations, analyses, prior art, and reference(s) above are your building blocks." +
-      " Before writing your `rollout`, review them and ADAPT what transfers — a reusable `fit()`," +
-      " a discretization that worked on a related problem, a failure mode to avoid —" +
+      ` Before writing your \`${entryName}\`, review them and ADAPT what transfers — a reusable \`fit()\`,` +
+      (pairs ? " a model form that worked on a related problem, a failure mode to avoid —"
+        : " a discretization that worked on a related problem, a failure mode to avoid —") +
       " rather than starting from scratch." +
       " Use `autosim calibration show <id>` / `autosim analysis ls` only if" +
       " you need more than what is already shown above.",
@@ -579,53 +616,67 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   lines.push("");
 
   lines.push("## Output");
-  lines.push("Write `candidate.json` and exactly one matching implementation artifact:");
-  lines.push(
-    "- Inline: `{\"schema\":\"autosim.candidate-choice/v1\",\"kind\":\"inline\"}` plus " +
-    `\`${language.solutionFile}\`; do not write \`capability/\`.`,
-  );
-  lines.push(
-    "- Configure: copy a listed directory to `capability/` (`cp -R … capability && chmod -R u+w capability`), " +
-    "change only `instance.json`, and write " +
-    "`{\"schema\":\"autosim.candidate-choice/v1\",\"kind\":\"configure\"," +
-    "\"baseCapabilityHash\":\"<listed hash>\"}`; do not write a separate simulation file.",
-  );
-  lines.push(
-    "- Fork: copy a listed directory to `capability/` and make the copy writable, change reusable " +
-    "source/manifest, set manifest " +
-    "provenance to `origin=agent_forked` with the listed `parentCapabilityHash`, and write " +
-    "`candidate.json` with `kind=fork` and that `baseCapabilityHash`; do not write a separate " +
-    "simulation file.",
-  );
-  lines.push(
-    "- Author: create `capability/manifest.json`, `capability/instance.json`, and every declared source " +
-    "file; set provenance to `origin=agent_authored` and `parentCapabilityHash=null`; write " +
-    "`{\"schema\":\"autosim.candidate-choice/v1\",\"kind\":\"author\"}`; do not write a separate " +
-    "simulation file.",
-  );
-  lines.push(
-    "- Import (orthogonal to the four operations above): add `\"uses\":[\"<listed hash>\", …]` to " +
-    `\`candidate.json\`. Each used capability's source root goes on the evaluator's ${
-      language.capabilityImportPath
-    }, so you can ${language.capabilityImportPhrase} from your own ` +
-    `\`${language.solutionFile}\`; no entry point is imported and \`configure()\` ` +
-    "is not called. An `inline` candidate with `uses` still writes its own simulation file.",
-  );
-  lines.push(
-    "A capability entry point must define the same rollout contract above. The manifest must use " +
-    "`autosim.simulator-capability/v1`; the instance must use `autosim.capability-instance/v1`. " +
-    "Malformed, ambiguous, undeclared, or unavailable-base output fails before numerical evaluation.",
-  );
-  lines.push("");
+  if (pairs) {
+    lines.push(
+      `Write \`${language.solutionFile}\` defining \`${entryName}\` (and optional \`fit(train)\`). ` +
+      "You may also write `{\"schema\":\"autosim.candidate-choice/v1\",\"kind\":\"inline\"}` to `candidate.json`.",
+    );
+    lines.push("");
+  } else {
+    lines.push("Write `candidate.json` and exactly one matching implementation artifact:");
+    lines.push(
+      "- Inline: `{\"schema\":\"autosim.candidate-choice/v1\",\"kind\":\"inline\"}` plus " +
+      `\`${language.solutionFile}\`; do not write \`capability/\`.`,
+    );
+    lines.push(
+      "- Configure: copy a listed directory to `capability/` (`cp -R … capability && chmod -R u+w capability`), " +
+      "change only `instance.json`, and write " +
+      "`{\"schema\":\"autosim.candidate-choice/v1\",\"kind\":\"configure\"," +
+      "\"baseCapabilityHash\":\"<listed hash>\"}`; do not write a separate simulation file.",
+    );
+    lines.push(
+      "- Fork: copy a listed directory to `capability/` and make the copy writable, change reusable " +
+      "source/manifest, set manifest " +
+      "provenance to `origin=agent_forked` with the listed `parentCapabilityHash`, and write " +
+      "`candidate.json` with `kind=fork` and that `baseCapabilityHash`; do not write a separate " +
+      "simulation file.",
+    );
+    lines.push(
+      "- Author: create `capability/manifest.json`, `capability/instance.json`, and every declared source " +
+      "file; set provenance to `origin=agent_authored` and `parentCapabilityHash=null`; write " +
+      "`{\"schema\":\"autosim.candidate-choice/v1\",\"kind\":\"author\"}`; do not write a separate " +
+      "simulation file.",
+    );
+    lines.push(
+      "- Import (orthogonal to the four operations above): add `\"uses\":[\"<listed hash>\", …]` to " +
+      `\`candidate.json\`. Each used capability's source root goes on the evaluator's ${
+        language.capabilityImportPath
+      }, so you can ${language.capabilityImportPhrase} from your own ` +
+      `\`${language.solutionFile}\`; no entry point is imported and \`configure()\` ` +
+      "is not called. An `inline` candidate with `uses` still writes its own simulation file.",
+    );
+    lines.push(
+      "A capability entry point must define the same rollout contract above. The manifest must use " +
+      "`autosim.simulator-capability/v1`; the instance must use `autosim.capability-instance/v1`. " +
+      "Malformed, ambiguous, undeclared, or unavailable-base output fails before numerical evaluation.",
+    );
+    lines.push("");
+  }
   lines.push(opts.observationTools
-    ? "**Inspect the observation profile, then emit the chosen candidate artifact promptly.**"
-    : "**Emit the chosen candidate artifact first and fast.**");
+    ? `**Inspect the observation profile, then ${pairs ? `write \`${language.solutionFile}\` defining \`${entryName}\`` : "emit the chosen candidate artifact"} promptly.**`
+    : `**${pairs ? `Write \`${language.solutionFile}\` defining \`${entryName}\`` : "Emit the chosen candidate artifact"} first and fast.**`);
   lines.push("Base it on the contract, dataset description, and context above.");
-  lines.push("**scientific libraries listed** — reach for a proper solver (implicit / spectral /");
-  lines.push("ODE integrator) rather than a hand-rolled explicit step when the physics is stiff or");
-  // The clause forbids loading or inspecting the dataset files and looping run→tweak in the shell.
-  // It does not forbid fitting: the contract of an agent may include `fit(train)`.
-  lines.push(`turbulent. Do NOT load or inspect the dataset files yourself, and do NOT iteratively`);
+  if (pairs) {
+    lines.push("**scientific libraries listed** — prefer a model whose structure explains the data (a law,");
+    lines.push("a mechanism, a closed form) over a generic fit or a lookup of the training examples.");
+    lines.push("Do NOT load or inspect the dataset files yourself, and do NOT iteratively");
+  } else {
+    lines.push("**scientific libraries listed** — reach for a proper solver (implicit / spectral /");
+    lines.push("ODE integrator) rather than a hand-rolled explicit step when the physics is stiff or");
+    // The clause forbids loading or inspecting the dataset files and looping run→tweak in the shell.
+    // It does not forbid fitting: the contract of an agent may include `fit(train)`.
+    lines.push(`turbulent. Do NOT load or inspect the dataset files yourself, and do NOT iteratively`);
+  }
   lines.push("run/test in a loop in your shell — write a correct, runnable simulation");
   lines.push("(using whatever libraries it needs) immediately. (You may also print it in a");
   lines.push("```" + fenceTag + " code block.)");

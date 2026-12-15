@@ -70,6 +70,12 @@ import { REJECTED_ROLLOUT_RETENTION, retainRejectedRollout, stagedRolloutPath } 
 import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { existsSync } from "node:fs";
+import { withProblemProtocol } from "../eval/protocolClient.js";
+import { pairsProtocol } from "../protocol/problemProtocol.js";
+import { refitTableLines } from "../analysis/pairsContract.js";
+import { refitVersions } from "../analysis/refitSelection.js";
+import { evaluatePairsControl, evaluatePairsRefits, isPairsDataset, PAIRS_SWITCHED_OFF, protocolIterationOverrides,
+  type PairsRefitReading } from "./pairsProtocol.js";
 
 export interface LoopDeps {
   kb: KB;
@@ -85,6 +91,8 @@ export interface LoopDeps {
 }
 
 export interface IterationParams {
+  /** `pairs` datasets: the validation RMSE of the train-mean control (`loop/pairsProtocol.ts`). */
+  pairsControlValRmse?: number | null;
   datasetId: string;
   /** This dataset's OWN iteration index (0-based), as distinct from the run-global `iteration`.
    *  The selection call is skipped at 0 — there is no tree to choose from — and a global index
@@ -381,7 +389,9 @@ function metricBests(kb: KB, datasetId: string): MetricBest[] {
 }
 
 export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<IterationLog> {
-  const { kb, method, evalClient } = deps;
+  const { kb, method } = deps;
+  // Every request carries its dataset's protocol (`eval/protocolClient.ts`).
+  const evalClient = withProblemProtocol(deps.evalClient, kb);
   const dataset = kb.getDataset(p.datasetId);
   if (!dataset) throw new Error(`runIteration: unknown dataset '${p.datasetId}'`);
   // Identity exists before generation, evaluation, admission, or simulation-id allocation. It never
@@ -475,6 +485,20 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       tree,
       deadEnds: dataset.deadEnds,
       discovered: dataset.discovered,
+      ...(pairsProtocol(dataset.protocol)?.refitSplits?.length
+        ? { refitTables: ((): string[] => {
+            // The parent, the best and the newest versions in full; one line for every other one.
+            const active = kb.listSimulations({ datasetId: p.datasetId });
+            const parents = new Map((tree ?? []).map((n) => [n.id, n.parents]));
+            const { full, others } = refitVersions(active.map((s) => ({ ...s, parents: parents.get(s.id) ?? [] })));
+            return [
+              ...full.flatMap((s) => refitTableLines({ id: s.id, metrics: s.metrics },
+                pairsProtocol(dataset.protocol)!.refitSplits!, `### ${s.id}`)),
+              ...(others.length ? ["", `Tables of the other ${others.length} versions: \`autosim simulation show <id>\` ` +
+                `(${others.map((s) => s.id).join(", ")}).`] : []),
+            ];
+          })() }
+        : {}),
       metricBests: perMetricBests,
       analyses: analyses.map((a) => ({
         id: a.id, findings: a.findings, diagnostics: a.diagnostics, failureMode: a.failureMode,
@@ -548,6 +572,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   p.onPhase?.({ phase: "generation", state: "start" });
   const result = await method.run({
     attemptId,
+    ...(pairsProtocol(dataset.protocol) ? { pairs: pairsProtocol(dataset.protocol)! } : {}),
     datasetId: p.datasetId,
     description: dataset.description,
     ...(goalView ? { goal: goalView } : {}),
@@ -681,7 +706,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
 
   // Change kind against the parent (a measurement, never a refusal).
   const change = attemptChangeKind(bestSimulation?.runCode, result.candidate.runCode,
-    result.candidate.language ?? modelLang);
+    result.candidate.language ?? modelLang, pairsProtocol(dataset.protocol)?.entry);
 
   // 4. EVALUATE — access code (dataset KB instance) + comparison harness (seed
   //    KB instance) are supplied to the data plane; the stub eval ignores them.
@@ -1023,6 +1048,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     const out = await deps.summarizer.summarize({
       agent: p.agent,
       attemptId,
+      ...(pairsProtocol(dataset.protocol) ? { entryFunction: pairsProtocol(dataset.protocol)!.entry } : {}),
       datasetId: p.datasetId,
       simulationId: storedSimulationId ? storedSimulationId : undefined,
       admitted,
@@ -1096,7 +1122,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     // The framework is the single KB writer, and this is the last point at which it can decline to
     // write. A `simulations.notes` holding the source it was supposed to explain is worse than an
     // empty one: it reads as a summary everywhere downstream and is rendered into every later prompt.
-    if (replyIsProgramNotProse(out.summary)) return null;
+    if (replyIsProgramNotProse(out.summary, pairsProtocol(dataset.protocol)?.entry)) return null;
     // De-alias before storage, same contract as the selection call's prose.
     return out.summary;
   };
@@ -1104,6 +1130,9 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // Set on the admit path once this candidate's metrics can be compared against its parent's; read
   // by the trace emit below, which runs after. Null on every rejection and on every root.
   let inertIncrement: InertIncrement | null = null;
+
+  // `pairs` datasets with refit splits: the fits of the admitted program, set at 6. EMIT.
+  let pairsRefits: PairsRefitReading | null = null;
 
   // The agent calls of this iteration that failed (no candidate, or an auxiliary call whose record
   // carries a failure): all are recorded in `trace.jsonl`; fatal failures (`generation`,
@@ -1300,6 +1329,15 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
         ...(p.referenceControls?.persistence.forecastSkill
           ? { controlPersistenceValMetrics: p.referenceControls.persistence.forecastSkill } : {}),
         controlHomogenizerValRmse: p.referenceControls?.homogenizer.valRmse ?? null,
+        // `pairs` datasets: the protocol, the rollout checks that did not apply (never failed), and
+        // the train-mean control that replaces the two rollout controls.
+        ...(ev.protocol === "pairs"
+          ? { protocol: "pairs" as const, notApplicable: ev.notApplicable ?? [], pairsExamples: ev.pairsExamples ?? null,
+              valNormalizedRmse: ev.valNormalizedRmse ?? null, trainNormalizedRmse: ev.trainNormalizedRmse ?? null,
+              controlTrainMeanValRmse: p.pairsControlValRmse ?? null,
+              ...(pairsRefits ? { refits: pairsRefits.refits, refitMetrics: pairsRefits.refitMetrics,
+                refitMessage: pairsRefits.message } : {}) }
+          : {}),
         // THE FIT LIFECYCLE, per attempt. `fitDefined` ORs the child's namespace reading with the
         // parent's source detector so the two disagreeing is itself visible: child-yes/parent-no is
         // a detector blind spot, parent-yes/child-no is a candidate that failed to load its hook.
@@ -1547,6 +1585,13 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     };
   }
 
+  // `pairs` with refit splits: fit the admitted program once per declared split (`pairsProtocol.ts`).
+  pairsRefits = await evaluatePairsRefits(evalClient, dataset, {
+    simulationId, runCode: result.candidate.runCode, language: result.candidate.language ?? modelLang,
+    usedCapabilities: result.candidate.usedCapabilities ?? [], comparisonCode: kb.getMeta("comparisonCode") ?? "",
+    fit: true, objective: evalObjective(),
+  });
+
   // 6. EMIT — store simulation + analysis + lineage
   const metrics: Record<string, number> = {};
   if (ev.trainRmse !== null) metrics.trainRmse = ev.trainRmse;
@@ -1563,6 +1608,10 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   if (ev.valEnergyFractionMin !== null && ev.valEnergyFractionMin !== undefined) metrics.valEnergyFractionMin = ev.valEnergyFractionMin;
   if (ev.valTargetHomogenization !== null && ev.valTargetHomogenization !== undefined) metrics.valTargetHomogenization = ev.valTargetHomogenization;
   if (ev.valHomogenizedBaselineRmse !== null && ev.valHomogenizedBaselineRmse !== undefined) metrics.valHomogenizedBaselineRmse = ev.valHomogenizedBaselineRmse;
+  if (pairsRefits) Object.assign(metrics, pairsRefits.metrics);
+  // `pairs`: the scale-free RMSE (per-output RMSE over the training standard deviation, averaged).
+  if (ev.valNormalizedRmse != null) metrics.valNormalizedRmse = ev.valNormalizedRmse;
+  if (ev.trainNormalizedRmse != null) metrics.trainNormalizedRmse = ev.trainNormalizedRmse;
   // Application metrics, flat `val*` keys: shown to the agent in every prompt and by `simulation
   // show`. Read by no gate; the `application` objective reaches selection through objectiveScore.
   Object.assign(metrics, forecastSkillMetrics(ev.valForecastSkill));
@@ -1673,7 +1722,8 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       metrics.admissionValRmse = ev.valRmse;
       metrics[`valRmseAtH${ev.rolloutHorizon}`] = ev.valRmse; // horizon-tagged history
     }
-  } else if (ev.shapeOk && ev.finite && ev.valRmse !== null) {
+  } else if (ev.shapeOk && ev.finite && ev.valRmse !== null && ev.protocol !== "pairs") {
+    // A `pairs` evaluation has no horizon by definition; the flag below is for rollout responses.
     // Invariant flag (belt-and-braces to the py `_require_rollout_horizon` raise): a scorable admit
     // (shapeOk + finite + a real valRmse) with rolloutHorizon===0 is impossible on the normal path —
     // `score_splits` always reports >=1. If it happens, `admissionHorizon` silently stays unset on an
@@ -1969,7 +2019,9 @@ export async function scoreHeldOutTest(
     // PROGRAM than the one the run admitted (the fit-horizon freeze artifact). `fitHorizon >
     // rolloutHorizon` is a hard runner error, so only pin it when it fits under the roll depth.
     const admissionHorizon = sim.metrics?.admissionHorizon;
-    const pinnable = typeof admissionHorizon === "number" && admissionHorizon > 0;
+    // A `pairs` program has no horizon: `fit()` on the training examples is the admitted program.
+    const pairsDs = isPairsDataset(dataset);
+    const pinnable = pairsDs || (typeof admissionHorizon === "number" && admissionHorizon > 0);
     // 🔴 Omitting `fitHorizon` does NOT mean "fit, unpinned" — it means `fit()` runs at the ROLL
     // depth, i.e. T=256 on the terminal pass. That IS the fit-horizon freeze artifact: a `fit()` that
     // reads `data_out` is re-fitted into a different program than the run admitted, silently and with
@@ -1982,7 +2034,7 @@ export async function scoreHeldOutTest(
      *  equally unpinnable — and equally must not fall through. Order is irrelevant to the scorer
      *  (it selects by NAME: val > test > first) and to the access codes (fixed build order). */
     const canFit = (rollDepth?: number): boolean =>
-      wantFit && pinnable && (rollDepth === undefined || (admissionHorizon as number) <= rollDepth);
+      wantFit && pinnable && (pairsDs || rollDepth === undefined || (admissionHorizon as number) <= rollDepth);
     const reqFor = (rollDepth?: number) => {
       const ok = canFit(rollDepth);
       if (wantFit && !ok) {
@@ -1998,7 +2050,7 @@ export async function scoreHeldOutTest(
       }
       return {
         splits: ok ? ["test", "train"] : ["test"],
-        fitHorizon: ok ? (admissionHorizon as number) : undefined,
+        fitHorizon: ok && !pairsDs ? (admissionHorizon as number) : undefined,
       };
     };
     // Persisted so a downstream rollup can tell "unfitted because we REFUSED" from "unfitted because
@@ -2118,7 +2170,8 @@ export async function scoreHeldOutTest(
     // A long terminal replay of every profile node can multiply an already expensive run by the
     // archive size. The unbiased held-out set above is automatic; terminal evaluation is
     // deferred until explicit post-hoc candidates are named.
-    if (terminalHorizon > 0) {
+    // A `pairs` dataset has no horizon: the test score above is its whole held-out report.
+    if (terminalHorizon > 0 && !pairsDs) {
       // A terminal roll shallower than the admission depth cannot pin the fit (for example a
       // clamped horizon of 16 under an admission depth of 24): its testTerminal* describe the
       // unfitted program, and the marker says so.
@@ -2169,6 +2222,8 @@ export async function runDiscovery(
   opts: DiscoveryOptions = {},
 ): Promise<DiscoveryResult> {
   const { kb } = deps;
+  // Every request carries its dataset's protocol (`eval/protocolClient.ts`).
+  const protocolEvalClient = withProblemProtocol(deps.evalClient, kb);
   const logs: IterationLog[] = [];
   let globalIter = 0;
 
@@ -2233,6 +2288,9 @@ export async function runDiscovery(
     if (cached) return cached;
     const dataset = kb.getDataset(datasetId);
     if (!dataset) return undefined;
+    // The persistence and homogenizer controls are rollouts; a `pairs` dataset has the train-mean
+    // control instead (below, at the startup check).
+    if (isPairsDataset(dataset)) return undefined;
     const controls = await evaluateInBandControls(
       deps.evalClient, dataset, kb.getMeta("comparisonCode") ?? "",
       { selectionHorizon, nScoredFields: run.nScoredFieldsBy?.[datasetId] },
@@ -2327,6 +2385,21 @@ export async function runDiscovery(
       halt(evaluatorRunError(controlFailure, { step: "startup", datasetId }));
       break;
     }
+    // A `pairs` dataset: the train-mean control is its startup health check (`loop/pairsProtocol.ts`).
+    const pairsControl = isPairsDataset(kb.getDataset(datasetId))
+      ? await evaluatePairsControl(protocolEvalClient, kb.getDataset(datasetId)!, kb.getMeta("comparisonCode") ?? "")
+      : undefined;
+    if (pairsControl?.failure) {
+      runStatus = INFRASTRUCTURE_FAILURE_STATUS;
+      runStatusDetail = `startup: ${pairsControl.failure}`;
+      process.stderr.write(`[infra] ${datasetId}: ${runStatusDetail}\n`);
+      halt(evaluatorRunError(runStatusDetail, { step: "startup", datasetId }));
+      break;
+    }
+    if (pairsControl) {
+      process.stderr.write(`[pairs] ${datasetId}: train-mean control val_rmse=${pairsControl.valRmse}; `
+        + `switched off for this dataset: ${PAIRS_SWITCHED_OFF.map((s) => s.feature).join(", ")}\n`);
+    }
     // In-run guard state. Per dataset: a fresh dataset may land on a different node-local condition,
     // and a streak carried across datasets would attribute one dataset's environment to another.
     // The stall guard is per dataset for the same reason: its target ids are dataset-scoped.
@@ -2381,6 +2454,9 @@ export async function runDiscovery(
         solvedRmse: run.solvedRmse, // fp32 staged frames for a solving candidate (see solved.ts)
         emitTrace: opts.onTrace,
         ...(opts.writeupMapping ? { writeupMapping: opts.writeupMapping, lastOfDataset: i === run.iterations - 1 } : {}),
+        // A `pairs` dataset switches off the features that read trajectories (`loop/pairsProtocol.ts`).
+        ...protocolIterationOverrides(kb.getDataset(datasetId)),
+        ...(pairsControl ? { pairsControlValRmse: pairsControl.valRmse } : {}),
       });
       } catch (error) {
         if (!(error instanceof ProviderUsageLimitError) && !(error instanceof AgentFailureError)) throw error;
@@ -2527,7 +2603,7 @@ export async function runDiscovery(
     const testT0 = Date.now();
     opts.onPhase?.(datasetAt, { phase: "test", state: "start" });
     await scoreHeldOutTest(
-      kb, deps.evalClient, datasetId, TERMINAL_HORIZON,
+      kb, protocolEvalClient, datasetId, TERMINAL_HORIZON,
       run.nScoredFieldsBy?.[datasetId],
     );
     opts.onPhase?.(datasetAt, { phase: "test", state: "end", ms: Date.now() - testT0 });

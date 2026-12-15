@@ -20,9 +20,12 @@ import { generateSeed } from "./problem.js";
 import { acquireEvalScratch } from "../../eval/runScratch.js";
 import { applyAppOption } from "../../config/application.js";
 import { definesFit, evalObjective, reEvalSplits } from "../../loop/discovery.js";
+import { evaluatePairsRefits } from "../../loop/pairsProtocol.js";
+import { pairsProtocol } from "../../protocol/problemProtocol.js";
 import { selectionHorizonFor } from "../../selection/windowSchedule.js";
 import { deliversStaticFields } from "../../loop/staticFields.js";
 import { RunSpec } from "../../protocol/runspec.js";
+import { withProblemProtocol } from "../../eval/protocolClient.js";
 import {
   applyProblemDefinitions, assertDeclaredDatasetsSeeded, buildEval, buildRunSpec, readStepState, seedForRun,
   type EvalKind, type InlineSpec,
@@ -40,6 +43,9 @@ export interface EvaluateOpts extends InlineSpec {
   /** Dataset of the spec to evaluate on (default: the first). */
   dataset?: string;
   eval: EvalKind;
+  /** `--refit`: also run the refits of a `pairs` problem with refit splits (fit once per declared
+   *  training subset, scored on its held-out splits) and print them under `refit`. */
+  refit?: boolean;
 }
 
 /** The run spec of a KB: the step state of `autosim init`, else `run.json` beside the KB (a run's
@@ -139,7 +145,9 @@ export async function evaluateCommand(opts: EvaluateOpts): Promise<void> {
     const rolloutHorizon = selectionHorizonFor(spec.windowHorizon, dataset.maxHorizon ?? null);
     const base = { program: resolve(opts.program), datasetId: dataset.id, language, fit };
     try {
-      const client = buildEval(opts.eval);
+      // The dataset's protocol rides on the request, as in a run (`eval/protocolClient.ts`), so a
+      // `pairs` problem reaches the pairs evaluator.
+      const client = withProblemProtocol(buildEval(opts.eval), kb);
       const ev = await client.evaluate({
         simulationId: "__evaluate__",
         datasetId: dataset.id,
@@ -162,7 +170,18 @@ export async function evaluateCommand(opts: EvaluateOpts): Promise<void> {
         ...(rolloutHorizon !== undefined ? { rolloutHorizon } : {}),
       });
       const scored = ev.ran && typeof ev.valRmse === "number" && Number.isFinite(ev.valRmse);
-      process.stdout.write(JSON.stringify({ ...base, scored, evaluation: withoutNulls(ev) }, null, 2) + "\n");
+      // `--refit`: the refits of the loop's refit step (`loop/pairsProtocol.ts`), for this program.
+      let refit: unknown;
+      if (opts.refit) {
+        const pairs = pairsProtocol(dataset.protocol);
+        refit = !pairs?.refitSplits?.length ? { error: "the problem declares no refit splits" }
+          : !fit ? { error: "the program defines no fit(train), so there is nothing to refit" }
+          : await evaluatePairsRefits(client, dataset, {
+            simulationId: "__evaluate__", runCode, language, usedCapabilities: [],
+            comparisonCode: kb.getMeta("comparisonCode") ?? "", fit, objective: evalObjective(),
+          }) ?? { error: "the refit request returned nothing" };
+      }
+      process.stdout.write(JSON.stringify({ ...base, scored, evaluation: withoutNulls(ev), ...(opts.refit ? { refit } : {}) }, null, 2) + "\n");
       if (!scored) process.exitCode = EVALUATION_FAILED_EXIT_CODE;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

@@ -44,6 +44,9 @@ export interface SummaryPromptContext {
   runCode: string;
   /** The language the source is written in — the summary must not assume Python. */
   language: string;
+  /** A `pairs` problem: the candidate's entry function (examples of inputs to outputs, no time
+   *  axis). Absent for a rollout problem, whose prompt text is unchanged. */
+  entryFunction?: string;
   /** The parent this candidate was built on, if any. */
   parentId?: string | null;
   /** The PARENT's headline metrics, so the write-up can diff against what it was built on. Same
@@ -195,7 +198,7 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
     lines.push(
       "3. **WHY it scored what it scored.** Not the number — the reason. Which property of this " +
       "program produced this error: what it resolves, what it misses, " +
-      "where in the field or the rollout " +
+      (ctx.entryFunction ? "in which outputs or which examples " : "where in the field or the rollout ") +
       "the error is concentrated, and what the measurements above say is the limiting " +
       "problem for THIS program specifically. This is the part a reader cannot reconstruct from " +
       "the code alone, so spend the characters here.",
@@ -273,10 +276,13 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
  *  empty one: it reads as a summary everywhere downstream, and it is rendered into every later
  *  prompt. The summary call's write-up prompt explicitly forbids emitting a program, so this is a
  *  contract check, not a heuristic about style. */
-export function replyIsProgramNotProse(text: string): boolean {
+export function replyIsProgramNotProse(text: string, entry = "rollout"): boolean {
   const out = text.trim();
   if (/^```[a-zA-Z]*\n([\s\S]*?)\n?```$/.test(out)) return true;
-  return /```[a-zA-Z]*[ \t]*\r?\n[\s\S]*?(?:def|function)[ \t]+rollout[ \t]*\(/.test(out);
+  // `entry` is the candidate's entry function (`rollout`, or the one a `pairs` problem declares; an
+  // identifier, so it needs no escaping).
+  if (entry !== "rollout" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(entry)) entry = "rollout";
+  return new RegExp(`\`\`\`[a-zA-Z]*[ \\t]*\\r?\\n[\\s\\S]*?(?:def|function)[ \\t]+${entry}[ \\t]*\\(`).test(out);
 }
 
 /** Trim the agent's reply to a stored summary.

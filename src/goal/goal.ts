@@ -68,7 +68,7 @@ export interface GoalMetric {
   /** `none` only for a builtin entry: a reported value with no better end. */
   direction: "lower" | "higher" | "none";
   /** A metric the goal file names but does not compute (`builtin: true`): a value the framework or
-   *  the application stores on a version. */
+   *  the application stores on a version, for example a refit comparison (`refit_metrics`). */
   builtin?: boolean;
   /** A user's metric that failed the check on training cases and stays in the goal: what the check found. */
   warning?: string;

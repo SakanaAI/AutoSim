@@ -89,4 +89,16 @@ describe("describeProblemReport", () => {
       ["warning: generic field names y", "  fix: name each field", "next: autosim run"]);
     expect(describeProblemReport({ ...base, warnings: [] })).not.toContain("warning:");
   });
+
+  it("uses examples and prints subsets for a pairs draft", () => {
+    const text = describeProblemReport({
+      status: "planned", examples: 20, splits: { train: 12, val: 4, test: 4 },
+      subsets: { early: 6, late: 6 }, shapes: { forcing: [2], response: [1] },
+      draft: { id: "oscillator", protocol: "pairs" },
+      leakage: { duplicates: { "train-val": 0 }, warnings: [] }, files: ["app/__init__.py"],
+    });
+    expect(text).toContain("planned: 20 examples; splits");
+    expect(text).toContain('; subsets {"early":6,"late":6}');
+    expect(text).toContain('identical examples across splits {"train-val":0}');
+  });
 });

@@ -26,8 +26,8 @@ export function applicationReportedMetrics(
 export interface GoalPromptView {
   goal: Pick<GoalRecord, "question" | "hypothesis" | "criteria">;
   metrics: (Pick<GoalMetric, "name" | "title" | "description" | "unit" | "direction"> & {
-    /** Stored by the framework or the application (a builtin entry): shown only where a version
-     *  carries a value. */
+    /** Stored by the framework or the application (a builtin entry, for example a refit
+     *  comparison): shown only where a version carries a value. */
     reported?: boolean;
   })[];
   /** The goal metric values of the persistence control (the last input frame repeated), as a
@@ -57,8 +57,8 @@ export function goalPromptView(
   if (!state) return undefined;
   const metrics: GoalPromptView["metrics"] = state.metrics
     .map(({ name, title, description, unit, direction, builtin }) => ({ name, title, description, unit, direction, ...(builtin ? { reported: true } : {}) }));
-  // Builtin entries of the application's display files (values its hook stores) join the view after
-  // the goal's own metrics.
+  // Builtin entries of the application's display files (values its hook stores, for example the
+  // `refit_metrics` comparisons) join the view after the goal's own metrics.
   for (const r of reported) if (!metrics.some((m) => m.name === r.name)) metrics.push({ ...r, reported: true });
   const reference = pickGoalMetrics({ goal: state.goal, metrics }, persistence ?? undefined);
   const caps = GOAL_TEXT_CAPS;

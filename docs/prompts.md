@@ -29,7 +29,7 @@ Assembled by `buildAgentPromptDetailed` (`src/analysis/prompt.ts`) from context 
 | 8 | `## What a faithful simulator of this data must contain (rubric)` | Required components and known shortcuts | Seed rubric | dataset has a rubric | fixed |
 | 9 | `## Reference implementation(s)` | Reference solver source to adapt | Seed references | dataset has references | fixed |
 | 10 | `## Reference files in your working directory (optional reading)` | Pointer to `autosim/` skill tree | | always | fixed |
-| 11 | `## rollout contract` | Signature, time semantics, `fit(train)` hook | `src/analysis/promptCommon.ts`, `languages/*.ts` | always | fixed |
+| 11 | `## rollout contract` | Signature, time semantics, `fit(train)` hook (for `pairs` problems, replaced by paired-example `fit` / `predict` contract and library menu) | `src/analysis/promptCommon.ts`, `src/analysis/pairsContract.ts`, `languages/*.ts` | always | fixed |
 | 12 | `## Solver choice` | Solver guidance (available libraries in `environment.md`) | `prompt.ts` | always | fixed |
 | 13 | `## Knowledge base tools` | Permitted `autosim` shim commands | `prompt.ts` | always | fixed |
 | 14 | `## Observation workbench` | Train-only profile JSON, observe commands (omitted under agent sandbox), durable observations, `proposal.json` contract | `observe profile`; KB `observations` (last 12) | always | capped at 12 observations |
@@ -69,7 +69,8 @@ Built by `buildSelectionPrompt` (`src/analysis/selectionPrompt.ts`).
 | 8 | `## Every simulation built for this problem so far` | One line per version (parents, tags, failure mode, metrics) | KB simulations | always | 1 line per version |
 | 9 | ``### Read before you choose — the `autosim` tools are available to you now`` | Shim commands | | always | fixed |
 | 10 | `## Measurements, as reference points` | Per-metric bests and trivial controls | KB, run start | when any | 1 line per metric |
-| 11 | `## What to produce` | Required reply sections | | always | fixed |
+| 11 | `## Fits on the declared training subsets` | Fitted parameters and validation/held-out RMSE per declared training subset | `src/analysis/refitSelection.ts`, `src/analysis/pairsContract.ts` | `pairs` dataset with `refitSplits` | up to 4 versions |
+| 12 | `## What to produce` | Required reply sections | | always | fixed |
 
 ## Evaluation write-up call
 
@@ -88,6 +89,6 @@ Built by `buildSummaryPrompt` (`src/analysis/summaryPrompt.ts`).
 ## What the agent can access beyond the prompt
 
 - **Working directory files:** `PROMPT.md` (and `PROMPT_REPAIR.md` on repair). Modification calls also get workbench images (`dataset_observation.png`, residual image), `available_capabilities/`, and the reference tree (`AGENTS.md`, `autosim/SKILL.md`, `autosim/references/{contract,environment,evaluation,kb,observation,capabilities}.md`, mirrored in `skill/autosim/`).
-- **The `autosim` shim (`src/analysis/shimGuard.ts`):** Exposes only read-only KB/workbench commands (`kb status`, `kb query`, `dataset ls`, `simulation ls|show|best`, `analysis ls`, `calibration ls|show`, `observation ls|show`, `observe profile|operator`, `kb capability ls`), plus `simulation note` in modification calls. Under the Linux agent sandbox, data directories are hidden so `observe` commands are omitted from prompts. All shim calls are logged to `tool_calls.log`.
+- **The `autosim` shim (`src/analysis/shimGuard.ts`):** Exposes only read-only KB/workbench commands (`kb status`, `kb query`, `dataset ls`, `simulation ls|show|best`, `analysis ls`, `calibration ls|show`, `observation ls|show`, `observe profile|operator|binned|residual`, `kb capability ls`), plus `simulation note` in modification calls. Under the Linux agent sandbox, data directories are hidden so `observe` commands are omitted from prompts. All shim calls are logged to `tool_calls.log`.
 - **Filtered KB copy:** The shim reads a per-call copy (`AUTOSIM_INTERNAL_KB`) with `test*` and `ood*` metrics stripped; under `bubblewrap`, the real `kb.sqlite*` files are blanked. On macOS without `bubblewrap`, local KB files remain accessible by path.
 - **Network access:** Agents keep network access (required for their model provider, and allowing literature lookup). Candidate programs run without network under `bubblewrap`. Held-out targets and dataset files stay hidden under the sandbox.

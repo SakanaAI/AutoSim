@@ -15,7 +15,7 @@ import { isVerbose, setVerbose } from "../util/verbose.js";
 import { initCommand, iterCommand, MissingDataAccessError, runCommand, type RunCmdOpts } from "./commands/run.js";
 import { analyzeCommand } from "./commands/analyze.js";
 import { evaluateCommand } from "./commands/evaluate.js";
-import { observeOperator, observeProfile } from "./commands/observe.js";
+import { observeOperator, observePairs, observeProfile } from "./commands/observe.js";
 import { applicationDatasetIds, problemNewCommand } from "./commands/problem.js";
 import { setupCommand } from "./commands/setup.js";
 import { skillsInstallCommand, skillsListCommand } from "./commands/skills.js";
@@ -106,11 +106,29 @@ observe.command("operator")
     await observeOperator(resolveKb(o.kb), { ...o, dataset });
   });
 
+for (const tool of ["binned", "residual"] as const) {
+  observe.command(tool)
+    .description(tool === "binned"
+      ? "pairs problems: training targets in quantile bins of one input component"
+      : "pairs problems: a stored program's training residuals (fit, then predict, in the sandboxed evaluator) in quantile bins of one input component")
+    .option("--dataset <id>", "dataset id (defaults to the current workbench dataset)")
+    .option("--kb <path>", "path to the KB SQLite file (or $AUTOSIM_INTERNAL_KB)")
+    .option("--input <name>", "input array to bin by (default: the first input)")
+    .option("--component <i>", "flat component of that input (default 0)", toInt)
+    .option("--bins <n>", "number of quantile bins (default 8, 2 to 16)", toInt)
+    .option("--simulation <id>", "residual: the program whose training residuals are binned")
+    .action(async (o: { dataset?: string; kb?: string; input?: string; component?: number; bins?: number; simulation?: string }) => {
+      const dataset = o.dataset ?? (process.env.AUTOSIM_INTERNAL_DATASET_ID || undefined);
+      if (!dataset) throw new Error(`observe ${tool}: pass --dataset <id> or run inside an agent call of a run`);
+      await observePairs(resolveKb(o.kb), tool, { ...o, dataset });
+    });
+}
+
 const problem = program.command("problem").description("set up a problem from a data source");
 problem.command("new")
-  .description("scaffold a rollout problem (trajectories) as an application directory from a data file and a draft (schema autosim-problem/1); docs/applications.md, \"Your own problem in five steps\"")
-  .requiredOption("--data <path>", "an .npz of named arrays (trajectory axis first) or a directory of .npz files")
-  .requiredOption("--draft <path>", "the draft JSON: id, fields, scalars, dt, windows, description, split rule, optional goal and metrics")
+  .description("scaffold a rollout problem (trajectories) or a pairs problem (examples of input and target arrays) as an application directory from a data file and a draft (schema autosim-problem/1); docs/applications.md, \"Your own problem in five steps\"")
+  .requiredOption("--data <path>", "an .npz of named arrays, a directory of .npz files, or a .csv table (pairs)")
+  .requiredOption("--draft <path>", "the draft JSON: id, fields/scalars/dt/windows (rollout) or protocol/inputs/targets (pairs), description, split rule, optional goal and metrics")
   .requiredOption("--out <dir>", "the application directory to write; it must not exist")
   .option("--data-root", "reference the .npz in place (its directory becomes the data root) instead of copying it")
   .option("--check", "validate the draft against the data and print the plan; write nothing")
@@ -249,6 +267,7 @@ program
   .option("--dataset <id>", "the dataset of the problem to evaluate on")
   .option("--app <dir>", "application directory that defines the datasets (repeatable, as for `run`)", (v: string, prev: string[] = []) => [...prev, v])
   .option("--seed <path>", "seed JSON written by py/seed_kb.py, used in place of the seed generated from --app")
+  .option("--refit", "pairs problems with refit splits: also fit the program once per declared training subset and print the refits (parameters, scores, held-out scores) under `refit`")
   .addOption(new Option("--window-horizon <n>", "selection horizon of the validation rollout").argParser(toInt).hideHelp())
   .addOption(new Option("--eval <kind>", "subprocess | stub").default("subprocess").hideHelp())
   .action(async (opts: Record<string, unknown>) => {
@@ -269,6 +288,7 @@ program
       seed: opts.seed as string | undefined,
       app: opts.app as string[] | undefined,
       windowHorizon: opts.windowHorizon as number | undefined,
+      refit: opts.refit === true,
       eval: evalKind as "stub" | "subprocess",
     });
   });

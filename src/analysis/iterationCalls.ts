@@ -233,7 +233,7 @@ export class AgentSummary implements SummaryMethod {
         // of it — `cleanSummary` would strip the fence and store the program as its own write-up.
         usable: (reply) => {
           const rest = writeupOf(reply);
-          return !replyIsProgramNotProse(rest) && cleanSummary(rest).length > 0;
+          return !replyIsProgramNotProse(rest, input.entryFunction) && cleanSummary(rest).length > 0;
         },
         repairPrompt: buildSummaryRepairPrompt(prompt, "the reply was a program, not a write-up"),
       });
@@ -248,7 +248,7 @@ export class AgentSummary implements SummaryMethod {
     // Refuse a reply that is nothing but a fenced program even after the repair round. Storing it
     // would put a copy of the candidate's source in `simulations.notes` and every later prompt that
     // renders it — a populated field that is worse than an empty one, because it reads as a summary.
-    if (replyIsProgramNotProse(body)) {
+    if (replyIsProgramNotProse(body, input.entryFunction)) {
       return {
         summary: null,
         call: { ...record(result), failure: "summary call returned a program, not a write-up" },

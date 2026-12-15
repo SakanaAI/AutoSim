@@ -58,6 +58,8 @@ export function seedInto(
       maxHorizon: d.maxHorizon ?? null,
       // The interface contract describes the data layout, not the task.
       promptContract: d.promptContract ?? null,
+      // The evaluation protocol is part of the problem definition, kept under every kb-init regime.
+      protocol: d.protocol ?? null,
     });
     seeded.push(d.id);
   }

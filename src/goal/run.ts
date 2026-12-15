@@ -46,7 +46,7 @@ export async function prepareRunGoals(o: PrepareRunGoalsOptions): Promise<{ stat
     if (!dataset || !dataset.accessCode.trim()) { skip(d.id, "the dataset has no seeded access code at setup"); continue; }
     const state = await prepareGoal({
       datasetId: d.id, source, problemDir: problemDirFor(o.bundleDir, d.id),
-      dataset: { accessCode: dataset.accessCode },
+      dataset: { accessCode: dataset.accessCode, protocol: dataset.protocol },
       checker: o.checker ?? new SubprocessGoalCheck(),
     });
     o.kb.setMeta(goalMetaKey(d.id), JSON.stringify(state));

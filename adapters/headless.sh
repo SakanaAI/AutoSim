@@ -169,7 +169,15 @@ settle_signature() {
   return 0
 }
 
-EMPTY_NUDGE='URGENT: your previous attempt produced NO runnable simulation: no simulation.py / simulation.jl file and no fenced code block. Do NOT run tools, tests, shells, or exploratory commands. Respond with ONLY a single fenced code block that defines the rollout function (```python containing `def rollout(...)` OR ```julia containing `function rollout(...)`) and nothing else. Write the code now.'
+ENTRY_FN="${AUTOSIM_INTERNAL_ENTRY_FUNCTION:-rollout}"
+case "$ENTRY_FN" in
+  ''|*[!A-Za-z0-9_]*|[0-9]*) ENTRY_FN="rollout" ;;
+esac
+if [ "$ENTRY_FN" = "rollout" ]; then
+  EMPTY_NUDGE='URGENT: your previous attempt produced NO runnable simulation: no simulation.py / simulation.jl file and no fenced code block. Do NOT run tools, tests, shells, or exploratory commands. Respond with ONLY a single fenced code block that defines the rollout function (```python containing `def rollout(...)` OR ```julia containing `function rollout(...)`) and nothing else. Write the code now.'
+else
+  EMPTY_NUDGE="URGENT: your previous attempt produced NO runnable program: no simulation.py / simulation.jl file and no fenced code block. Do NOT run tools, tests, shells, or exploratory commands. Respond with ONLY a single fenced code block that defines the ${ENTRY_FN} function (\`\`\`python containing \`def ${ENTRY_FN}(...)\` OR \`\`\`julia containing \`function ${ENTRY_FN}(...)\`) and nothing else. Write the code now."
+fi
 reply_mode && EMPTY_NUDGE='URGENT: your previous attempt did not write the reply file the task asked for, so all of its work was discarded. Do NOT run tools, tests, shells, or exploratory commands. Write your complete answer to the reply file named in the instructions, in this working directory, right now, then stop.'
 NUDGE=""
 
@@ -186,12 +194,12 @@ salvage() {
   have_output && return 0
   [ -s "$attempt_stem.final.md" ] || return 1
   if reply_mode; then cp "$attempt_stem.final.md" "$REPLY_FILE"; return 0; fi
-  salvage_block "$attempt_stem.final.md" simulation.py 'def[[:space:]]+rollout' && return 0
-  salvage_block "$attempt_stem.final.md" simulation.jl 'function[[:space:]]+rollout' && return 0
+  salvage_block "$attempt_stem.final.md" simulation.py "def[[:space:]]+${ENTRY_FN}" && return 0
+  salvage_block "$attempt_stem.final.md" simulation.jl "function[[:space:]]+${ENTRY_FN}" && return 0
   return 1
 }
 emit_fenced() {
-  if grep -Eq 'function[[:space:]]+rollout' "$1" && ! grep -Eq 'def[[:space:]]+rollout' "$1"; then
+  if grep -Eq "function[[:space:]]+${ENTRY_FN}" "$1" && ! grep -Eq "def[[:space:]]+${ENTRY_FN}" "$1"; then
     printf '```julia\n'
   else
     printf '```python\n'

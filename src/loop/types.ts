@@ -325,6 +325,17 @@ export interface TraceEvent {
      *  when the dataset defines none. */
     controlPersistenceValMetrics?: Record<string, number | null>;
     controlHomogenizerValRmse?: number | null;
+    /** `pairs` datasets: protocol markers, the rollout checks that did not apply, the training/validation
+     *  example counts, scale-free normalized RMSE, the train-mean control RMSE, and any refits. */
+    protocol?: "rollout" | "pairs";
+    notApplicable?: string[];
+    pairsExamples?: Record<string, number> | null;
+    valNormalizedRmse?: number | null;
+    trainNormalizedRmse?: number | null;
+    controlTrainMeanValRmse?: number | null;
+    refits?: EvalResponse["refits"];
+    refitMetrics?: Record<string, number | null>;
+    refitMessage?: string;
     /** THE FIT LIFECYCLE. `fitRequested` = the request asked for the fit; `fitDefined` = the parent's
      *  detector saw a hook in the candidate source; `fitStaged` = `train_fit.npz` reached the child;
      *  `fitExecuted` = the child called it. `fitContractViolation` is the child's message when it

@@ -49,6 +49,8 @@ export interface RunInput {
   versions: VersionInput[];
   /** Objective key chosen by the caller; resolved from the versions when absent. */
   objectiveKey?: string | null;
+  /** Names of the prediction entry functions (default `rollout`; a `pairs` problem declares one). */
+  entry?: string[];
   /** Enabled goal metrics of the problem with their direction (runs with a goal). */
   goalMetrics?: Array<{ name: string; direction: "lower" | "higher" | "none" }>;
   /** Which kinds of evidence the inputs carry (a false entry makes the dependent measure null). */
@@ -314,7 +316,7 @@ export function computeExploreStats(run: RunInput): ExploreStats {
       // The function and arguments of the preflight gate (`attemptChangeKind`), so a measure and a
       // refusal cannot disagree on a pair.
       const computed = v.source !== null && p?.source != null && v.language !== null && (p.language ?? v.language) === v.language
-        ? attemptChangeKind(p.source, v.source, v.language)
+        ? attemptChangeKind(p.source, v.source, v.language, run.entry?.[0])
         : null;
       const r = computed?.detail;
       if (computed && r && computed.kind !== "root" && computed.kind !== "unclassified") {

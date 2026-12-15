@@ -21,12 +21,14 @@ export function attemptChangeKind(
   parentSource: string | null | undefined,
   childSource: string | null | undefined,
   language: string | undefined,
+  /** The prediction entry function (`rollout`, or the declared entry of a `pairs` problem). */
+  entry?: string,
 ): AttemptChange {
   if (!parentSource) return { kind: "root" };
   if (!childSource) return { kind: "unclassified" };
   const lang: ChangeLang = language === "python" ? "python" : "julia";
   try {
-    const detail = classifyChange(parentSource, childSource, lang);
+    const detail = classifyChange(parentSource, childSource, lang, entry ? { entry: [entry] } : {});
     // A structural difference confined to `fit()`, the code only `fit()` reaches, and parameter
     // plumbing leaves the prediction code as it was: recorded as its own kind.
     if (detail.kind === "structural" && detail.fitOnly) return { kind: "fit_only", detail };

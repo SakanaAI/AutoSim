@@ -44,6 +44,9 @@ const READ_VERBS = [
   "observation show",
   "observe profile",
   "observe operator",
+  // `pairs` problems (`py/autosim_eval/pairs_observe.py`): train-only, bounded, as `observe profile`.
+  "observe binned",
+  "observe residual",
 ] as const;
 
 /** Additionally permitted under `read_write`. Annotation only — additive, and it destroys nothing. */

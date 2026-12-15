@@ -918,10 +918,14 @@ export class AgentAnalysis implements AnalysisMethod {
     // The skill tree is delivered the same way the capability inventory is: 0444 files in the fresh
     // per-iteration workdir, which is the agent's cwd. Provenance records what actually landed, so a
     // partial write shows up as a changed hash instead of being papered over by the intent.
-    const skillFiles: WrittenSkillFile[] = writeAgentSkill(workdir, this.opts.agentSkill ?? renderAgentSkill({
-      language: ctx.language ?? DEFAULT_SIMULATION_LANG, staticFields: ctx.staticFieldsEnabled === true, observe: observationTools,
-      mc: "execution", pythonLibs: this.opts.availableLibs ?? [],
-    }));
+    // A `pairs` problem gets no skill tree: its chapters describe the rollout contract, and the
+    // prompt states the pairs contract in full (`pairsContract.ts`).
+    const skillFiles: WrittenSkillFile[] | undefined = !ctx.pairs
+      ? writeAgentSkill(workdir, this.opts.agentSkill ?? renderAgentSkill({
+        language: ctx.language ?? DEFAULT_SIMULATION_LANG, staticFields: ctx.staticFieldsEnabled === true, observe: observationTools,
+        mc: "execution", pythonLibs: this.opts.availableLibs ?? [],
+      }))
+      : undefined;
     let observationProfile: ObservationResponse | undefined;
     let observationImage: string | undefined;
     let observationArtifact: ObservationArtifact | undefined;
@@ -961,6 +965,9 @@ export class AgentAnalysis implements AnalysisMethod {
       }
       const outName = "dataset_observation.png";
       const outPath = join(workdir, outName);
+      if (ctx.pairs) {
+        // No visual card for paired examples: the profile JSON is the automatic observation.
+      } else {
       if (existsSync(outPath)) {
         this.observationVisuals.set(realDatasetId, readFileSync(outPath));
       } else {
@@ -1003,9 +1010,10 @@ export class AgentAnalysis implements AnalysisMethod {
         candidateResidualImage = rendered?.image;
         residualArtifact = rendered?.artifact;
       }
+      }
     }
 
-    if (observationProfile && observationArtifact) {
+    if (observationProfile && (observationArtifact || ctx.pairs)) {
       const id = `${ctx.datasetId}-o-${digest(
         `${observationProfile.toolName}\0${observationProfile.toolVersion}\0${
           observationArtifact?.sha256 ?? digest(JSON.stringify(observationProfile.measurements))}`,
@@ -1089,6 +1097,7 @@ export class AgentAnalysis implements AnalysisMethod {
     const env = buildAgentEnv({ ...this.opts.env, ...this.opts.secretEnv });
     const explicitSecretNames = buildSecretInventory(env, this.opts.secretEnv);
     env.AUTOSIM_INTERNAL_ATTEMPT_ID = attemptId;
+    if (ctx.pairs) env.AUTOSIM_INTERNAL_ENTRY_FUNCTION = ctx.pairs.entry;
     const promptSecret = containsSecret(prompt, env, explicitSecretNames);
     if (promptSecret) {
       rmSync(workdir, { recursive: true, force: true });
@@ -1204,10 +1213,12 @@ export class AgentAnalysis implements AnalysisMethod {
       reason: string; originalCodeSha256: string | null; removed: string[];
     }> = [];
     const extractSource = (stdout: string): string | null => {
+      // The entry function: `rollout`, or the one a `pairs` problem declares (`predict` by default).
+      const entry = ctx.pairs?.entry ?? "rollout";
       const fileSource = !failure && existsSync(solPath)
-        ? extractRollout(readFileSync(solPath, "utf8"), lang)
+        ? extractRollout(readFileSync(solPath, "utf8"), lang, entry)
         : null;
-      return fileSource ?? (!failure ? extractRollout(stdout, lang) : null);
+      return fileSource ?? (!failure ? extractRollout(stdout, lang, entry) : null);
     };
     const resolveAttemptArtifact = (stdout: string): void => {
       capabilityBundle = undefined;

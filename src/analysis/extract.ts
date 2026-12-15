@@ -47,10 +47,11 @@ function stripFenceLines(text: string): string {
  * Julia program, nor `function rollout` in a Python one), prefer a language-tagged block when
  * several blocks qualify, and never return a string containing a fence marker.
  */
-export function extractRollout(text: string, language = "python"): string | null {
+export function extractRollout(text: string, language = "python", entry = "rollout"): string | null {
   const lang = language === "julia" ? "julia" : "python";
   const tags = FENCE_TAGS[lang]!;
-  const def = ROLLOUT_DEF[lang]!;
+  // `entry` is the candidate's entry function: `rollout`, or the name a `pairs` problem declares.
+  const def = entry === "rollout" ? ROLLOUT_DEF[lang]! : `${lang === "julia" ? "function" : "def"} ${entry}`;
 
   let fallbackBlock: string | null = null;
   let match: RegExpExecArray | null;

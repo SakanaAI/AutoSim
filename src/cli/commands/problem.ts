@@ -26,6 +26,7 @@ interface ProblemNewReport {
   error?: string;
   examples?: number;
   splits?: Record<string, number>;
+  subsets?: Record<string, number>;
   shapes?: Record<string, number[]>;
   /** `sharedFrames`: frames of one trajectory used by windows of two splits. */
   leakage?: { duplicates: Record<string, number>; sharedFrames?: Record<string, number>; warnings: string[] };
@@ -37,7 +38,7 @@ interface ProblemNewReport {
     metricsCheck: Record<string, { ok: boolean }>;
     ok: boolean;
   };
-  draft?: { id: string; goal?: unknown };
+  draft?: { id: string; protocol?: string; goal?: unknown };
   /** Advisory warnings with their fix (generic field names); the written files are the same either way. */
   warnings?: { message: string; fix: string }[];
   next?: string;
@@ -62,11 +63,14 @@ export function problemNew(options: ProblemNewOptions): ProblemNewReport {
 /** The human-readable summary of a report. */
 export function describeProblemReport(r: ProblemNewReport): string {
   if (r.status === "refused") return `refused: ${r.error}\n`;
+  const pairs = r.draft?.protocol === "pairs";
+  const unit = pairs ? "examples" : "windows";
   const lines: string[] = [];
-  lines.push(`${r.status}: ${r.examples} windows; splits ${JSON.stringify(r.splits)}`);
+  lines.push(`${r.status}: ${r.examples} ${unit}; splits ${JSON.stringify(r.splits)}` +
+    (r.subsets && Object.keys(r.subsets).length ? `; subsets ${JSON.stringify(r.subsets)}` : ""));
   lines.push(`shapes ${JSON.stringify(r.shapes)}`);
   if (r.leakage) {
-    lines.push(`identical windows across splits ${JSON.stringify(r.leakage.duplicates)}`);
+    lines.push(`identical ${unit} across splits ${JSON.stringify(r.leakage.duplicates)}`);
     if (r.leakage.sharedFrames) lines.push(`frames shared across splits ${JSON.stringify(r.leakage.sharedFrames)}`);
     for (const w of r.leakage.warnings) lines.push(`warning: ${w}`);
   }

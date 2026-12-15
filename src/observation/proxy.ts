@@ -19,7 +19,7 @@ import { join } from "node:path";
 
 import { KB } from "../kb/store.js";
 import type { ObservationClient } from "./client.js";
-import { computeObservationProfile, computeOperatorSymbol } from "./profile.js";
+import { computeObservationProfile, computeOperatorSymbol, computePairsObservation } from "./profile.js";
 import { SubprocessObservationClient } from "./subprocess.js";
 import { NonlinearitySpec, OperatorReduction, ReactionBasisSpec } from "../protocol/observationProtocol.js";
 
@@ -29,7 +29,7 @@ export const OBSERVE_PROXY_ENV = "AUTOSIM_INTERNAL_OBSERVE_PROXY";
  *  directory by a symbolic link, and the control plane must never write through one. */
 export const DEFAULT_OBSERVE_PROXY: "auto" | "on" | "off" = "off";
 export const OBSERVE_PROXY_DIR = ".observe";
-const TOOLS = ["profile", "operator"] as const;
+const TOOLS = ["profile", "operator", "binned", "residual"] as const;
 type Tool = typeof TOOLS[number];
 
 interface ObserveProxyRequest {
@@ -60,27 +60,51 @@ export async function answerObserveRequest(
   const o = (r.options && typeof r.options === "object" ? r.options : {}) as Record<string, unknown>;
   const kb = new KB(call.kbPath);
   let dataset;
+  let program: { simulationId: string; runCode: string; language: string } | undefined;
   try {
     dataset = kb.getDataset(call.datasetId);
+    if (tool === "residual") {
+      const sim = typeof o.simulation === "string" ? kb.getSimulation(o.simulation) : null;
+      if (!sim || sim.datasetId !== call.datasetId) {
+        return failed(call.datasetId, tool, `observation proxy: '${String(o.simulation)}' is not a program of this dataset`);
+      }
+      program = { simulationId: sim.id, runCode: sim.runCode, language: sim.language ?? "python" };
+    }
   } finally {
     kb.close();
   }
   if (!dataset || !dataset.accessCode.trim()) return failed(call.datasetId, tool, "observation proxy: dataset has no access code");
+  const pairs = dataset.protocol?.kind === "pairs";
+  if ((tool === "operator" && pairs) || ((tool === "binned" || tool === "residual") && !pairs)) {
+    return failed(call.datasetId, tool, `observation proxy: '${tool}' does not apply to this problem`);
+  }
   try {
     if (tool === "profile") {
       return await computeObservationProfile(client, dataset, {
         maxSamples: intIn(o.maxSamples, 1, 16), maxFrames: intIn(o.maxFrames, 2, 64),
       });
     }
-    const reduction = OperatorReduction.safeParse(o.reduction ?? "radial");
-    if (!reduction.success) return failed(call.datasetId, tool, "observation proxy: reduction must be radial, map2d or both");
-    const nl = o.nonlinearity === undefined ? undefined : NonlinearitySpec.safeParse(o.nonlinearity);
-    if (nl && !nl.success) return failed(call.datasetId, tool, `observation proxy: nonlinearity is malformed: ${nl.error.message}`);
-    const rb = o.reactionBasis === undefined ? undefined : ReactionBasisSpec.safeParse(o.reactionBasis);
-    if (rb && !rb.success) return failed(call.datasetId, tool, `observation proxy: reaction basis is malformed: ${rb.error.message}`);
-    return await computeOperatorSymbol(client, dataset, {
-      maxSamples: intIn(o.maxSamples, 1, 8), maxFrames: intIn(o.maxFrames, 2, 64), reduction: reduction.data,
-      ...(nl?.success ? { nonlinearity: nl.data } : {}), ...(rb?.success ? { reactionBasis: rb.data } : {}),
+    if (tool === "operator") {
+      const reduction = OperatorReduction.safeParse(o.reduction ?? "radial");
+      if (!reduction.success) return failed(call.datasetId, tool, "observation proxy: reduction must be radial, map2d or both");
+      const nl = o.nonlinearity === undefined ? undefined : NonlinearitySpec.safeParse(o.nonlinearity);
+      if (nl && !nl.success) return failed(call.datasetId, tool, `observation proxy: nonlinearity is malformed: ${nl.error.message}`);
+      const rb = o.reactionBasis === undefined ? undefined : ReactionBasisSpec.safeParse(o.reactionBasis);
+      if (rb && !rb.success) return failed(call.datasetId, tool, `observation proxy: reaction basis is malformed: ${rb.error.message}`);
+      return await computeOperatorSymbol(client, dataset, {
+        maxSamples: intIn(o.maxSamples, 1, 8), maxFrames: intIn(o.maxFrames, 2, 64), reduction: reduction.data,
+        ...(nl?.success ? { nonlinearity: nl.data } : {}), ...(rb?.success ? { reactionBasis: rb.data } : {}),
+      });
+    }
+    const inputs = dataset.protocol?.kind === "pairs" ? dataset.protocol.inputs : [];
+    if (o.input !== undefined && !inputs.includes(String(o.input))) {
+      return failed(call.datasetId, tool, `observation proxy: '${String(o.input)}' is not an input of this problem`);
+    }
+    return await computePairsObservation(client, dataset, tool as "binned" | "residual", {
+      ...(o.input !== undefined ? { input: String(o.input) } : {}),
+      ...(intIn(o.component, 0, 1_000_000) !== undefined ? { component: o.component as number } : {}),
+      ...(intIn(o.bins, 2, 16) !== undefined ? { bins: o.bins as number } : {}),
+      ...(program ? { program } : {}),
     });
   } catch (e) {
     return failed(call.datasetId, tool, `observation proxy: ${(e as Error).message}`);

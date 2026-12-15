@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 import { EVALUATION_FAILED_EXIT_CODE, evaluateCommand } from "./evaluate.js";
+import { problemNew } from "./problem.js";
 import { execFileSync } from "node:child_process";
 import { StubEvalClient } from "../../eval/stub.js";
 import { initCommand } from "./run.js";
@@ -138,6 +139,81 @@ describe("autosim evaluate (read-only evaluation of one program)", () => {
     writeFileSync(noFit, PROGRAM);
     await evaluateCommand({ program: noFit, datasets: "d1", agent: "none", eval: "stub" });
     expect(requests).toEqual([{ splits: ["val", "train"], fit: true }, { splits: ["val"], fit: false }]);
+  });
+
+  it.skipIf(!process.env.AUTOSIM_EVAL_PYTHON)("--refit runs the refits of a pairs problem with refit splits", async () => {
+    const root = tmp();
+    const py = process.env.AUTOSIM_EVAL_PYTHON!;
+    const data = join(root, "data.npz");
+    execFileSync(py, ["-c", [
+      "import numpy as np, sys",
+      "rng = np.random.default_rng(0); n = 200",
+      "x = rng.uniform(-1, 1, size=(n, 2)); y = (2 * x[:, :1] - x[:, 1:]) + 0.01 * rng.standard_normal((n, 1))",
+      "year = np.repeat(np.arange(1980, 2000), 10)",
+      "np.savez(sys.argv[1], forcing=x, response=y, year=year)",
+    ].join("\n"), data]);
+    const draft = join(root, "draft.json");
+    writeFileSync(draft, JSON.stringify({
+      schema: "autosim-problem/1", id: "refit_toy", protocol: "pairs",
+      inputs: { forcing: {} }, targets: { response: {} },
+      split: { rule: "block", key: "year", fractions: { val: 0.2, test: 0.2 } },
+      subsets: { train_p1: { from: "train", key: "year", max: 1985 }, train_p2: { from: "train", key: "year", min: 1986 } },
+      refitSplits: ["train_p1", "train_p2"],
+    }));
+    const app = join(root, "app");
+    expect(problemNew({ data, draft, out: app }).status).toBe("written");
+    const program = join(root, "linear.py");
+    writeFileSync(program, [
+      "import numpy as np", "_w = None",
+      "def _a(v, name):", "    return v[name] if isinstance(v, dict) else v",
+      "def fit(train):", "    global _w",
+      "    X = _a(train['inputs'], 'forcing')",
+      "    _w = np.linalg.lstsq(np.c_[X, np.ones(len(X))], _a(train['targets'], 'response'), rcond=None)[0]",
+      "def predict(forcing):", "    X = _a(forcing, 'forcing')", "    return np.c_[X, np.ones(len(X))] @ _w",
+      "def parameters():", "    return {'w0': float(_w[0][0]), 'w1': float(_w[1][0])}", "",
+    ].join("\n"));
+    const savedApp = process.env.AUTOSIM_APP_DIR;
+    const out = captureStdout();
+    process.exitCode = 0;
+    try {
+      await evaluateCommand({ program, app: [app], datasets: "refit_toy", agent: "none",
+        eval: "subprocess", refit: true });
+    } finally {
+      if (savedApp === undefined) delete process.env.AUTOSIM_APP_DIR; else process.env.AUTOSIM_APP_DIR = savedApp;
+    }
+    const text = out();
+    const result = JSON.parse(text.slice(text.lastIndexOf("{\n  \"program\""))) as
+      { scored: boolean; refit: { refits: Record<string, { valRmse: number; parameters: Record<string, number> }> } };
+    expect(result.scored).toBe(true);
+    expect(Object.keys(result.refit.refits).sort()).toEqual(["train_p1", "train_p2"]);
+    expect(result.refit.refits.train_p1!.valRmse).toBeLessThan(0.05);
+    expect(result.refit.refits.train_p2!.parameters.w0).toBeCloseTo(2, 1);
+  }, 120_000);
+
+  it("sends the dataset's protocol", async () => {
+    const root = tmp();
+    mkdirSync(join(root, "run"));
+    const kb = join(root, "run", "kb.sqlite");
+    captureStdout();
+    await initCommand({
+      kb, datasets: "d1", agent: "a", iterations: 1,
+      eval: "stub", analysis: "stub", quiet: true,
+    } as Parameters<typeof initCommand>[0]);
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+    const db = new DatabaseSync(kb);
+    db.prepare("UPDATE datasets SET protocol = ? WHERE id = 'd1'")
+      .run(JSON.stringify({ kind: "pairs", entry: "predict", inputs: ["x"], outputs: ["y"] }));
+    db.close();
+    const requests: Array<Record<string, unknown>> = [];
+    const real = StubEvalClient.prototype.evaluate;
+    vi.spyOn(StubEvalClient.prototype, "evaluate").mockImplementation(function (this: StubEvalClient, req) {
+      requests.push(req as unknown as Record<string, unknown>);
+      return real.call(this, req);
+    });
+    const program = join(root, "simulation.py");
+    writeFileSync(program, "def fit(train):\n    return 'ok'\n\ndef predict(x):\n    return x\n");
+    await evaluateCommand({ program, kb, eval: "stub" });
+    expect(requests[0]).toMatchObject({ protocol: { kind: "pairs", entry: "predict" } });
   });
 
   it("reads a run's KB through its run.json, with the run's objective", async () => {
