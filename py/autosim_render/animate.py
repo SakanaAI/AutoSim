@@ -538,7 +538,7 @@ GRID_STRIDE = 1
 def _render_grid(dataset_id, fn, n_steps, fields, fps, seed, theme, writer, fmt, out_path, sim_label,
                  agent=None, field_names=None, field_labels=None, stride=None,
                  prerolled=None, mean_rmse_override=None, rmse_note="", slice_note="", title_note="",
-                 step_labels=None, agg_label=None):
+                 step_labels=None, agg_label=None, show_rmse=True):
     """Animate ALL channels: rows = fields, cols = [truth | simulation | |error|], plus a spanning
     RMSE-over-time panel — a BOLD all-field aggregate over FAINT per-field curves (the single-channel
     RMSE-curve fix). Per-channel field + error scales via `_panel_scales`.
@@ -604,7 +604,7 @@ def _render_grid(dataset_id, fn, n_steps, fields, fps, seed, theme, writer, fmt,
     nf = len(fields)
     fig, update = _landscape_figure(fields, per, rmse, n, emax, theme, label, dataset_id, slice_note,
                                     title_note, sim_label=sim_label, region=region,
-                                    step_labels=step_labels, agg_label=agg_label)
+                                    step_labels=step_labels, agg_label=agg_label, show_rmse=show_rmse)
     return _save_grid(fig, update, steps_idx, fps, writer, out_path, LANDSCAPE_DPI, stride, res, meta,
                       mean_rmse_override, rmse, nf)
 
@@ -641,7 +641,7 @@ LANDSCAPE_W = 12.8
 LANDSCAPE_BOX = 1.6  # width/height of the viewer's video area the layout is sized for
 
 
-def _landscape_geometry(nf, plane_h, plane_w):
+def _landscape_geometry(nf, plane_h, plane_w, show_rmse=True):
     """Pick the panel arrangement that gives the largest panels when the clip is fitted into a
     LANDSCAPE_BOX-shaped viewer area.
 
@@ -653,7 +653,10 @@ def _landscape_geometry(nf, plane_h, plane_w):
     row of six panels would be 2.8:1 and show every panel smaller.
     Returns a dict with the arrangement, panel size and figure height, all in inches."""
     # Text is sized for a clip shown at about 0.7x (1280 px drawn at ~900 px): 12 pt labels, 9.5 pt ticks.
-    left, right, top, gx, gy, strip_gap, strip_h, bottom = 0.55, 0.15, 0.62, 0.1, 0.42, 0.36, 0.8, 0.48
+    if show_rmse:
+        left, right, top, gx, gy, strip_gap, strip_h, bottom = 0.55, 0.15, 0.62, 0.1, 0.42, 0.36, 0.8, 0.48
+    else:
+        left, right, top, gx, gy, strip_gap, strip_h, bottom = 0.55, 0.15, 0.62, 0.1, 0.42, 0.0, 0.0, 0.35
     options = {
         "columns": (3, nf, lambda f, k: (k, f)),
         "rows": (nf, 3, lambda f, k: (f, k)),
@@ -691,7 +694,7 @@ def simulation_caption(sim_label, step, step_labels=None):
 
 
 def _landscape_figure(fields, per, rmse, n, emax, theme, label, dataset_id, slice_note="", title_note="",
-                      sim_label=None, region=None, step_labels=None, agg_label=None):
+                      sim_label=None, region=None, step_labels=None, agg_label=None, show_rmse=True):
     """Build the landscape figure and its frame-update function for `_render_grid`.
 
     Data and simulation share one colour scale per channel, taken from the data (`_field_cmap_scale`),
@@ -702,7 +705,7 @@ def _landscape_figure(fields, per, rmse, n, emax, theme, label, dataset_id, slic
     import matplotlib.pyplot as plt
 
     plane_h, plane_w = np.asarray(per[fields[0]]["gt"][0]).shape[:2]
-    g = _landscape_geometry(len(fields), plane_h, plane_w)
+    g = _landscape_geometry(len(fields), plane_h, plane_w, show_rmse=show_rmse)
     W, H = LANDSCAPE_W, g["height"]
     fig = plt.figure(figsize=(W, H))
     muted, ink_sim = theme.get("muted", "#7a7a7a"), theme["line"]
@@ -761,35 +764,37 @@ def _landscape_figure(fields, per, rmse, n, emax, theme, label, dataset_id, slic
             if key != "gt":
                 colorbar(ax, im, vmin, vmax)
 
-    strip_y = g["bottom"] / H
-    strip_x = g["left"] + 0.5  # room for the RMSE tick labels and axis label left of the strip
-    rax = fig.add_axes([strip_x / W, strip_y, (W - strip_x - 0.2) / W, g["strip_h"] / H])
-    _scale, _lo, _hi = rmse_axis(rmse)
-    field_vals = [float(v) for f in fields for v in per[f]["rmse"][:n] if np.isfinite(v)]
-    if field_vals:
-        if _scale == "log":
-            pos = [v for v in field_vals if v > 0]
-            if pos:
-                _lo, _hi = min(_lo, min(pos) * 0.5), max(_hi, max(pos) * 2.0)
-        else:
-            _hi = max(_hi, max(field_vals) * 1.1)
-    if _scale == "log":
-        rax.set_yscale("log")
-    (agg_line,) = rax.plot([], [], color=ink_sim, lw=1.8, label=agg_label or "all fields")
+    agg_line = None
     field_lines = []
-    for f in fields:
-        (ln,) = rax.plot([], [], lw=theme.get("field_lw", 0.9), alpha=theme.get("field_alpha", 0.5),
-                         label=label(f))
-        field_lines.append((f, ln))
-    rax.set_xlim(1, n); rax.set_ylim(_lo, _hi)
-    rax.set_ylabel("RMSE", fontsize=9.5)
-    rax.set_xlabel("lead (steps after " + step_labels[0] + ")" if step_labels else "step", fontsize=9.5,
-                   labelpad=1)
-    rax.tick_params(labelsize=9.5, length=2)
-    for side in ("top", "right"):
-        rax.spines[side].set_visible(False)
-    rax.legend(loc="lower left", bbox_to_anchor=(0.0, 1.0), fontsize=9.5, ncol=len(fields) + 1, frameon=False,
-               borderaxespad=0.1, handlelength=1.5)
+    if show_rmse:
+        strip_y = g["bottom"] / H
+        strip_x = g["left"] + 0.5  # room for the RMSE tick labels and axis label left of the strip
+        rax = fig.add_axes([strip_x / W, strip_y, (W - strip_x - 0.2) / W, g["strip_h"] / H])
+        _scale, _lo, _hi = rmse_axis(rmse)
+        field_vals = [float(v) for f in fields for v in per[f]["rmse"][:n] if np.isfinite(v)]
+        if field_vals:
+            if _scale == "log":
+                pos = [v for v in field_vals if v > 0]
+                if pos:
+                    _lo, _hi = min(_lo, min(pos) * 0.5), max(_hi, max(pos) * 2.0)
+            else:
+                _hi = max(_hi, max(field_vals) * 1.1)
+        if _scale == "log":
+            rax.set_yscale("log")
+        (agg_line,) = rax.plot([], [], color=ink_sim, lw=1.8, label=agg_label or "all fields")
+        for f in fields:
+            (ln,) = rax.plot([], [], lw=theme.get("field_lw", 0.9), alpha=theme.get("field_alpha", 0.5),
+                             label=label(f))
+            field_lines.append((f, ln))
+        rax.set_xlim(1, n); rax.set_ylim(_lo, _hi)
+        rax.set_ylabel("RMSE", fontsize=9.5)
+        rax.set_xlabel("lead (steps after " + step_labels[0] + ")" if step_labels else "step", fontsize=9.5,
+                       labelpad=1)
+        rax.tick_params(labelsize=9.5, length=2)
+        for side in ("top", "right"):
+            rax.spines[side].set_visible(False)
+        rax.legend(loc="lower left", bbox_to_anchor=(0.0, 1.0), fontsize=9.5, ncol=len(fields) + 1, frameon=False,
+                   borderaxespad=0.1, handlelength=1.5)
 
     note = (slice_note + title_note).strip(" ·")
     if note:
@@ -805,11 +810,12 @@ def _landscape_figure(fields, per, rmse, n, emax, theme, label, dataset_id, slic
             im.set_array(per[f][key][k])
             arts.append(im)
         readout.set_text(simulation_caption(sim_label, k + 1, step_labels))
-        agg_line.set_data(t_axis[: k + 1], rmse[: k + 1])
-        arts.append(agg_line)
-        for f, ln in field_lines:
-            ln.set_data(t_axis[: k + 1], per[f]["rmse"][: k + 1])
-            arts.append(ln)
+        if agg_line is not None:
+            agg_line.set_data(t_axis[: k + 1], rmse[: k + 1])
+            arts.append(agg_line)
+            for f, ln in field_lines:
+                ln.set_data(t_axis[: k + 1], per[f]["rmse"][: k + 1])
+                arts.append(ln)
         return arts
 
     return fig, update
@@ -1260,7 +1266,7 @@ def _replay_multifield(art, i, fields):
 def _render_single(dataset_id, fn, n_steps, field, fps, seed, theme, writer, fmt, out_path, sim_label,
                    layout="single", agent=None, field_names=None, frames=None, emax=None,
                    scale_note="per-sample colour scale", meta=None, rmse_note="", title_note="",
-                   slice_note=""):
+                   slice_note="", show_rmse=True):
     """Render one trajectory (one seed) to out_path. Returns a per-sample result.
 
     `frames` / `emax` are supplied by `animate()` when the run shares one colour scale. When they are
@@ -1316,17 +1322,21 @@ def _render_single(dataset_id, fn, n_steps, field, fps, seed, theme, writer, fmt
     axs[1, 0].set_title("|error|")
     _overlay(axs[0, 0]); _overlay(axs[0, 1])
     rax = axs[1, 1]
-    (line,) = rax.plot([], [], color=theme["line"], marker="o", ms=3)
-    rax.set_xlim(1, steps)
-    _scale, _lo, _hi = rmse_axis(rmse)
-    if _scale == "log":
-        rax.set_yscale("log")
-    rax.set_ylim(_lo, _hi)
-    # SAY which scale is drawn. A log axis that looks linear is a lie the reader cannot see.
-    rax.set_title("rollout RMSE over time" + (" (log)" if _scale == "log" else "")
-                  + (f" · {rmse_note}" if rmse_note else ""))
-    rax.set_xlabel("step")
-    rax.set_ylabel("RMSE")
+    line = None
+    if show_rmse:
+        (line,) = rax.plot([], [], color=theme["line"], marker="o", ms=3)
+        rax.set_xlim(1, steps)
+        _scale, _lo, _hi = rmse_axis(rmse)
+        if _scale == "log":
+            rax.set_yscale("log")
+        rax.set_ylim(_lo, _hi)
+        # SAY which scale is drawn. A log axis that looks linear is a lie the reader cannot see.
+        rax.set_title("rollout RMSE over time" + (" (log)" if _scale == "log" else "")
+                      + (f" · {rmse_note}" if rmse_note else ""))
+        rax.set_xlabel("step")
+        rax.set_ylabel("RMSE")
+    else:
+        rax.axis("off")
 
     title = fig.suptitle(title_for(0) + slice_note + title_note)
 
@@ -1335,8 +1345,11 @@ def _render_single(dataset_id, fn, n_steps, field, fps, seed, theme, writer, fmt
         im_pr.set_array(pred[k])
         im_er.set_array(errf[k])
         title.set_text(title_for(k) + slice_note + title_note)
-        line.set_data(t_axis[: k + 1], rmse[: k + 1])
-        return [im_gt, im_pr, im_er, title, line]
+        arts = [im_gt, im_pr, im_er, title]
+        if line is not None:
+            line.set_data(t_axis[: k + 1], rmse[: k + 1])
+            arts.append(line)
+        return arts
 
     # blit=False so the figure-level suptitle (the moving t=<step>) redraws each frame.
     ani = FuncAnimation(fig, update, frames=range(steps), interval=1000 // max(fps, 1), blit=False)
@@ -1384,7 +1397,7 @@ def _replay_single_error_scale(meta, field, n_ch):
 
 
 def _animate_replay(path, out, base, fmt, writer, theme, layout, field, fps, agent, sim_label, dataset_id,
-                    title_note=""):
+                    title_note="", max_samples=None, show_rmse=True):
     """Render a replay artifact: the SCORER's rollout drawn as data. No sim, no _maybe_fit.
     Reported `meanRmse` is the carried `val_rmse`; the RMSE panel curve is fp16-derived (visual only).
     Emits `renderSource=replay` / `source=scored_rollout` + `blowup` so downstream can tell a replay
@@ -1402,11 +1415,12 @@ def _animate_replay(path, out, base, fmt, writer, theme, layout, field, fps, age
                # reader checks what the render is entitled to claim.
                frameDtype=meta["frame_dtype"])
     n = meta["n_samples"]
+    limit = min(n, int(max_samples)) if max_samples is not None and int(max_samples) > 0 else n
     fn_names = list(art["field_names"]) if ("field_names" in art and len(art["field_names"])) else None
     n_ch = int(art["n_channels"]) if "n_channels" in art else 1
     fields = list(range(n_ch)) if layout == "grid" else [field]
     paths, msgs, steps_max, blowups = [], [], 0, []
-    for i in range(n):
+    for i in range(limit):
         sample_path = f"{base}.{i}.{fmt}"
         blow = _replay_blowup(art, i)
         blowups.append(blow)
@@ -1436,7 +1450,7 @@ def _animate_replay(path, out, base, fmt, writer, theme, layout, field, fps, age
                              title_note=title_note,
                              slice_note=_replay_slice_note(art, i),
                              step_labels=calendar_step_labels(dataset_id, scalars_i, len(pre[2])),
-                             agg_label=agg_label)
+                             agg_label=agg_label, show_rmse=show_rmse)
         else:
             frames = _replay_frames(art, i, field)
             if len(frames[0]) < 2:
@@ -1452,7 +1466,8 @@ def _animate_replay(path, out, base, fmt, writer, theme, layout, field, fps, age
                                title_note=title_note,
                                slice_note=_replay_slice_note(art, i),
                                meta={"requested": k, "delivered": k, "diverged_at": blow,
-                                     **_replay_profile_meta(art, i, field, layout)})
+                                     **_replay_profile_meta(art, i, field, layout)},
+                               show_rmse=show_rmse)
         bl = f"; blowup@{blow}" if blow is not None else ""
         msgs.append(f"s{i}:{r['message']}{bl}")
         if r["ok"]:
@@ -1563,9 +1578,13 @@ def animate(req: dict[str, Any]) -> dict[str, Any]:
     base = os.path.splitext(out_path)[0]
     os.makedirs(os.path.dirname(base) or ".", exist_ok=True)
 
+    max_samples = req.get("maxSamples")
+    show_rmse = not bool(req.get("hideRmseCurve", False))
+
     if is_replay:
         return _animate_replay(replay_path, out, base, fmt, writer, theme, layout, field, fps,
-                               agent, sim_label, dataset_id, title_note=title_note)
+                               agent, sim_label, dataset_id, title_note=title_note,
+                               max_samples=max_samples, show_rmse=show_rmse)
 
     ns, load_error = load_simulation_namespace(run_code, language)
     if load_error is not None:
@@ -1681,4 +1700,117 @@ def animate(req: dict[str, Any]) -> dict[str, Any]:
                message=f"{fit_msg}; {rendered}" if fit_msg else rendered)
     # fitStatus / fitWarning / fit provenance were already set on `out` right after _maybe_fit, so they
     # survive both this success path and the no-samples failure return above.
+    return out
+
+
+def render_data_video(req: dict[str, Any]) -> dict[str, Any]:
+    """Render a train-only animation of original dataset dynamics (input + target frames).
+
+    Executes the dataset access code with ``AUTOSIM_INTERNAL_EVAL_SPLITS="train"`` so held-out
+    splits are never loaded. Static mask channels are omitted from panels while keeping the
+    solid-object contour overlay when available.
+    """
+    out: dict[str, Any] = {"ok": False, "path": "", "format": "", "steps": 0, "message": ""}
+    dataset_id = req.get("datasetId")
+    access_code = req.get("accessCode")
+    out_path = req.get("outPath")
+    fps = max(1, int(req.get("fps", 4)))
+    field_names = list(req.get("fieldNames") or [])
+    if not (dataset_id and access_code and out_path):
+        out["message"] = "request needs datasetId, accessCode, outPath"
+        return out
+
+    prev_splits = os.environ.get("AUTOSIM_INTERNAL_EVAL_SPLITS")
+    os.environ["AUTOSIM_INTERNAL_EVAL_SPLITS"] = "train"
+    try:
+        ns: dict[str, Any] = {"__name__": "_access"}
+        exec(compile(access_code, "<access>", "exec"), ns)  # noqa: S102
+        load = ns.get("load_samples")
+        if not callable(load):
+            out["message"] = "access code defines no load_samples()"
+            return out
+        loaded = load()
+    except Exception as e:  # noqa: BLE001
+        out["message"] = f"train load failed: {type(e).__name__}: {e}"
+        return out
+    finally:
+        if prev_splits is None:
+            os.environ.pop("AUTOSIM_INTERNAL_EVAL_SPLITS", None)
+        else:
+            os.environ["AUTOSIM_INTERNAL_EVAL_SPLITS"] = prev_splits
+
+    train = list((loaded or {}).get("train") or [])
+    if not train:
+        out["message"] = "training split returned no samples"
+        return out
+
+    sample = train[0]
+    seq = np.concatenate((np.asarray(sample["data_in"], dtype=np.float64),
+                          np.asarray(sample["data_out"], dtype=np.float64)), axis=0)
+    n_in = int(np.asarray(sample["data_in"]).shape[0])
+    total_steps = int(seq.shape[0])
+    if total_steps < 2:
+        out["message"] = f"too few frames ({total_steps})"
+        return out
+
+    n_ch = int(seq.shape[-1])
+    if len(field_names) != n_ch:
+        field_names = [f"field {c}" for c in range(n_ch)]
+    drawn = [c for c, name in enumerate(field_names) if name.lower() != "mask"] or [0]
+    drawn = drawn[:4]
+
+    import matplotlib.pyplot as plt
+    from matplotlib.animation import FuncAnimation
+
+    theme = _apply_theme()
+    writer, fmt = configure_writer()
+    base = os.path.splitext(out_path)[0]
+    target_path = out_path if out_path.endswith(f".{fmt}") else f"{base}.{fmt}"
+    os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
+
+    planes = {c: [_field_plane(seq[t], c) for t in range(total_steps)] for c in drawn}
+    plane_h, plane_w = planes[drawn[0]][0].shape[:2]
+    mask = _object_mask(dataset_id, plane_h, plane_w)
+
+    cols = len(drawn)
+    fig, axs = plt.subplots(1, cols, figsize=(max(4.5, 4.2 * cols), 4.2), squeeze=False)
+    images = []
+    for idx, c in enumerate(drawn):
+        ax = axs[0, idx]
+        fcmap, fvmin, fvmax = _field_cmap_scale(planes[c], planes[c], theme)
+        im = ax.imshow(planes[c][0], cmap=fcmap, origin="lower", vmin=fvmin, vmax=fvmax,
+                       animated=True, aspect="equal")
+        ax.set_title(field_names[c], fontsize=11)
+        ax.set_xticks([]); ax.set_yticks([])
+        if mask is not None:
+            ax.contour(mask.astype(float), levels=[0.5], colors=[theme["line"]], linewidths=0.8)
+        fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+        images.append((im, c))
+
+    def step_caption(k: int) -> str:
+        phase = "input" if k < n_in else "target"
+        rel = k - n_in + 1
+        return f"original train data ({dataset_id}) · t={rel} ({phase}, frame {k + 1}/{total_steps})"
+
+    title = fig.suptitle(step_caption(0), fontsize=11)
+
+    def update(k: int):
+        arts = [title]
+        for im, c in images:
+            im.set_array(planes[c][k])
+            arts.append(im)
+        title.set_text(step_caption(k))
+        return arts
+
+    plt.tight_layout(rect=[0, 0, 1, 0.93])
+    ani = FuncAnimation(fig, update, frames=range(total_steps), interval=1000 // max(fps, 1), blit=False)
+    try:
+        ani.save(target_path, writer=writer, fps=fps, dpi=100)
+    except Exception as e:  # noqa: BLE001
+        plt.close(fig)
+        out["message"] = f"data-video render failed ({writer}): {type(e).__name__}: {e}"
+        return out
+    plt.close(fig)
+    out.update(ok=True, path=target_path, format=fmt, steps=total_steps,
+               message=f"train data video {len(drawn)}ch x {total_steps} frames via {writer}")
     return out

@@ -41,6 +41,14 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write("\n")
         return 0 if resp.get("ok") else 1
 
+    if cmd == "data-video":
+        from .animate import render_data_video
+
+        resp = render_data_video(_read_req())
+        sys.stdout.write(json.dumps(resp))
+        sys.stdout.write("\n")
+        return 0 if resp.get("ok") else 1
+
     if cmd == "frames":
         from .frames import frames
 
