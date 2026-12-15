@@ -693,6 +693,28 @@ def window_access(spec) -> str:
         n_in=int(spec.n_steps_input), n_fields=len(spec.field_names))
 
 
+PAIRS_ACCESS_PRELUDE = """# Problem constants baked at seed generation (pairs protocol).
+DATASET_ID = {pid!r}
+DATA_ROOT = {root!r}  # the problem's declared data_root (hidden from candidates), "" when none
+INPUT_NAMES = {inputs!r}
+OUTPUT_NAMES = {outputs!r}
+
+"""
+
+
+def pairs_access(spec) -> str:
+    """Access code of a `pairs` problem: the constants above, then the application's `access_file`.
+
+    The file defines `load_samples()` returning `{"train": [...], "val": [...], "test": [...]}` with
+    examples `{"inputs": {name: array}, "targets": {name: array}}`. It runs in the trusted evaluator
+    parent, like every access code, and reads `AUTOSIM_INTERNAL_EVAL_SEED` and `AUTOSIM_INTERNAL_EVAL_SPLITS` when it draws."""
+    record = spec.protocol_record()
+    source = (pathlib.Path(spec.app_dir) / spec.access_file).read_text()
+    return PAIRS_ACCESS_PRELUDE.format(
+        pid=spec.problem_id, root=str(spec.data_root or ""),
+        inputs=list(record["inputs"]), outputs=list(record["outputs"])) + source
+
+
 ROLLOUT_ACCESS_PRELUDE = """# Problem constants baked at seed generation (rollout problem with an access file).
 DATASET_ID = {pid!r}
 DATA_ROOT = {root!r}  # the problem's declared data_root (hidden from candidates), "" when none
@@ -875,6 +897,21 @@ def main() -> int:
 
     # The datasets of the application directories.
     for pid, spec in BUILTIN.items():
+        protocol = spec.protocol_record()  # raises on an unknown or incomplete protocol
+        if protocol is not None:
+            # A `pairs` problem: its own access file, its output names as the scored channels, and the
+            # protocol record. Rollout datasets carry no `protocol` key, so their seed is unchanged.
+            datasets.append({
+                "id": pid,
+                "accessCode": pairs_access(spec),
+                "description": spec.description(),
+                "tags": spec.physics_tags,
+                "fieldNames": list(protocol["outputs"]),
+                "references": app_references(spec, _ref_lang) if spec.app_dir else [],
+                "rubric": spec.rubric(),
+                "protocol": protocol,
+            })
+            continue
         # Raises on a contradicted channel contract; no-ops for datasets whose HDF5 isn't here (and
         # for a problem with its own access code or access file, which reads no the_well HDF5).
         verified = None if (spec.access_code or spec.access_file) else assert_well_field_names(spec)

@@ -32,7 +32,8 @@ dataset's access code: the truth against itself, a persistence prediction, and a
 A goal metric passes when its values are finite, the truth scores at least as well as persistence,
 the truth scores strictly better than persistence or the frozen prediction (the metric separates
 the truth from a static field), and the slowest call is within the budget (per case; per split for
-a split metric, the budget times the number of cases).
+a split metric, the budget times the number of cases). Under the ``pairs`` protocol the check is
+``pairs_eval.check_metrics`` on training examples (training mean and first example as controls).
 """
 
 from __future__ import annotations
@@ -350,10 +351,45 @@ CHECK_MAX_CASES = 64
 CHECK_BUDGET_SECONDS = 1.0
 
 
+def _check_pairs(directory: str, req: dict[str, Any]) -> dict[str, Any]:
+    """The check of a ``pairs`` problem's goal metrics on training examples."""
+    from . import pairs_eval  # noqa: PLC0415
+
+    protocol = req["protocol"]
+    try:
+        problem = read_definitions(directory)
+        module = _import_module(directory)
+    except Exception as exc:  # noqa: BLE001 - reported in the check
+        return {"ok": False, "cases": 0, "metrics": {}, "error": f"{type(exc).__name__}: {exc}"}
+    try:
+        train = pairs_eval.train_examples(str(req.get("accessCode") or ""), protocol, int(req.get("maxCases", 4)))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "cases": 0, "metrics": {}, "error": f"training examples not loaded: {type(exc).__name__}: {exc}"}
+    functions, missing = bind_each(problem, module)
+    case_metrics = [m for m in case_problem(problem, set(missing)).computed()]
+    report = pairs_eval.check_metrics(case_metrics, functions, profile_for(req.get("datasetId", ""), directory),
+                                      train, list(protocol.get("outputs") or []), float(req.get("budgetSeconds", 1.0)),
+                                      extra_outputs=dict(protocol.get("extraOutputs") or {}))
+    for name, r in report.items():
+        r["ok"] = bool(r.get("ok") and r.get("separatesTruth"))
+    for m in split_metrics(problem):
+        report[m.name] = {"readings": {}, "finite": False, "identityNotWorseThanPersistence": None,
+                          "separatesTruth": None, "slowestCallSeconds": 0.0, "withinBudget": True,
+                          "error": "a split metric is not checked under pairs yet", "ok": False}
+    for name, why in missing.items():
+        report[name] = {"readings": {}, "finite": False, "identityNotWorseThanPersistence": None,
+                        "separatesTruth": None, "slowestCallSeconds": 0.0, "withinBudget": True,
+                        "error": why, "ok": False}
+    return {"ok": bool(report) and all(r["ok"] for r in report.values()), "cases": int(train["n"]),
+            "metrics": report, "error": None if report else "no enabled metric"}
+
+
 def check_request(req: dict[str, Any]) -> dict[str, Any]:
     """``python -m autosim_eval goal-check``: the check of the user's goal metrics on training cases of the dataset.
 
-    Request: ``problemDir``, ``accessCode``, ``datasetId``.
+    Request: ``problemDir``, ``accessCode``, ``datasetId``, ``maxCases`` (first load, default 4),
+    ``minDefinedCases`` (default 3), ``maxCasesCap`` (default 64), ``budgetSeconds`` (default 1.0),
+    and ``protocol`` (the dataset's problem protocol; ``pairs`` selects the pairs check).
 
     A metric can be defined on some cases only (for example on events with enough measurements).
     While a metric without an error is defined on fewer than ``CHECK_MIN_DEFINED_CASES``
@@ -363,6 +399,8 @@ def check_request(req: dict[str, Any]) -> dict[str, Any]:
     directory = str(req.get("problemDir") or "")
     if not directory or not os.path.isdir(directory):
         return {"ok": False, "cases": 0, "metrics": {}, "error": f"no problem directory {directory!r}"}
+    if (req.get("protocol") or {}).get("kind") == "pairs":
+        return _check_pairs(directory, req)
     access = str(req.get("accessCode") or "")
     budget, n, need, cap = CHECK_BUDGET_SECONDS, CHECK_FIRST_CASES, CHECK_MIN_DEFINED_CASES, CHECK_MAX_CASES
     try:

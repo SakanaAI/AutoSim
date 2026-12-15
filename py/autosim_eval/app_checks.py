@@ -241,11 +241,67 @@ def check_metrics(ctx: CheckContext) -> list[dict[str, Any]] | None:
     if out.items:
         return out.items
 
-    # 3. One run on training cases with the persistence prediction.
+    # 3. One run on training cases with the baseline prediction (`persistence` for rollout, `trainMean` for pairs).
     computed = hook.problem.computed() if hook.problem is not None else []
     skill = hook.functions.get("skill_metrics")
     objective = hook.functions.get("objective")
     if not (computed or skill or objective):
+        return out.items
+    is_pairs = getattr(ctx.spec, "protocol", "rollout") == "pairs"
+    if is_pairs:
+        import seed_kb  # noqa: PLC0415
+        from . import goal_metrics, pairs_eval  # noqa: PLC0415
+
+        proto = ctx.spec.protocol_record()
+        access = ctx.access_code or seed_kb.pairs_access(ctx.spec)
+        try:
+            train = pairs_eval.train_examples(access, proto, CHECK_CASES)
+        except Exception as exc:  # noqa: BLE001
+            out.warning(py, None, f"the metric functions were not run: the training examples did not load ({type(exc).__name__}: {exc})",
+                        "make the dataset's data readable; the run reports the data error when it reads the data")
+            return out.items
+        preds = pairs_eval._train_mean_predictions({"train": train}, proto)["train"]
+        rolled = pairs_eval.pairs_rolled(preds, train, proto)
+        samples = list(train["examples"])
+        field_names = pairs_eval.returned_names(proto)
+        where = f"the train_mean prediction of {len(samples)} training example(s)"
+        values: dict[str, Any] = {}
+        if skill is not None:
+            try:
+                result = skill(profile, rolled, samples, field_names)
+            except Exception as exc:  # noqa: BLE001
+                out.error(py, "skill_metrics", f"raised on {where}: {_exception_text(exc, py)}",
+                          "skill_metrics must return (values, note) for any prediction without raising")
+                result = None
+            if result is not None:
+                if not (isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], dict)):
+                    out.error(py, "skill_metrics", f"returned {type(result).__name__} {str(result)[:80]!r} on {where}",
+                              "return a pair (values, note): a dict of metric names to numbers, and a string or None")
+                else:
+                    values.update(result[0])
+                    missing = [k for k in hook.keys if k not in result[0] and k not in {m.name for m in computed}]
+                    if missing:
+                        out.warning(py, "skill_metrics", f"returned no value for {', '.join(missing)}, listed in "
+                                    f"'keys' of {os.path.basename(js)}",
+                                    f"return these names from skill_metrics, or remove them from 'keys' of {os.path.basename(js)}")
+        if computed:
+            report = pairs_eval.check_metrics(
+                computed, hook.problem_functions, profile, train, list(ctx.spec.output_names),
+                goal_metrics.CHECK_BUDGET_SECONDS, extra_outputs=dict(getattr(ctx.spec, "extra_outputs", {}) or {}),
+            )
+            for m in computed:
+                r = report.get(m.name) or {}
+                if r.get("error"):
+                    out.error(py, m.function, f"metric {m.name} raised on {len(samples)} training example(s): {r['error']}",
+                              f"{m.function}{METRIC_SIGNATURE} must return a number or None without raising")
+                    continue
+                reading = (r.get("readings") or {}).get("trainMean")
+                values[m.name] = reading
+                if reading is None:
+                    out.warning(py, m.function, f"metric {m.name} is undefined (None or not finite) on {where}",
+                                f"check that {m.function} returns a finite number for a prediction that has the truth's shape")
+        if objective is not None and not any(i["severity"] == "error" for i in out.items):
+            _check_objective(objective, values, where, py, js, out)
         return out.items
     samples, load_error = ctx.train_cases()
     if samples is None:
@@ -344,6 +400,8 @@ def check_views(ctx: CheckContext) -> list[dict[str, Any]] | None:
     """The view file of a dataset (see the module docstring); None for a dataset without one."""
     from autosim_render import views  # noqa: PLC0415
 
+    if getattr(ctx.spec, "protocol", "rollout") == "pairs":
+        return None
     app_dir = str(getattr(ctx.spec, "app_dir", "") or "")
     path = views.module_path(app_dir, ctx.dataset_id) if app_dir else ""
     if not path or not os.path.isfile(path):

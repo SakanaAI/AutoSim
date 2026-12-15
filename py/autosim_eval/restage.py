@@ -65,6 +65,15 @@ REQUEST_PROVENANCE: dict[str, str] = {
     "splits": "derived: ['val','train'] when the candidate fits, else ['val'] (matches reEvalSplits)",
     "feedback": "pinned False: a re-stage scores, it does not build agent-facing diagnostics; the "
                 "physics-aware facets cost a second pass and feed nothing here",
+    # Deliberately NOT SENT at all — each is a decision with a reason, not an oversight.
+    "protocol": "omitted-by-design for rollout datasets (absent = rollout, the request is byte-identical); "
+                "a dataset whose KB `datasets.protocol` is `pairs` raises RestageError, because pairs runs "
+                "have no horizon to roll and are not re-staged",
+    "control": "omitted-by-design: the pairs startup control (`train_mean`) is scored once at run start; a "
+               "re-stage re-runs a stored candidate, never a control",
+    "refit": "omitted-by-design: the pairs refit request (one fit per named training subset, sent "
+             "once after admission) is a measurement of the search loop; a re-stage never issues it, "
+             "and a pairs dataset is refused before a request is built",
 }
 
 
@@ -170,7 +179,14 @@ def _load_kb(kb_path: Path, sim_id: str) -> dict[str, Any]:
         if cc is None or not (cc["value"] or "").strip():
             raise RestageError(f"no comparisonCode in {kb_path} — cannot score the re-eval")
         static_names = ds["staticFieldNames"] if "staticFieldNames" in ds_cols else "[]"
+        # Problem protocol (absent column or NULL = rollout, the only protocol a re-stage supports).
+        protocol_raw = ds["protocol"] if "protocol" in ds_cols else None
+        try:
+            protocol = json.loads(protocol_raw) if protocol_raw else None
+        except json.JSONDecodeError as e:
+            raise RestageError(f"dataset '{sim['datasetId']}' has an unreadable protocol: {e}") from e
         return {
+            "protocol": protocol,
             "datasetId": sim["datasetId"],
             "runCode": sim["runCode"] or "",
             "language": sim["language"] or "python",
@@ -231,6 +247,11 @@ def build_restage_request(
     RAISES `RestageError` naming any that is unrecoverable. Does NOT run anything."""
     bundle_dir = Path(bundle_dir)
     kb = _load_kb(bundle_dir / "kb.sqlite", sim_id)
+    if isinstance(kb.get("protocol"), dict) and kb["protocol"].get("kind") == "pairs":
+        raise RestageError(
+            f"dataset '{kb['datasetId']}' uses the pairs protocol: pairs runs have no horizon to roll "
+            "and are not re-staged; re-score a pairs candidate with `autosim evaluate --kb` instead"
+        )
     spec = _load_run_spec(bundle_dir)
     if int(horizon) <= 0:
         raise RestageError(f"horizon must be positive, got {horizon}")

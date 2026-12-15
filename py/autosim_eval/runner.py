@@ -528,10 +528,12 @@ def _apply_default_thread_caps(env: dict[str, str]) -> None:
         env.setdefault(key, threads)
 
 
-def _spawn_simulation_child(scratch: str, sim_lang: str = "python") -> tuple[int, str]:
+def _spawn_simulation_child(scratch: str, sim_lang: str = "python",
+                            child_command: str = "simulation-run") -> tuple[int, str]:
     """Run the sandboxed model child; return (returncode, stderr_tail). ``sim_lang`` selects
     the child's simulation language — julia runs juliacall in-process and is bwrap-only (enforced by
-    the parent refuse-gate before we get here)."""
+    the parent refuse-gate before we get here). ``child_command`` is the `autosim_eval` subcommand of the
+    child: `simulation-run` (rollout protocol) or `pairs-run` (pairs protocol, `pairs_runner.py`)."""
     python = sys.executable or "python3"
     py_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # py/
     # Application roots (directory, repository, data roots) are added only when an application is
@@ -552,7 +554,7 @@ def _spawn_simulation_child(scratch: str, sim_lang: str = "python") -> tuple[int
         env["AUTOSIM_INTERNAL_SANDBOX_MODE"] = "bwrap"
         argv = sandbox.build_bwrap_argv(
             python, py_dir, scratch, inner,
-            ["-m", "autosim_eval", "simulation-run", inner], block, sim_lang,
+            ["-m", "autosim_eval", child_command, inner], block, sim_lang,
         )
     else:
         sys.stderr.write("[autosim-eval] WARNING: bwrap unavailable; using weaker "
@@ -564,7 +566,7 @@ def _spawn_simulation_child(scratch: str, sim_lang: str = "python") -> tuple[int
         # The fallback child recomputes its block list from the environment.
         if app_roots:
             env["AUTOSIM_INTERNAL_SANDBOX_BLOCK"] = os.pathsep.join(block)
-        argv = [python, "-m", "autosim_eval", "simulation-run", inner]
+        argv = [python, "-m", "autosim_eval", child_command, inner]
 
     proc = subprocess.Popen(
         argv, cwd=py_dir, env=env,
@@ -646,6 +648,12 @@ def run_eval(req: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_eval(req: dict[str, Any]) -> dict[str, Any]:
+    # A problem declared under the `pairs` protocol (input and target arrays, no time axis) has its
+    # own evaluator; every other request, including one without a protocol, is a rollout request.
+    if (req.get("protocol") or {}).get("kind") == "pairs":
+        from .pairs_eval import run_pairs_eval  # noqa: PLC0415
+
+        return run_pairs_eval(req)
     field_names = req.get("fieldNames") or None
 
     # A non-Python simulation language dispatches a different child. Julia is gated —

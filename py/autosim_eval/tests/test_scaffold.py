@@ -75,10 +75,49 @@ def test_the_copied_data_stay_out_of_git_and_the_manifest_stays_in(tmp_path):
     assert not (in_place / ".gitignore").exists()
 
 
-def test_a_draft_with_the_removed_protocol_key_is_refused_by_name(tmp_path):
-    with pytest.raises(ScaffoldError, match="draft key 'protocol' was removed .*delete it"):
-        scaffold.plan(str(_data(tmp_path)), json.loads(_draft(tmp_path, protocol="rollout").read_text()),
-                      str(tmp_path / "app"))
+def test_optional_rollout_protocol_key_and_pairs_scaffold(tmp_path):
+    p = scaffold.plan(str(_data(tmp_path)), json.loads(_draft(tmp_path, protocol="rollout").read_text()),
+                      str(tmp_path / "rollout-app"))
+    assert p["splits"]["train"] > 0
+
+    rng = np.random.default_rng(1)
+    n = 120
+    x = rng.uniform(-1, 1, size=(n, 2))
+    y = np.stack([2 * x[:, 0] - x[:, 1], x[:, 0] * x[:, 1]], axis=1) + 0.01 * rng.standard_normal((n, 2))
+    station = np.arange(n) % 6
+    pairs_npz = tmp_path / "pairs.npz"
+    np.savez(pairs_npz, aero_inputs=x, sound_db=y, station=station)
+    pairs_draft = {
+        "schema": "autosim-problem/1", "id": "toy_pairs", "protocol": "pairs",
+        "inputs": {"aero_inputs": {"unit": "m"}}, "targets": {"sound_db": {"unit": "dB"}},
+        "description": "A toy pairs map.",
+        "split": {"rule": "group", "key": "station", "seed": 0, "fractions": {"val": 0.2, "test": 0.2}},
+        "defaultMetric": "valNormalizedRmse",
+    }
+    out = tmp_path / "pairs-app"
+    pairs_draft_path = tmp_path / "pairs-draft.json"
+    pairs_draft_path.write_text(json.dumps(pairs_draft))
+    report = scaffold.run(str(pairs_npz), str(pairs_draft_path), str(out))
+    assert report["status"] == "written", report
+    assert report["check"]["controlValRmse"] > 0.2 and report["check"]["ok"] is True
+    assert "valNormalizedRmse" in (out / "metrics" / "toy_pairs.json").read_text()
+    m = json.loads((out / "data" / "toy_pairs" / "split_manifest.json").read_text())
+    assert m["protocol"] == "pairs" and set(m["splits"]) == {"train", "val", "test"}
+
+    # CSV table and unknown protocol refusal
+    rows = ["a,b,t"] + [f"{v:.4f},{v*2:.4f},{v*3:.4f}" for v in rng.uniform(size=40)]
+    csv_path = tmp_path / "pairs.csv"
+    csv_path.write_text("\n".join(rows) + "\n")
+    csv_draft = {
+        "schema": "autosim-problem/1", "id": "toy_csv", "protocol": "pairs",
+        "inputs": {"features": {"columns": ["a", "b"]}}, "targets": {"output_y": {"columns": ["t"]}},
+        "split": {"rule": "random", "seed": 0, "fractions": {"val": 0.2, "test": 0.2}},
+    }
+    cp = scaffold.plan(str(csv_path), csv_draft, str(tmp_path / "csv-app"))
+    assert cp["shapes"] == {"features": [2], "output_y": [1]} and cp["examples"] == 40
+    with pytest.raises(ScaffoldError, match="not `pairs` or `rollout`"):
+        scaffold.plan(str(_data(tmp_path)), json.loads(_draft(tmp_path, protocol="graph").read_text()),
+                      str(tmp_path / "bad-proto"))
 
 
 def test_in_place_data_is_hash_checked(tmp_path):
@@ -124,12 +163,12 @@ def test_a_directory_of_npz_files_is_concatenated(tmp_path):
 
 @pytest.mark.parametrize("over, match", [
     ({"evaluator": "x.py"}, "unknown draft keys"),
-    ({"inputs": {"u": {}}}, "unknown draft keys"),
+    ({"inputs": {"u": {}}}, "belong to the `pairs` protocol"),
     ({"schema": "autosim-problem/2"}, "schema must be"),
     ({"id": "1bad"}, "identifier"),
     ({"id": "registered_elsewhere"}, "already registered"),
     ({"goal": {"question": "q?"}}, "goal needs"),
-    ({"aux": {"k": {}}}, "also a field"),
+    ({"aux": {"k": {}}}, "field, scalar, static field"),
 ])
 def test_refusals(tmp_path, monkeypatch, over, match):
     import dataset_registry as reg  # noqa: PLC0415
@@ -142,8 +181,14 @@ def test_refusals(tmp_path, monkeypatch, over, match):
 
 def test_data_format_and_existing_directory_are_refused(tmp_path):
     (tmp_path / "t.csv").write_text("a,b\n1,2\n")
-    with pytest.raises(ScaffoldError, match="an .npz file or a directory"):
+    with pytest.raises(ScaffoldError, match="a rollout problem needs trajectory arrays"):
         scaffold.plan(str(tmp_path / "t.csv"), json.loads(_draft(tmp_path).read_text()), str(tmp_path / "app"))
+    (tmp_path / "t.txt").write_text("hello\n")
+    with pytest.raises(ScaffoldError, match="an .npz file, a directory of .npz files, or a .csv table"):
+        scaffold.plan(str(tmp_path / "t.txt"), {
+            "schema": "autosim-problem/1", "id": "p", "protocol": "pairs",
+            "inputs": {"x": {}}, "targets": {"y": {}},
+        }, str(tmp_path / "app"))
     (tmp_path / "taken").mkdir()
     with pytest.raises(ScaffoldError, match="never overwrites"):
         scaffold.plan(str(_data(tmp_path)), json.loads(_draft(tmp_path).read_text()), str(tmp_path / "taken"))

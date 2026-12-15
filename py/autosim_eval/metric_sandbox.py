@@ -12,8 +12,8 @@ instead:
   the dataset roots replaced by empty directories, a clean environment (no credentials), a CPU
   limit and a wall-clock timeout (60 s plus 3 s per metric call);
 - the worker runs the same framework function the parent would (``problem_metrics.evaluate``,
-  ``problem_metrics.check``, ``goal_metrics.split_values`` or ``goal_metrics._check_split``) and
-  writes ``result.json``;
+  ``problem_metrics.check``, ``goal_metrics.split_values``, ``goal_metrics._check_split`` or
+  ``pairs_eval.per_example_metrics``) and writes ``result.json``;
 - the parent reads back numbers only: values of the declared metric names (anything else is None
   with a note), notes cut to a length, a result file over 1 MB refused; it recomputes the pass flags
   of a setup check from the returned readings; then it deletes the scratch directory, so nothing
@@ -311,7 +311,9 @@ def check_report(raw: Any, metrics: list, budget: float) -> dict[str, dict[str, 
         readings = {k: number(readings_raw.get(k)) for k in readings_raw if isinstance(k, str)}
         labels = list(readings)
         ident = readings.get("identity")
-        base, other = readings.get("persistence"), readings.get("frozen")
+        base_label = "persistence" if "persistence" in readings else "trainMean"
+        other_label = "frozen" if "frozen" in readings else "firstExample"
+        base, other = readings.get(base_label), readings.get(other_label)
         finite = all(readings.get(k) is not None for k in labels) and len(labels) >= 3
         slowest = number(r.get("slowestCallSeconds")) or 0.0
         limit = number(r.get("budgetSeconds")) or budget
@@ -379,7 +381,7 @@ def worker_main(scratch: str) -> int:
 
     import numpy as np  # noqa: PLC0415
 
-    from . import goal_metrics  # noqa: PLC0415
+    from . import goal_metrics, pairs_eval  # noqa: PLC0415
     from . import problem_metrics as pm  # noqa: PLC0415
 
     with open(os.path.join(scratch, "payload.json"), encoding="utf-8") as fh:
@@ -417,6 +419,10 @@ def worker_main(scratch: str) -> int:
         for r in report.values():
             r["budgetSeconds"] = args["budget"] * max(1, len(args["samples"]))
         out = {"report": report}
+    elif op == "pairs_examples":
+        values, notes = pairs_eval.per_example_metrics(problem.computed(), functions, args["profile"],
+                                                       args["preds"], args["split"], args["outputs"])
+        out = {"values": values, "notes": notes}
     else:
         out = {"error": f"unknown operation {op!r}"}
     if missing:

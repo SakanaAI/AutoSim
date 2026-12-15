@@ -12,6 +12,8 @@ import pytest
 PY = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PY))
 
+import dataset_registry as reg  # noqa: E402
+import seed_kb  # noqa: E402
 from autosim_eval import cli, goal_metrics  # noqa: E402
 from autosim_eval.runner import run_eval  # noqa: E402
 
@@ -170,3 +172,63 @@ def test_a_metric_undefined_on_the_first_cases_is_checked_on_more_cases(tmp_path
     d2 = write_problem(tmp_path / "b", "rotation", [entry("valGoalStep", "step_change_error")])
     out2 = goal_metrics.check_request({"problemDir": str(d2), "accessCode": ACCESS, "datasetId": "rotation"})
     assert out2["casesLoaded"] == 4 and out2["metrics"]["valGoalStep"]["definedCases"] == 4
+
+
+PAIRS_ID = "toy_pairs_goal"
+
+PAIRS_MODULE = textwrap.dedent('''
+    import numpy as np
+
+    def abs_error(pred, truth, sample, profile):
+        return float(np.mean(np.abs(np.asarray(pred) - np.asarray(truth))))
+
+    def constant(pred, truth, sample, profile):
+        return 1.0
+''')
+
+
+def _pairs_spec(tmp_path, monkeypatch):
+    app = tmp_path / "pairs_app"
+    (app / "access").mkdir(parents=True, exist_ok=True)
+    (app / "access" / f"{PAIRS_ID}.py").write_text(textwrap.dedent("""
+        import os
+        import numpy as np
+
+        def load_samples():
+            rng = np.random.default_rng(int(os.environ.get("AUTOSIM_INTERNAL_EVAL_SEED", "0")))
+            wanted = [s for s in os.environ.get("AUTOSIM_INTERNAL_EVAL_SPLITS", "train,val").split(",") if s]
+            out = {}
+            for split in wanted:
+                xs = rng.uniform(0.5, 2.5, size=(12, 2))
+                ys = np.column_stack([2.0 * xs[:, 0], xs[:, 1] ** 2])
+                out[split] = [{"inputs": {"x": xs[i]}, "targets": {"y": ys[i]}} for i in range(len(xs))]
+            return out
+    """))
+    spec = reg.ProblemSpec(
+        problem_id=PAIRS_ID,
+        well_dataset_name=PAIRS_ID,
+        protocol="pairs",
+        entry_function="predict",
+        input_names=["x"],
+        output_names=["y"],
+        access_file=f"access/{PAIRS_ID}.py",
+        app_dir=str(app),
+    )
+    monkeypatch.setitem(reg.BUILTIN, PAIRS_ID, spec)
+    return spec
+
+
+def test_pairs_goal_check_uses_training_examples(tmp_path, monkeypatch, capsys):
+    spec = _pairs_spec(tmp_path, monkeypatch)
+    d = write_problem(tmp_path / "prob", PAIRS_ID,
+                      [entry("valGoalAbsError", "abs_error"), entry("valGoalConstant", "constant")],
+                      module=PAIRS_MODULE)
+    req = {"problemDir": str(d), "accessCode": seed_kb.pairs_access(spec), "datasetId": PAIRS_ID,
+           "protocol": spec.protocol_record(), "maxCases": 6}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(req)))
+    assert cli.main(["goal-check"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["error"] is None and out["cases"] >= 1
+    assert out["metrics"]["valGoalAbsError"]["ok"] is True
+    assert set(out["metrics"]["valGoalAbsError"]["readings"]) == {"identity", "trainMean", "firstExample"}
+    assert out["metrics"]["valGoalConstant"]["ok"] is False

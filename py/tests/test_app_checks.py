@@ -202,3 +202,36 @@ def test_the_command_reads_a_request_and_prints_the_report(tmp_path):
     assert r.returncode == 0, r.stderr
     (entry,) = json.loads(r.stdout)["datasets"]
     assert entry["checked"] == ["metrics"] and errors(entry)[0]["function"] == "objective"
+
+
+def test_pairs_app_check_validates_metrics_on_train_mean(tmp_path, registry):
+    app = tmp_path / "pairs_app"
+    (app / "access").mkdir(parents=True)
+    (app / "metrics").mkdir(parents=True)
+    (app / "__init__.py").write_text(
+        'NAME = "pairs-check"\n'
+        'def problems(registry):\n'
+        '    yield registry.ProblemSpec(problem_id="pairs_ds", well_dataset_name="pairs_ds", protocol="pairs",\n'
+        '        input_names=["x"], output_names=["y"], access_file="access/pairs_ds.py", metric_kind="pairs_ds")\n'
+    )
+    (app / "access" / "pairs_ds.py").write_text(
+        'import numpy as np\n'
+        'def load_samples():\n'
+        '    return {"train": [{"inputs": {"x": np.array([float(i)])}, "targets": {"y": np.array([2.0 * i])}} for i in range(6)],\n'
+        '            "val": [{"inputs": {"x": np.array([1.0])}, "targets": {"y": np.array([2.0])}}]}\n'
+    )
+    (app / "metrics" / "pairs_ds.json").write_text(json.dumps({
+        "metrics": [{"name": "valPairsRmse", "direction": "lower", "function": "rmse"}]
+    }))
+    (app / "metrics" / "pairs_ds.py").write_text(
+        'import numpy as np\n'
+        'def rmse(pred, truth, sample, profile):\n'
+        '    return float(np.sqrt(np.mean((pred - truth) ** 2)))\n'
+        'def objective(values):\n'
+        '    return values["valPairsRmse"], None\n'
+    )
+    reg.load_application(str(app), registry)
+    from autosim_eval.app_checks import check_request
+    report = check_request({"datasets": [{"datasetId": "pairs_ds", "accessCode": ""}]})
+    (entry,) = report["datasets"]
+    assert entry["checked"] == ["metrics"] and errors(entry) == []

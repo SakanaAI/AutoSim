@@ -54,7 +54,7 @@ def _named(draft: dict, key: str, required: bool) -> dict[str, dict[str, str]]:
 
 def parse_rollout(draft: dict[str, Any], common: dict[str, Any]) -> dict[str, Any]:
     """The rollout keys of a draft (``common`` holds the shared keys parsed by ``scaffold.py``)."""
-    out = dict(common)
+    out = dict(common, protocol="rollout")
     out["fields"] = _named(draft, "fields", True)
     out["fieldsArray"] = str(draft["fieldsArray"]) if draft.get("fieldsArray") else ""
     out["scalars"] = _named(draft, "scalars", False)
@@ -335,7 +335,7 @@ def plan_rollout(data: dict[str, np.ndarray], d: dict[str, Any]) -> dict[str, An
     if "static" in arrays:
         shapes["static"] = list(arrays["static"].shape[1:])
     return {"examples": int(sum(len(v) for v in windows.values())), "trajectories": int(f.shape[0]),
-            "shapes": shapes, "splits": {k: len(v) for k, v in windows.items()},
+            "shapes": shapes, "splits": {k: len(v) for k, v in windows.items()}, "subsets": {},
             "leakage": leak, "_arrays": arrays, "_windows": windows, "_horizons": horizons, "_labels": labels}
 
 

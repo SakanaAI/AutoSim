@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -20,6 +21,68 @@ def scoring_profile_for(dataset_id: str):
     """Dataset-declared scoring policy for ``score_splits``, or None for an unregistered id."""
     spec = BUILTIN.get(dataset_id)
     return spec.scoring_profile() if spec is not None else None
+
+
+PROBLEM_PROTOCOLS = ("rollout", "pairs")
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def problem_protocol_record(spec) -> Optional[dict]:
+    """Validated protocol declaration of a problem: None for `rollout`, a dict for `pairs`."""
+    kind = str(getattr(spec, "protocol", "rollout") or "rollout")
+    if kind not in PROBLEM_PROTOCOLS:
+        raise ValueError(f"{spec.problem_id}: unknown protocol {kind!r} "
+                         f"(supported: {', '.join(PROBLEM_PROTOCOLS)})")
+    if kind == "rollout":
+        return None
+    entry = str(spec.entry_function or "")
+    inputs = [str(n) for n in spec.input_names]
+    outputs = [str(n) for n in spec.output_names]
+    problems = []
+    if not _IDENTIFIER.match(entry) or entry in ("fit", "parameters", "rollout"):
+        problems.append(f"entry_function {entry!r} is not a usable function name")
+    for label, names in (("input_names", inputs), ("output_names", outputs)):
+        if not names:
+            problems.append(f"{label} is empty")
+        elif len(set(names)) != len(names) or not all(_IDENTIFIER.match(n) for n in names):
+            problems.append(f"{label} {names} must be distinct identifiers")
+    if not spec.access_file:
+        problems.append("access_file is empty")
+    refit = [str(n) for n in getattr(spec, "refit_splits", []) or []]
+    if refit and (len(set(refit)) != len(refit) or not all(_IDENTIFIER.match(n) for n in refit)
+                  or set(refit) & {"train", "val", "test", "ood"}):
+        problems.append(f"refit_splits {refit} must be distinct identifiers other than train, val, test, ood")
+    scoring = {str(k): [str(n) for n in v] for k, v in (getattr(spec, "refit_scoring", {}) or {}).items()}
+    reserved = {"train", "test", "ood", "param", "on"}
+    for k, held in scoring.items():
+        if k not in refit:
+            problems.append(f"refit_scoring key {k!r} is not one of refit_splits")
+        if (not held or len(set(held)) != len(held) or not all(_IDENTIFIER.match(n) for n in held)
+                or set(held) & reserved):
+            problems.append(f"refit_scoring[{k!r}] {held} must be distinct identifiers other than "
+                            "train, test, ood, param, on")
+    extras = {str(k): str(v) for k, v in (getattr(spec, "extra_outputs", {}) or {}).items()}
+    for name, like in extras.items():
+        if not _IDENTIFIER.match(name) or name in inputs or name in outputs:
+            problems.append(f"extra output {name!r} must be an identifier distinct from the inputs and outputs")
+        if like not in outputs:
+            problems.append(f"extra output {name!r} names {like!r}, which is not an output")
+    if problems:
+        raise ValueError(f"{spec.problem_id}: incomplete pairs protocol: {'; '.join(problems)}")
+    record = {"kind": "pairs", "entry": entry, "inputs": inputs, "outputs": outputs}
+    if extras:
+        record["extraOutputs"] = extras
+    if refit:
+        record["refitSplits"] = refit
+    if scoring:
+        record["refitScoring"] = scoring
+    return record
+
+
+def protocol_of(dataset_id: str) -> str:
+    """The protocol name of a registered dataset (`rollout` for an unknown id)."""
+    spec = BUILTIN.get(str(dataset_id))
+    return str(getattr(spec, "protocol", "rollout") or "rollout") if spec is not None else "rollout"
 
 
 @dataclass
@@ -186,12 +249,44 @@ class ProblemSpec:
     # Every gradient identity must be homogeneous in derivative order (one derivative per term), so
     # the physical grid spacing cancels — the rollout contract does not carry it.
     constraint_identities: list = field(default_factory=list)
-    # A problem may name an `access_file` (relative to the application directory): its trusted
-    # `load_samples()` returns the windows of each split, `{"train": [...], "val": [...],
-    # "test": [...][, "ood": [...]]}`, each window `{"data_in", "data_out", "scalars", "dt"
-    # [, "static_fields"][, "meta"]}`, and replaces the_well and window-archive access
-    # (`autosim problem new` writes such a file).
+    # Evaluation protocol of the problem, fixed at setup (see `PROBLEM_PROTOCOLS`).
+    #   "rollout" (default): the candidate's `rollout(initial_window, scalars, dt, n_steps)` continues
+    #             a trajectory; the fields above describe that trajectory.
+    #   "pairs":  examples of input and target arrays without a time axis, `dt`, initial window or
+    #             step count. The candidate defines `entry_function` (default `predict`, called with
+    #             the inputs of a batch, returning the outputs) and optionally `fit(train)`.
+    #             `input_names` and `output_names` name the arrays of every example; `access_file`
+    #             (relative to the application directory) is the trusted loader whose `load_samples()`
+    #             returns `{"train": [...], "val": [...], "test": [...]}`, each example
+    #             `{"inputs": {name: array}, "targets": {name: array}}`.
+    # A `rollout` problem may also name an `access_file`: its `load_samples()` returns the windows of
+    # each split, `{"train": [...], "val": [...], "test": [...][, "ood": [...]]}`, each window
+    # `{"data_in", "data_out", "scalars", "dt"[, "static_fields"][, "meta"]}`, and replaces the_well
+    # and window-archive access (`autosim problem new` writes such a file for a rollout problem).
+    protocol: str = "rollout"
+    entry_function: str = "predict"
+    input_names: list[str] = field(default_factory=list)
+    output_names: list[str] = field(default_factory=list)
     access_file: str = ""
+    # `pairs` only: extra training splits of the access code (for example an earlier and a later
+    # period) on which an admitted program is fitted once each, so its fitted parameters can be
+    # compared across them (refit mode of `autosim_eval/pairs_eval.py`). Empty: no refits.
+    refit_splits: list[str] = field(default_factory=list)
+    # `pairs` only: held-out splits of the access code on which a refit is also scored, per refit split
+    # (for example {"train_p1": ["val_p2"], "train_p2": ["val_p1"]}: each period's fit scored on the
+    # other period's validation examples). The refit child receives their inputs only.
+    refit_scoring: dict = field(default_factory=dict)
+    # `pairs` only: unscored outputs the entry function also returns, each with the per-example shape of
+    # a declared target (for example {"y_sd": "y"} for a predictive standard deviation). RMSE ignores
+    # them; problem and goal metrics read them. With extra outputs the entry function returns a dict.
+    extra_outputs: dict = field(default_factory=dict)
+
+    def protocol_record(self) -> Optional[dict]:
+        """The protocol as the seed and the knowledge base record it, or None for `rollout`.
+
+        Validates the declaration and raises ValueError on an unknown protocol or an incomplete
+        `pairs` declaration, so a problem never runs under a protocol it did not declare."""
+        return problem_protocol_record(self)
 
     def __post_init__(self) -> None:
         if not self.well_dataset_name:
@@ -421,7 +516,7 @@ def load_application(path: str, registry: Optional[dict] = None) -> Application:
         problem.metric_profile()  # refuses metric options that reuse a profile key
         if problem.access_code and problem.access_file:
             raise ValueError(f"application {name}: {pid}: set access_code or access_file, not both")
-        if problem.access_file:
+        if problem.protocol_record() is not None or problem.access_file:  # refuses an unknown protocol
             access = root / problem.access_file
             if not access.is_file():
                 raise ValueError(f"application {name}: {pid}: access_file {problem.access_file!r} "

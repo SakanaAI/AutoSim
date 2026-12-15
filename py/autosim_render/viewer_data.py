@@ -850,9 +850,17 @@ def replace_viewer_dir(out_dir: Path) -> None:
     out_dir.mkdir(parents=True)
 
 
-def split_text(spec: Any) -> str:
-    """Split sizes from the dataset's ``ProblemSpec``; empty without one."""
+def split_text(spec: Any, trace: list[dict] | None = None) -> str:
+    """Split sizes from the dataset's ``ProblemSpec`` (or ``pairsExamples`` in trace); empty without one."""
     if spec is None:
+        return ""
+    if getattr(spec, "protocol", "rollout") == "pairs":
+        ex = next((r.get("pairsExamples") for r in (trace or []) if isinstance(r.get("pairsExamples"), dict)), None)
+        if isinstance(ex, dict) and all(k in ex for k in ("train", "val")):
+            parts = [f"{ex['train']} training, {ex['val']} validation"]
+            if "test" in ex:
+                parts.append(f"and {ex['test']} held-out test")
+            return " ".join(parts) + " examples"
         return ""
     parts = [f"{getattr(spec, 'n_train', 0)} training, {getattr(spec, 'n_val', 0)} validation and "
              f"{getattr(spec, 'n_test', 0)} held-out test samples"]
@@ -1028,7 +1036,7 @@ def build_dataset(run_dir: Path, key: str, out_dir: Path, ctx: dict, dataset: di
         "datasetDescription": description,
         "fieldNames": json_list(dataset.get("fieldNames")),
         "goal": {k: goal.get(k) for k in ("question", "hypothesis", "criteria") if goal.get(k)},
-        "split": split_text(spec),
+        "split": split_text(spec, trace),
         "info": info,
         "defaultMetric": default_metric,
         "selectionMetric": selection_metric,
