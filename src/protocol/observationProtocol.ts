@@ -2,10 +2,11 @@
 // structured measurements cross to the TypeScript control plane / agent CLI.
 
 import { z } from "zod";
+import { ProblemProtocol } from "./problemProtocol.js";
 
 /** The trusted observation tools. `profile` characterises the fields; `operator` returns the
  *  per-mode linear symbol the data's own dt-derivatives imply under a DECLARED nonlinearity. */
-const ObservationToolName = z.enum(["profile", "operator"]);
+export const ObservationToolName = z.enum(["profile", "operator", "binned", "residual"]);
 export type ObservationToolName = z.infer<typeof ObservationToolName>;
 
 /** How the `operator` tool reduces the k-space symbol before returning it.
@@ -62,6 +63,17 @@ export const ObservationRequest = z.object({
   reduction: OperatorReduction.optional(),
   nonlinearity: NonlinearitySpec.optional(),
   reactionBasis: ReactionBasisSpec.optional(),
+  /** A `pairs` problem: its protocol record selects the pairs tools (`profile`, `binned`, `residual`,
+   *  `py/autosim_eval/pairs_observe.py`). Absent for a rollout dataset. */
+  protocol: ProblemProtocol.nullable().optional(),
+  /** `binned` and `residual`: the input array, its flat component and the number of quantile bins. */
+  input: z.string().optional(),
+  component: z.number().int().nonnegative().optional(),
+  bins: z.number().int().min(2).max(16).optional(),
+  /** `residual`: the stored program fitted and run on the training examples in the sandboxed child. */
+  simulationId: z.string().optional(),
+  runCode: z.string().optional(),
+  language: z.string().optional(),
 });
 export type ObservationRequest = z.infer<typeof ObservationRequest>;
 

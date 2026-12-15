@@ -9,6 +9,7 @@ import {
   PredictionAssessment,
 } from "./proposalProtocol.js";
 import { PackedCapabilityBundle } from "./capabilityProtocol.js";
+import { ProblemProtocol } from "./problemProtocol.js";
 
 /** A simulation's minimal-condition tier once evaluated. Ordered weakest → strongest:
  *
@@ -211,6 +212,9 @@ export const Dataset = z.object({
    *  curriculum and the terminal pass; without it a 256-step request on a 101-frame the_well dataset
    *  fails inside WellDataset. */
   maxHorizon: z.number().int().positive().nullable().default(null),
+  /** Evaluation protocol declared at problem setup (`problemProtocol.ts`). Null = `rollout`, the
+   *  protocol of every dataset seeded before protocols existed. */
+  protocol: ProblemProtocol.nullable().default(null),
   /** Metric battery: the ordered list of metrics meaningful for THIS dataset (its registry).
    *  Seeded by dataset type when the KB is seeded; distinct from `Simulation.metrics` (a flat scored-value dict).
    *  Default empty = no profile registered (behavior-inert until a run opts in). */

@@ -5,6 +5,7 @@
 
 import { z } from "zod";
 import { PackedCapabilityBundle } from "./capabilityProtocol.js";
+import { ProblemProtocol } from "./problemProtocol.js";
 
 export const EvalRequest = z.object({
   /** The simulation whose run-code is executed. */
@@ -79,6 +80,17 @@ export const EvalRequest = z.object({
    *  of the field magnitude, which is ABOVE the true error of a solving candidate: a solve at an RMSE
    *  of order 1e-7 renders as pure quantization speckle, with most cells bit-identical to truth. */
   dumpRolloutFp32Rmse: z.number().optional(),
+  /** The dataset's evaluation protocol (`problemProtocol.ts`). Absent or null = `rollout`, the
+   *  legacy request. Under `pairs` the runner calls the declared entry function on the examples of
+   *  each split and scores the outputs; the rollout-only fields above (horizons, static fields,
+   *  spatial scale, per-IC facets, the comparison harness) are not read. */
+  protocol: ProblemProtocol.nullable().optional(),
+  /** `pairs` only: score this framework control in place of `runCode`. `train_mean` predicts the
+   *  training mean of each output for every example (the startup health check). */
+  control: z.enum(["train_mean"]).optional(),
+  /** `pairs` with `protocol.refitSplits`: fit the program once on each refit split (a fresh child
+   *  each) and score each fit on validation, in place of the ordinary evaluation. */
+  refit: z.boolean().optional(),
 });
 export type EvalRequest = z.infer<typeof EvalRequest>;
 
@@ -452,6 +464,41 @@ export const EvalResponse = z.object({
     windowScalarsTruncated: z.boolean(),
     trainSha256: z.string(),
   }).nullable().default(null),
+  /** The protocol the evaluation ran under (`pairs` responses set it; absent = rollout). */
+  protocol: z.enum(["rollout", "pairs"]).optional(),
+  /** Checks of the rollout protocol that did not apply to this evaluation (recorded, never failed). */
+  notApplicable: z.array(z.string()).optional(),
+  /** `pairs`: the number of examples scored per split. */
+  pairsExamples: z.record(z.string(), z.number().int()).optional(),
+  /** `pairs`: scale-free RMSE of a split, the mean over outputs of (output RMSE / standard deviation
+   *  of that output's training targets). Readable across outputs of different units; reported only. */
+  valNormalizedRmse: z.number().nullable().optional(),
+  /** `pairs` refit mode: one entry per refit split (fitted parameters, findings, RMSE, metrics). */
+  refits: z.record(z.string(), z.object({
+    examples: z.number().int(),
+    targetsSha256: z.string(),
+    ran: z.boolean(), shapeOk: z.boolean(), finite: z.boolean(), fitExecuted: z.boolean(),
+    trainRmse: z.number().nullable(), valRmse: z.number().nullable(),
+    valNormalizedRmse: z.number().nullable().optional(),
+    metrics: z.record(z.string(), z.number().nullable()).default({}),
+    parameters: z.unknown().nullable().optional(),
+    parametersStatus: z.unknown().nullable().optional(),
+    findings: z.string().default(""),
+    message: z.string().default(""),
+    /** Cross-period scoring: the same fit scored on further held-out splits (`refitScoring`). */
+    heldOut: z.record(z.string(), z.object({
+      examples: z.number().int(),
+      finite: z.boolean(),
+      rmse: z.number().nullable(),
+      normalizedRmse: z.number().nullable().optional(),
+      rmsePerOutput: z.record(z.string(), z.number().nullable()).nullable().optional(),
+      metrics: z.record(z.string(), z.number().nullable()).default({}),
+    })).default({}),
+  })).optional(),
+  /** `pairs` refit mode: the metric hook's `refit_metrics(refits, profile)` values. */
+  refitMetrics: z.record(z.string(), z.number().nullable()).optional(),
+  trainNormalizedRmse: z.number().nullable().optional(),
+  testNormalizedRmse: z.number().nullable().optional(),
   message: z.string().default(""),
 });
 export type EvalResponse = z.infer<typeof EvalResponse>;

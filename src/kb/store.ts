@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS datasets (
   maxHorizon  INTEGER,
   promptContract TEXT,
   metrics     TEXT NOT NULL DEFAULT '[]',
+  protocol    TEXT,
   createdAt   TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS capabilities (
@@ -287,8 +288,16 @@ export class KB {
       // holds it open; WAL + a busy timeout keep concurrent access from erroring.
       this.db.exec("PRAGMA busy_timeout = 5000;");
       this.db.exec(SCHEMA);
+      this.migrate();
     }
     this.selectionGate = readSelectionGate(this.db);
+  }
+
+  private migrate(): void {
+    const cols = new Set(
+      (this.db.prepare(`PRAGMA table_info(datasets)`).all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    if (!cols.has("protocol")) this.db.exec(`ALTER TABLE datasets ADD COLUMN protocol TEXT`);
   }
 
   /**
@@ -325,10 +334,10 @@ export class KB {
     const d = Dataset.parse(input);
     this.db
       .prepare(
-        `INSERT INTO datasets (id, accessCode, description, tags, fieldNames, staticFieldNames, deadEnds, discovered, refs, rubric, maxHorizon, promptContract, metrics, createdAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO datasets (id, accessCode, description, tags, fieldNames, staticFieldNames, deadEnds, discovered, refs, rubric, maxHorizon, promptContract, metrics, protocol, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(d.id, d.accessCode, d.description, j(d.tags), j(d.fieldNames), j(d.staticFieldNames), j(d.deadEnds), j(d.discovered), j(d.references), d.rubric ? j(d.rubric) : null, d.maxHorizon, d.promptContract, j(d.metrics), d.createdAt);
+      .run(d.id, d.accessCode, d.description, j(d.tags), j(d.fieldNames), j(d.staticFieldNames), j(d.deadEnds), j(d.discovered), j(d.references), d.rubric ? j(d.rubric) : null, d.maxHorizon, d.promptContract, j(d.metrics), d.protocol ? j(d.protocol) : null, d.createdAt);
     return d;
   }
 
@@ -1013,6 +1022,7 @@ export class KB {
       maxHorizon: typeof r.maxHorizon === "number" ? r.maxHorizon : null,
       promptContract: typeof r.promptContract === "string" && r.promptContract.length > 0 ? r.promptContract : null,
       metrics: pj(r.metrics, []),
+      protocol: typeof r.protocol === "string" && r.protocol.length > 0 ? pj(r.protocol, null) : null,
       createdAt: r.createdAt,
     });
   }

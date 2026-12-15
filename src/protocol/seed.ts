@@ -7,6 +7,7 @@
 // seeded into the KB as a simulation.
 
 import { z } from "zod";
+import { ProblemProtocol } from "./problemProtocol.js";
 
 export const SeedReference = z.object({
   tags: z.array(z.string()).default([]),
@@ -30,6 +31,8 @@ export const SeedDataset = z.object({
   nScoredFields: z.number().int().positive().optional(),
   /** Feasibility ceiling (`T - n_steps_input`), from `dataset_registry`. Null = unbounded. */
   maxHorizon: z.number().int().positive().nullable().default(null),
+  /** Evaluation protocol declared at problem setup (`problemProtocol.ts`). Absent = `rollout`. */
+  protocol: ProblemProtocol.nullable().default(null),
   /** Interface contract the modification prompt states verbatim (Markdown with its own heading),
    *  from `ProblemSpec.prompt_contract`: facts about the data layout every program must respect.
    *  Null = none. */
