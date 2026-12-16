@@ -47,8 +47,8 @@ export interface SelectionPromptContext {
   metricBests: { metric: string; simulationId: string; value: number }[];
   /** Recent diagnoses, most recent last. */
   analyses: { id: string; findings: string; diagnostics?: string; failureMode?: string }[];
-  /** A `pairs` problem with refit splits: the refit tables of recent versions (fitted parameters
-   *  per declared training subset), pre-rendered by `pairsContract.refitTableLines`. */
+  /** A `predict` problem with refit splits: the refit tables of recent versions (fitted parameters
+   *  per declared training subset), pre-rendered by `predictContract.refitTableLines`. */
   refitTables?: string[];
   /** Zero-dynamics reference readings, when the run computed them. */
   referenceControls?: {

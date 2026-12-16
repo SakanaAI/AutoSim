@@ -1,4 +1,4 @@
-// Which versions the selection prompt shows with their full refit tables (`pairs` problems with
+// Which versions the selection prompt shows with their full refit tables (`predict` problems with
 // declared training subsets). One table is about 5.7 kB, so the section shows at most
 // `REFIT_FULL_MAX` tables: the parent of the newest version, the best versions by the selection
 // objective, then the most recent; every other active version gets one line naming where its table

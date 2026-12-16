@@ -3,7 +3,7 @@
 //
 //   rollout  The candidate continues a trajectory: `rollout(initial_window, scalars, dt, n_steps)`.
 //            The default, and the protocol of every dataset whose record carries no `protocol`.
-//   pairs    Examples of input and target arrays without a time axis, `dt`, initial window or step
+//   predict    Examples of input and target arrays without a time axis, `dt`, initial window or step
 //            count. The candidate defines the declared entry function (default `predict`), called with
 //            the inputs of a batch and returning the outputs; `fit(train)` stays optional.
 //
@@ -15,8 +15,8 @@ const Identifier = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
 
 export const RolloutProtocol = z.object({ kind: z.literal("rollout") });
 
-export const PairsProtocol = z.object({
-  kind: z.literal("pairs"),
+export const PredictProtocol = z.object({
+  kind: z.literal("predict"),
   /** The candidate's entry function. Never `fit`, `parameters` or `rollout`. */
   entry: Identifier.refine((n) => !["fit", "parameters", "rollout"].includes(n), {
     message: "the entry function cannot be named fit, parameters or rollout",
@@ -37,9 +37,9 @@ export const PairsProtocol = z.object({
     Identifier.refine((n) => !["train", "test", "ood", "param", "on"].includes(n)),
   ).min(1)).optional(),
 });
-export type PairsProtocol = z.infer<typeof PairsProtocol>;
+export type PredictProtocol = z.infer<typeof PredictProtocol>;
 
-export const ProblemProtocol = z.discriminatedUnion("kind", [RolloutProtocol, PairsProtocol]);
+export const ProblemProtocol = z.discriminatedUnion("kind", [RolloutProtocol, PredictProtocol]);
 export type ProblemProtocol = z.infer<typeof ProblemProtocol>;
 
 export type ProtocolKind = ProblemProtocol["kind"];
@@ -49,14 +49,14 @@ export function protocolKind(protocol: ProblemProtocol | null | undefined): Prot
   return protocol?.kind ?? "rollout";
 }
 
-/** The pairs declaration of a dataset, or null for a rollout dataset. */
-export function pairsProtocol(protocol: ProblemProtocol | null | undefined): PairsProtocol | null {
-  return protocol?.kind === "pairs" ? protocol : null;
+/** The predict declaration of a dataset, or null for a rollout dataset. */
+export function predictProtocol(protocol: ProblemProtocol | null | undefined): PredictProtocol | null {
+  return protocol?.kind === "predict" ? protocol : null;
 }
 
-/** Checks of the rollout protocol that do not apply to a `pairs` problem. The evaluator and the loop
- *  record them as not applicable (never as failed) on every `pairs` evaluation. */
-export const PAIRS_NOT_APPLICABLE = [
+/** Checks of the rollout protocol that do not apply to a `predict` problem. The evaluator and the loop
+ *  record them as not applicable (never as failed) on every `predict` evaluation. */
+export const PREDICT_NOT_APPLICABLE = [
   "amplitude band",
   "dynamics gate",
   "variance penalty",

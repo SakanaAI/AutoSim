@@ -19,8 +19,8 @@ export function computeObservationProfile(
   options: ProfileOptions = {},
 ): Promise<ObservationResponse> {
   return client.observe({
-    // A `pairs` problem gets the pairs profile (training examples, no image).
-    ...(dataset.protocol?.kind === "pairs" ? { protocol: dataset.protocol } : {}),
+    // A `predict` problem gets the predict profile (training examples, no image).
+    ...(dataset.protocol?.kind === "predict" ? { protocol: dataset.protocol } : {}),
     datasetId: dataset.id,
     accessCode: dataset.accessCode,
     fieldNames: dataset.fieldNames,
@@ -65,17 +65,17 @@ export function computeOperatorSymbol(
   });
 }
 
-/** The `binned` and `residual` tools of a `pairs` problem (`py/autosim_eval/pairs_observe.py`): training
+/** The `binned` and `residual` tools of a `predict` problem (`py/autosim_eval/predict_observe.py`): training
  *  targets, or a stored program's training residuals, binned by one input component. */
-export function computePairsObservation(
+export function computePredictObservation(
   client: ObservationClient,
   dataset: Pick<Dataset, "id" | "accessCode" | "fieldNames" | "protocol">,
   tool: "binned" | "residual",
   options: { input?: string; component?: number; bins?: number;
     program?: { simulationId: string; runCode: string; language: string } } = {},
 ): Promise<ObservationResponse> {
-  if (dataset.protocol?.kind !== "pairs") {
-    throw new Error(`observe ${tool}: dataset '${dataset.id}' is not a pairs problem`);
+  if (dataset.protocol?.kind !== "predict") {
+    throw new Error(`observe ${tool}: dataset '${dataset.id}' is not a predict problem`);
   }
   return client.observe({
     datasetId: dataset.id, accessCode: dataset.accessCode, fieldNames: dataset.fieldNames,

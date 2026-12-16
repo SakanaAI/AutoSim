@@ -693,7 +693,7 @@ def window_access(spec) -> str:
         n_in=int(spec.n_steps_input), n_fields=len(spec.field_names))
 
 
-PAIRS_ACCESS_PRELUDE = """# Problem constants baked at seed generation (pairs protocol).
+PREDICT_ACCESS_PRELUDE = """# Problem constants baked at seed generation (predict protocol).
 DATASET_ID = {pid!r}
 DATA_ROOT = {root!r}  # the problem's declared data_root (hidden from candidates), "" when none
 INPUT_NAMES = {inputs!r}
@@ -702,15 +702,15 @@ OUTPUT_NAMES = {outputs!r}
 """
 
 
-def pairs_access(spec) -> str:
-    """Access code of a `pairs` problem: the constants above, then the application's `access_file`.
+def predict_access(spec) -> str:
+    """Access code of a `predict` problem: the constants above, then the application's `access_file`.
 
     The file defines `load_samples()` returning `{"train": [...], "val": [...], "test": [...]}` with
     examples `{"inputs": {name: array}, "targets": {name: array}}`. It runs in the trusted evaluator
     parent, like every access code, and reads `AUTOSIM_INTERNAL_EVAL_SEED` and `AUTOSIM_INTERNAL_EVAL_SPLITS` when it draws."""
     record = spec.protocol_record()
     source = (pathlib.Path(spec.app_dir) / spec.access_file).read_text()
-    return PAIRS_ACCESS_PRELUDE.format(
+    return PREDICT_ACCESS_PRELUDE.format(
         pid=spec.problem_id, root=str(spec.data_root or ""),
         inputs=list(record["inputs"]), outputs=list(record["outputs"])) + source
 
@@ -899,11 +899,11 @@ def main() -> int:
     for pid, spec in BUILTIN.items():
         protocol = spec.protocol_record()  # raises on an unknown or incomplete protocol
         if protocol is not None:
-            # A `pairs` problem: its own access file, its output names as the scored channels, and the
+            # A `predict` problem: its own access file, its output names as the scored channels, and the
             # protocol record. Rollout datasets carry no `protocol` key, so their seed is unchanged.
             datasets.append({
                 "id": pid,
-                "accessCode": pairs_access(spec),
+                "accessCode": predict_access(spec),
                 "description": spec.description(),
                 "tags": spec.physics_tags,
                 "fieldNames": list(protocol["outputs"]),

@@ -11,7 +11,7 @@ import type {
   PackedCapabilityBundle,
 } from "../protocol/capabilityProtocol.js";
 import type { CandidateArtifactChoice } from "../protocol/candidateArtifactProtocol.js";
-import type { PairsProtocol } from "../protocol/problemProtocol.js";
+import type { PredictProtocol } from "../protocol/problemProtocol.js";
 import type { BandProfile, HorizonProfile } from "./horizonProfile.js";
 
 /** A concise per-node view of the active tree for the selection call's parent choice. */
@@ -48,9 +48,9 @@ export interface AnalysisContext {
   goal?: GoalPromptView;
   /** Immutable identity for this generation attempt. Assigned before any agent work starts. */
   attemptId?: string;
-  /** The dataset's `pairs` protocol declaration (entry function, input and output names), or absent
-   *  for a rollout dataset. Selects the program contract the prompts state (`pairsContract.ts`). */
-  pairs?: PairsProtocol;
+  /** The dataset's `predict` protocol declaration (entry function, input and output names), or absent
+   *  for a rollout dataset. Selects the program contract the prompts state (`predictContract.ts`). */
+  predict?: PredictProtocol;
   datasetId: string;
   description: string | null;
   /** Ordered time-independent spatial inputs declared by the dataset. */

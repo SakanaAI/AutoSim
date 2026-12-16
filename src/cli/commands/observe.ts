@@ -10,7 +10,7 @@ import { SubprocessObservationClient } from "../../observation/subprocess.js";
 import {
   computeObservationProfile as computeProfile,
   computeOperatorSymbol as computeOperator,
-  computePairsObservation,
+  computePredictObservation,
 } from "../../observation/profile.js";
 import {
   NonlinearitySpec, OperatorReduction, ReactionBasisSpec,
@@ -163,7 +163,7 @@ export async function observeOperator(
   return response;
 }
 
-export interface ObservePairsOptions {
+export interface ObservePredictOptions {
   dataset: string;
   input?: string;
   component?: number;
@@ -172,12 +172,12 @@ export interface ObservePairsOptions {
   simulation?: string;
 }
 
-/** `autosim observe binned|residual` on a `pairs` problem: training targets, or a stored program's
+/** `autosim observe binned|residual` on a `predict` problem: training targets, or a stored program's
  *  training residuals (fitted and run in the sandboxed evaluator child), binned by one input component. */
-export async function observePairs(
+export async function observePredict(
   kbPath: string,
   tool: "binned" | "residual",
-  options: ObservePairsOptions,
+  options: ObservePredictOptions,
   client: ObservationClient = new SubprocessObservationClient(),
 ): Promise<ObservationResponse> {
   const proxy = process.env[OBSERVE_PROXY_ENV];
@@ -205,7 +205,7 @@ export async function observePairs(
     kb.close();
   }
   if (!dataset) throw new Error(`dataset '${options.dataset}' not found`);
-  const response = await computePairsObservation(client, dataset, tool, {
+  const response = await computePredictObservation(client, dataset, tool, {
     input: options.input, component: options.component, bins: options.bins, program,
   });
   process.stdout.write(JSON.stringify(response) + "\n");

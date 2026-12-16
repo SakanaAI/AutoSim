@@ -19,7 +19,7 @@ import { join } from "node:path";
 
 import { KB } from "../kb/store.js";
 import type { ObservationClient } from "./client.js";
-import { computeObservationProfile, computeOperatorSymbol, computePairsObservation } from "./profile.js";
+import { computeObservationProfile, computeOperatorSymbol, computePredictObservation } from "./profile.js";
 import { SubprocessObservationClient } from "./subprocess.js";
 import { NonlinearitySpec, OperatorReduction, ReactionBasisSpec } from "../protocol/observationProtocol.js";
 
@@ -74,8 +74,8 @@ export async function answerObserveRequest(
     kb.close();
   }
   if (!dataset || !dataset.accessCode.trim()) return failed(call.datasetId, tool, "observation proxy: dataset has no access code");
-  const pairs = dataset.protocol?.kind === "pairs";
-  if ((tool === "operator" && pairs) || ((tool === "binned" || tool === "residual") && !pairs)) {
+  const predict = dataset.protocol?.kind === "predict";
+  if ((tool === "operator" && predict) || ((tool === "binned" || tool === "residual") && !predict)) {
     return failed(call.datasetId, tool, `observation proxy: '${tool}' does not apply to this problem`);
   }
   try {
@@ -96,11 +96,11 @@ export async function answerObserveRequest(
         ...(nl?.success ? { nonlinearity: nl.data } : {}), ...(rb?.success ? { reactionBasis: rb.data } : {}),
       });
     }
-    const inputs = dataset.protocol?.kind === "pairs" ? dataset.protocol.inputs : [];
+    const inputs = dataset.protocol?.kind === "predict" ? dataset.protocol.inputs : [];
     if (o.input !== undefined && !inputs.includes(String(o.input))) {
       return failed(call.datasetId, tool, `observation proxy: '${String(o.input)}' is not an input of this problem`);
     }
-    return await computePairsObservation(client, dataset, tool as "binned" | "residual", {
+    return await computePredictObservation(client, dataset, tool as "binned" | "residual", {
       ...(o.input !== undefined ? { input: String(o.input) } : {}),
       ...(intIn(o.component, 0, 1_000_000) !== undefined ? { component: o.component as number } : {}),
       ...(intIn(o.bins, 2, 16) !== undefined ? { bins: o.bins as number } : {}),

@@ -325,11 +325,11 @@ export interface TraceEvent {
      *  when the dataset defines none. */
     controlPersistenceValMetrics?: Record<string, number | null>;
     controlHomogenizerValRmse?: number | null;
-    /** `pairs` datasets: protocol markers, the rollout checks that did not apply, the training/validation
+    /** `predict` datasets: protocol markers, the rollout checks that did not apply, the training/validation
      *  example counts, scale-free normalized RMSE, the train-mean control RMSE, and any refits. */
-    protocol?: "rollout" | "pairs";
+    protocol?: "rollout" | "predict";
     notApplicable?: string[];
-    pairsExamples?: Record<string, number> | null;
+    predictExamples?: Record<string, number> | null;
     valNormalizedRmse?: number | null;
     trainNormalizedRmse?: number | null;
     controlTrainMeanValRmse?: number | null;

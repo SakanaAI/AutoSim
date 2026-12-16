@@ -391,7 +391,7 @@ def _to_response(r: dict[str, Any]) -> dict[str, Any]:
         "terminalStateCorrelationMin": r.get("terminal_state_correlation_min"),
         "terminalStateCorrelationPerField": r.get("terminal_state_correlation_per_field"),
         # …and the horizon-RESOLVED correlation (one entry per rollout step; a step no initial
-        # condition could measure is null). Pairs with `valPerStepRmse`: amplitude-blind where the
+        # condition could measure is null). Predict with `valPerStepRmse`: amplitude-blind where the
         # RMSE curve is amplitude-sensitive, so together they say whether error growth is a loss of
         # tracking or a loss of amplitude. None when the selection split did not score.
         "valPerStepStateCorrelation": r.get("val_per_step_state_correlation") or None,
@@ -533,7 +533,7 @@ def _spawn_simulation_child(scratch: str, sim_lang: str = "python",
     """Run the sandboxed model child; return (returncode, stderr_tail). ``sim_lang`` selects
     the child's simulation language — julia runs juliacall in-process and is bwrap-only (enforced by
     the parent refuse-gate before we get here). ``child_command`` is the `autosim_eval` subcommand of the
-    child: `simulation-run` (rollout protocol) or `pairs-run` (pairs protocol, `pairs_runner.py`)."""
+    child: `simulation-run` (rollout protocol) or `predict-run` (predict protocol, `predict_runner.py`)."""
     python = sys.executable or "python3"
     py_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # py/
     # Application roots (directory, repository, data roots) are added only when an application is
@@ -648,12 +648,12 @@ def run_eval(req: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_eval(req: dict[str, Any]) -> dict[str, Any]:
-    # A problem declared under the `pairs` protocol (input and target arrays, no time axis) has its
+    # A problem declared under the `predict` protocol (input and target arrays, no time axis) has its
     # own evaluator; every other request, including one without a protocol, is a rollout request.
-    if (req.get("protocol") or {}).get("kind") == "pairs":
-        from .pairs_eval import run_pairs_eval  # noqa: PLC0415
+    if (req.get("protocol") or {}).get("kind") == "predict":
+        from .predict_eval import run_predict_eval  # noqa: PLC0415
 
-        return run_pairs_eval(req)
+        return run_predict_eval(req)
     field_names = req.get("fieldNames") or None
 
     # A non-Python simulation language dispatches a different child. Julia is gated —

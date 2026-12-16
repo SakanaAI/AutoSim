@@ -851,11 +851,11 @@ def replace_viewer_dir(out_dir: Path) -> None:
 
 
 def split_text(spec: Any, trace: list[dict] | None = None) -> str:
-    """Split sizes from the dataset's ``ProblemSpec`` (or ``pairsExamples`` in trace); empty without one."""
+    """Split sizes from the dataset's ``ProblemSpec`` (or ``predictExamples`` in trace); empty without one."""
     if spec is None:
         return ""
-    if getattr(spec, "protocol", "rollout") == "pairs":
-        ex = next((r.get("pairsExamples") for r in (trace or []) if isinstance(r.get("pairsExamples"), dict)), None)
+    if getattr(spec, "protocol", "rollout") == "predict":
+        ex = next((r.get("predictExamples") for r in (trace or []) if isinstance(r.get("predictExamples"), dict)), None)
         if isinstance(ex, dict) and all(k in ex for k in ("train", "val")):
             parts = [f"{ex['train']} training, {ex['val']} validation"]
             if "test" in ex:

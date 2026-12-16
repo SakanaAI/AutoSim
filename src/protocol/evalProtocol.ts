@@ -81,14 +81,14 @@ export const EvalRequest = z.object({
    *  of order 1e-7 renders as pure quantization speckle, with most cells bit-identical to truth. */
   dumpRolloutFp32Rmse: z.number().optional(),
   /** The dataset's evaluation protocol (`problemProtocol.ts`). Absent or null = `rollout`, the
-   *  legacy request. Under `pairs` the runner calls the declared entry function on the examples of
+   *  legacy request. Under `predict` the runner calls the declared entry function on the examples of
    *  each split and scores the outputs; the rollout-only fields above (horizons, static fields,
    *  spatial scale, per-IC facets, the comparison harness) are not read. */
   protocol: ProblemProtocol.nullable().optional(),
-  /** `pairs` only: score this framework control in place of `runCode`. `train_mean` predicts the
+  /** `predict` only: score this framework control in place of `runCode`. `train_mean` predicts the
    *  training mean of each output for every example (the startup health check). */
   control: z.enum(["train_mean"]).optional(),
-  /** `pairs` with `protocol.refitSplits`: fit the program once on each refit split (a fresh child
+  /** `predict` with `protocol.refitSplits`: fit the program once on each refit split (a fresh child
    *  each) and score each fit on validation, in place of the ordinary evaluation. */
   refit: z.boolean().optional(),
 });
@@ -350,7 +350,7 @@ export const EvalResponse = z.object({
   terminalStateCorrelationPerField: z.array(z.number()).nullable().default(null),
   /** The SAME state correlation kept RESOLVED ALONG THE ROLLOUT — entry `j` is step `j+1`, meaned
    *  over channels and ICs; an element is null at a step no IC could measure (a frame flat on either
-   *  side has no defined correlation, and scoring it 0 would read as decorrelation). Pairs with
+   *  side has no defined correlation, and scoring it 0 would read as decorrelation). Predict with
    *  `valPerStepRmse`: that curve is amplitude-sensitive and phase-blind, this one is the reverse, so
    *  together they say whether error growth is a loss of TRACKING or a loss of AMPLITUDE — the
    *  distinction the horizon-pooled `valRmse` structurally cannot carry, since in the decorrelated
@@ -464,16 +464,16 @@ export const EvalResponse = z.object({
     windowScalarsTruncated: z.boolean(),
     trainSha256: z.string(),
   }).nullable().default(null),
-  /** The protocol the evaluation ran under (`pairs` responses set it; absent = rollout). */
-  protocol: z.enum(["rollout", "pairs"]).optional(),
+  /** The protocol the evaluation ran under (`predict` responses set it; absent = rollout). */
+  protocol: z.enum(["rollout", "predict"]).optional(),
   /** Checks of the rollout protocol that did not apply to this evaluation (recorded, never failed). */
   notApplicable: z.array(z.string()).optional(),
-  /** `pairs`: the number of examples scored per split. */
-  pairsExamples: z.record(z.string(), z.number().int()).optional(),
-  /** `pairs`: scale-free RMSE of a split, the mean over outputs of (output RMSE / standard deviation
+  /** `predict`: the number of examples scored per split. */
+  predictExamples: z.record(z.string(), z.number().int()).optional(),
+  /** `predict`: scale-free RMSE of a split, the mean over outputs of (output RMSE / standard deviation
    *  of that output's training targets). Readable across outputs of different units; reported only. */
   valNormalizedRmse: z.number().nullable().optional(),
-  /** `pairs` refit mode: one entry per refit split (fitted parameters, findings, RMSE, metrics). */
+  /** `predict` refit mode: one entry per refit split (fitted parameters, findings, RMSE, metrics). */
   refits: z.record(z.string(), z.object({
     examples: z.number().int(),
     targetsSha256: z.string(),
@@ -495,7 +495,7 @@ export const EvalResponse = z.object({
       metrics: z.record(z.string(), z.number().nullable()).default({}),
     })).default({}),
   })).optional(),
-  /** `pairs` refit mode: the metric hook's `refit_metrics(refits, profile)` values. */
+  /** `predict` refit mode: the metric hook's `refit_metrics(refits, profile)` values. */
   refitMetrics: z.record(z.string(), z.number().nullable()).optional(),
   trainNormalizedRmse: z.number().nullable().optional(),
   testNormalizedRmse: z.number().nullable().optional(),

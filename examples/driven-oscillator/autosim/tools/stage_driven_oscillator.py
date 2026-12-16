@@ -1,4 +1,4 @@
-"""Stage the driven-oscillator pairs dataset into a data root as `examples.npz`.
+"""Stage the driven-oscillator predict dataset into a data root as `examples.npz`.
 
     python stage_driven_oscillator.py <data root>
         writes <data root>/driven_oscillator/examples.npz

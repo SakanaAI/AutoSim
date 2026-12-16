@@ -21,7 +21,7 @@ export function attemptChangeKind(
   parentSource: string | null | undefined,
   childSource: string | null | undefined,
   language: string | undefined,
-  /** The prediction entry function (`rollout`, or the declared entry of a `pairs` problem). */
+  /** The prediction entry function (`rollout`, or the declared entry of a `predict` problem). */
   entry?: string,
 ): AttemptChange {
   if (!parentSource) return { kind: "root" };

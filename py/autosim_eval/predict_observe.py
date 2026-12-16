@@ -1,8 +1,8 @@
-"""Observation tools of a `pairs` problem (examples of input and target arrays, no time axis).
+"""Observation tools of a `predict` problem (examples of input and target arrays, no time axis).
 
-The `pairs` counterpart of ``observation.py``: trusted, training split only, ``autosim.observation/v1``
+The `predict` counterpart of ``observation.py``: trusted, training split only, ``autosim.observation/v1``
 JSON with bounded measurements and no image. ``autosim_eval observe`` dispatches here when the request
-carries a ``pairs`` protocol record.
+carries a ``predict`` protocol record.
 
 Tools:
 
@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 
 PROTOCOL = "autosim.observation/v1"
-TOOL_VERSION = "pairs-observation/1"
+TOOL_VERSION = "predict-observation/1"
 TOOLS = ("profile", "binned", "residual")
 MAX_COMPONENTS = 24      # scalar components of the inputs (and of the targets) in the correlation table
 MAX_BINS = 16
@@ -35,7 +35,7 @@ def _failed(dataset_id: str, tool: str, reason: str) -> dict[str, Any]:
     return {"protocol": PROTOCOL, "status": "failed", "datasetId": dataset_id, "toolName": tool,
             "toolVersion": TOOL_VERSION, "scope": "train", "parameters": {}, "measurements": {},
             "summary": reason, "applicability": {"status": "invalid", "reason": reason},
-            "artifactRefs": [], "provenance": {"protocol": "pairs"}}
+            "artifactRefs": [], "provenance": {"protocol": "predict"}}
 
 
 def _complete(dataset_id: str, tool: str, parameters: dict, measurements: dict, summary: str,
@@ -43,8 +43,8 @@ def _complete(dataset_id: str, tool: str, parameters: dict, measurements: dict, 
     return {"protocol": PROTOCOL, "status": "complete", "datasetId": dataset_id, "toolName": tool,
             "toolVersion": TOOL_VERSION, "scope": "train", "parameters": parameters,
             "measurements": measurements, "summary": summary,
-            "applicability": {"status": "valid", "reason": f"{n} training examples of a pairs problem"},
-            "artifactRefs": [], "provenance": {"protocol": "pairs", "split": "train", "examples": n}}
+            "applicability": {"status": "valid", "reason": f"{n} training examples of a predict problem"},
+            "artifactRefs": [], "provenance": {"protocol": "predict", "split": "train", "examples": n}}
 
 
 def _num(v: float) -> float | None:
@@ -72,7 +72,7 @@ def _corr(a: np.ndarray, b: np.ndarray) -> float | None:
 
 
 def _profile(train: dict[str, Any], access_code: str, protocol: dict) -> dict[str, Any]:
-    from .pairs_eval import summarize_train  # noqa: PLC0415
+    from .predict_eval import summarize_train  # noqa: PLC0415
 
     summary = summarize_train(access_code, protocol, MAX_EXAMPLES_SHOWN, MAX_VALUES_SHOWN)
     ins = _components(train["inputs"], MAX_COMPONENTS)
@@ -119,9 +119,9 @@ def _binned(train: dict[str, Any], input_name: str, component: int, bins: int,
 def _residuals(request: dict[str, Any], protocol: dict, train: dict[str, Any]) -> dict[str, np.ndarray]:
     """A program's training-set residuals (targets minus predictions), its ``fit`` run first, in the
     sandboxed child. Raises with the evaluator's message when the program does not run."""
-    from . import pairs_eval  # noqa: PLC0415
+    from . import predict_eval  # noqa: PLC0415
 
-    proto = pairs_eval._protocol({"protocol": protocol})
+    proto = predict_eval._protocol({"protocol": protocol})
     req = {"protocol": protocol, "language": request.get("language") or "python",
            "runCode": request.get("runCode") or "", "datasetId": request.get("datasetId"), "fit": True}
     language = str(req["language"]).lower()
@@ -131,21 +131,21 @@ def _residuals(request: dict[str, Any], protocol: dict, train: dict[str, Any]) -
         guard = runner._julia_eval_guard() if language == "julia" else f"unsupported language {language!r}"
         if guard is not None:
             raise ValueError(guard)
-    resp = pairs_eval._run_candidate(req, proto, language, {"train": train}, {}, True, keep_preds=True)
+    resp = predict_eval._run_candidate(req, proto, language, {"train": train}, {}, True, keep_preds=True)
     preds = resp.pop("_preds", None)
     if not resp.get("shapeOk") or preds is None:
         raise ValueError(f"the program did not produce training predictions: {resp.get('message')}")
     return {n: train["targets"][n] - preds["train"][n] for n in proto["outputs"]}
 
 
-def observe_pairs(request: dict[str, Any]) -> dict[str, Any]:
-    """Run one `pairs` observation tool; returns ``autosim.observation/v1`` JSON."""
-    from .pairs_eval import train_examples  # noqa: PLC0415
+def observe_predict(request: dict[str, Any]) -> dict[str, Any]:
+    """Run one `predict` observation tool; returns ``autosim.observation/v1`` JSON."""
+    from .predict_eval import train_examples  # noqa: PLC0415
 
     dataset_id = str(request.get("datasetId") or "")
     tool = str(request.get("toolName") or "profile")
     if tool not in TOOLS:
-        return _failed(dataset_id, tool, f"tool {tool!r} is not available for a pairs problem "
+        return _failed(dataset_id, tool, f"tool {tool!r} is not available for a predict problem "
                                          f"(available: {', '.join(TOOLS)})")
     if request.get("scope", "train") != "train":
         return _failed(dataset_id, tool, "observations are restricted to the train split")

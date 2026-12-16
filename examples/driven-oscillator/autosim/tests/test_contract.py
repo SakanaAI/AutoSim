@@ -1,4 +1,4 @@
-"""Contract tests for the driven-oscillator `pairs` example application."""
+"""Contract tests for the driven-oscillator `predict` example application."""
 
 import dataclasses
 import importlib.util
@@ -38,7 +38,7 @@ def _examples(spec, splits="train,val,test"):
     os.environ["AUTOSIM_INTERNAL_EVAL_SPLITS"] = splits
     try:
         ns: dict = {}
-        exec(compile(seed_kb.pairs_access(spec), "<access>", "exec"), ns)
+        exec(compile(seed_kb.predict_access(spec), "<access>", "exec"), ns)
         return ns["load_samples"]()
     finally:
         if previous is None:
@@ -47,15 +47,15 @@ def _examples(spec, splits="train,val,test"):
             os.environ["AUTOSIM_INTERNAL_EVAL_SPLITS"] = previous
 
 
-def test_registry_loads_pairs_application():
+def test_registry_loads_predict_application():
     spec = reg.BUILTIN[ID]
     assert pathlib.Path(spec.app_dir) == APP_DIR
-    assert spec.protocol == "pairs"
+    assert spec.protocol == "predict"
     assert spec.entry_function == "predict"
     assert spec.input_names == ["driving_params"]
     assert spec.output_names == ["steady_response"]
     assert spec.protocol_record() == {
-        "kind": "pairs",
+        "kind": "predict",
         "entry": "predict",
         "inputs": ["driving_params"],
         "outputs": ["steady_response"],
@@ -65,7 +65,7 @@ def test_registry_loads_pairs_application():
     assert seed_kb.app_references(spec, "python") == []
 
 
-def test_staged_data_load_with_pairs_layout(staged):
+def test_staged_data_load_with_predict_layout(staged):
     assert stage_mod.check(pathlib.Path(staged.data_root))
     splits = _examples(staged)
     assert {k: len(v) for k, v in splits.items()} == {"train": 256, "val": 128, "test": 128}

@@ -483,7 +483,7 @@ const valueKey = (v: number): string => (Object.is(v, -0) ? "0" : String(v));
  * Fold arithmetic over numeric literals into one literal: `0.3 * 1.1`, `3/10`, `2^-3`, `-(0.5)`
  * and `(1 + 2)` become literals, so that a change confined to literals and the operators and
  * brackets between them is a parameter change. Operator precedence and associativity decide which
- * pairs fold: `x * 0.3 + 0.1` keeps its offset term, `x^2 * 3` keeps its exponent.
+ * predict fold: `x * 0.3 + 0.1` keeps its offset term, `x^2 * 3` keeps its exponent.
  */
 function foldConstants(input: Tok[]): Tok[] {
   let toks = input;
@@ -793,7 +793,7 @@ function editCount(a: Int32Array | number[], b: Int32Array | number[], cap: numb
   return null;
 }
 
-/** Matched index pairs of a Myers alignment, or null when the distance exceeds `cap`. */
+/** Matched index predict of a Myers alignment, or null when the distance exceeds `cap`. */
 function align(a: number[], b: number[], cap: number): Array<[number, number]> | null {
   // Common prefix and suffix are matched without entering the alignment.
   let pre = 0;
@@ -835,7 +835,7 @@ function alignCore(a: number[], b: number[], cap: number): Array<[number, number
     }
   }
   if (found < 0) return null;
-  const pairs: Array<[number, number]> = [];
+  const predict: Array<[number, number]> = [];
   let x = N;
   let y = M;
   for (let d = found; d >= 0; d--) {
@@ -846,7 +846,7 @@ function alignCore(a: number[], b: number[], cap: number): Array<[number, number
     const prevX = at(prevK);
     const prevY = prevX - prevK;
     while (x > prevX && y > prevY) {
-      pairs.push([x - 1, y - 1]);
+      predict.push([x - 1, y - 1]);
       x--;
       y--;
     }
@@ -855,7 +855,7 @@ function alignCore(a: number[], b: number[], cap: number): Array<[number, number
       y = prevY;
     }
   }
-  return pairs.reverse();
+  return predict.reverse();
 }
 
 function multisetDistance(a: ArrayLike<number>, b: ArrayLike<number>): number {
@@ -884,11 +884,11 @@ class Interner {
   }
 }
 
-function literalChanges(p: Stmt[], c: Stmt[], pairs: Array<[number, number]>): { literals: ChangedLiteral[]; strings: number } {
+function literalChanges(p: Stmt[], c: Stmt[], predict: Array<[number, number]>): { literals: ChangedLiteral[]; strings: number } {
   const out: ChangedLiteral[] = [];
   const seen = new Set<string>();
   let strings = 0;
-  for (const [i, j] of pairs) {
+  for (const [i, j] of predict) {
     const pt = p[i]!.toks;
     const ct = c[j]!.toks;
     for (let k = 0; k < pt.length && k < ct.length; k++) {
@@ -963,14 +963,14 @@ export function classifyChange(
   const lineIds = new Interner();
   const a = P.stmts.map((s) => lineIds.id(key(s)));
   const b = C.stmts.map((s) => lineIds.id(key(s)));
-  let pairs = align(a, b, LINE_EDIT_CAP);
+  let predict = align(a, b, LINE_EDIT_CAP);
   let approximate = false;
   let changedLines: number;
-  if (pairs === null) {
+  if (predict === null) {
     approximate = true;
-    pairs = [];
+    predict = [];
     changedLines = multisetDistance(a, b);
-  } else changedLines = a.length + b.length - 2 * pairs.length;
+  } else changedLines = a.length + b.length - 2 * predict.length;
   const tokIds = new Interner();
   const hunkTokens = (stmts: Stmt[], from: number, to: number): number[] => {
     const out: number[] = [];
@@ -980,7 +980,7 @@ export function classifyChange(
   let changedTokens = 0;
   let pi = 0;
   let ci = 0;
-  const bounds = [...pairs, [a.length, b.length] as [number, number]];
+  const bounds = [...predict, [a.length, b.length] as [number, number]];
   for (const [i, j] of bounds) {
     if (i > pi || j > ci) {
       const ha = hunkTokens(P.stmts, pi, i);
@@ -994,7 +994,7 @@ export function classifyChange(
     pi = i + 1;
     ci = j + 1;
   }
-  const lits = literalChanges(P.stmts, C.stmts, pairs);
+  const lits = literalChanges(P.stmts, C.stmts, predict);
   const result = finish("structural", lits, false, changedLines, changedTokens, approximate);
   const pr = regionKeys(P.stmts, lang, opts.entry ?? ["rollout"]);
   const cr = regionKeys(C.stmts, lang, opts.entry ?? ["rollout"]);

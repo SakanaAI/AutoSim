@@ -11,7 +11,7 @@
 // The scorer records the number of validation cases that stayed finite (`valNScoredIc`) beside the
 // number of validation cases (`valNTotalIc`), both from the evaluation the version was admitted with.
 // Fewer finite cases than cases is the evaluation's `finite: false`: both read the same per-case flag
-// of the selection split. A record without both counts (a `pairs` problem, a KB written before the
+// of the selection split. A record without both counts (a `predict` problem, a KB written before the
 // counts existed) reads as finite, so its selection is unchanged.
 
 /** False when the stored metrics say that at least one validation case went non-finite. */

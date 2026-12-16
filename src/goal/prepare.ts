@@ -43,7 +43,7 @@ export interface GoalCheckReport {
  *  per call are fixed by the evaluator (`check_request` in `py/autosim_eval/goal_metrics.py`). */
 interface GoalCheckRequest {
   problemDir: string; accessCode: string; datasetId: string;
-  /** The dataset's problem protocol; `pairs` selects the check on training examples. */
+  /** The dataset's problem protocol; `predict` selects the check on training examples. */
   protocol?: unknown;
 }
 
@@ -142,7 +142,7 @@ export async function prepareGoal(o: PrepareGoalOptions): Promise<GoalState> {
     try {
       report = await o.checker.check({
         problemDir: o.problemDir, accessCode: o.dataset.accessCode, datasetId: o.datasetId,
-        ...(o.dataset.protocol?.kind === "pairs" ? { protocol: o.dataset.protocol } : {}),
+        ...(o.dataset.protocol?.kind === "predict" ? { protocol: o.dataset.protocol } : {}),
       });
     } catch (e) {
       report = { ok: false, cases: 0, metrics: {}, error: (e as Error).message };

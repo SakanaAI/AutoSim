@@ -1,4 +1,4 @@
-"""Analytic steady-state frequency response solver for the driven-oscillator `pairs` example.
+"""Analytic steady-state frequency response solver for the driven-oscillator `predict` example.
 
     autosim evaluate --app examples/driven-oscillator/autosim --datasets driven_oscillator \
         --program examples/driven-oscillator/autosim/tools/reference_driven_oscillator.py

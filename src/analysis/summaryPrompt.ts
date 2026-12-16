@@ -44,7 +44,7 @@ export interface SummaryPromptContext {
   runCode: string;
   /** The language the source is written in — the summary must not assume Python. */
   language: string;
-  /** A `pairs` problem: the candidate's entry function (examples of inputs to outputs, no time
+  /** A `predict` problem: the candidate's entry function (examples of inputs to outputs, no time
    *  axis). Absent for a rollout problem, whose prompt text is unchanged. */
   entryFunction?: string;
   /** The parent this candidate was built on, if any. */
@@ -279,7 +279,7 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
 export function replyIsProgramNotProse(text: string, entry = "rollout"): boolean {
   const out = text.trim();
   if (/^```[a-zA-Z]*\n([\s\S]*?)\n?```$/.test(out)) return true;
-  // `entry` is the candidate's entry function (`rollout`, or the one a `pairs` problem declares; an
+  // `entry` is the candidate's entry function (`rollout`, or the one a `predict` problem declares; an
   // identifier, so it needs no escaping).
   if (entry !== "rollout" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(entry)) entry = "rollout";
   return new RegExp(`\`\`\`[a-zA-Z]*[ \\t]*\\r?\\n[\\s\\S]*?(?:def|function)[ \\t]+${entry}[ \\t]*\\(`).test(out);

@@ -14,7 +14,7 @@ const ctx = (over: Partial<AnalysisContext> = {}): AnalysisContext => ({
   crossDatasetSimulations: [], deadEnds: [], iteration: 0, language: "python", ...over,
 });
 const PROFILE = { protocol: "autosim.observation/v1", status: "complete", datasetId: "d", toolName: "profile", toolVersion: "v", scope: "train", parameters: {}, measurements: {}, summary: "s", applicability: { status: "valid", reason: "" }, artifactRefs: [], provenance: {} } as never;
-const PAIRS = { kind: "pairs", entry: "predict", inputs: ["x"], outputs: ["y"] } as never;
+const PREDICT = { kind: "predict", entry: "predict", inputs: ["x"], outputs: ["y"] } as never;
 const facts: SkillRunFacts = {
   language: "python", staticFields: false,
   observe: true, mc: "execution", pythonLibs: ["numpy"],
@@ -32,10 +32,10 @@ const accepted = (cmd: string, mode: "read_only" | "read_write" = "read_write"):
 };
 
 describe.skipIf(process.platform === "win32")("prompt and shim agree", () => {
-  for (const protocol of ["rollout", "pairs"] as const) {
+  for (const protocol of ["rollout", "predict"] as const) {
     for (const readsData of [true, false]) {
       it(`${protocol}, observe calls ${readsData ? "read the data" : "hidden by the sandbox"}: every listed command is accepted`, () => {
-        const c = ctx(protocol === "pairs" ? { pairs: PAIRS } : {});
+        const c = ctx(protocol === "predict" ? { predict: PREDICT } : {});
         const prompt = buildAgentPromptDetailed(c, {
           kbTools: true, observationTools: true, observationProfile: PROFILE, automaticObservationIds: ["d-o-1"],
           ...(readsData ? {} : { agentObserve: false }),
@@ -44,7 +44,7 @@ describe.skipIf(process.platform === "win32")("prompt and shim agree", () => {
         expect(cmds.length).toBeGreaterThan(0);
         const refused = cmds.filter((cmd) => !accepted(cmd));
         expect(refused).toEqual([]);
-        if (protocol === "pairs" && readsData) {
+        if (protocol === "predict" && readsData) {
           expect(cmds).toEqual(expect.arrayContaining(["observe binned", "observe residual"]));
         }
         if (!readsData) expect(cmds.some((cmd) => cmd.startsWith("observe "))).toBe(false);

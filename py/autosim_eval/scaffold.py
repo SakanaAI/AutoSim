@@ -1,12 +1,12 @@
-"""Scaffold a `pairs` or `rollout` problem from a data file and a short draft (``autosim problem new``).
+"""Scaffold a `predict` or `rollout` problem from a data file and a short draft (``autosim problem new``).
 
 The user gives the data (an npz of named arrays with the example or trajectory axis first, a
-directory of such npz files, or a CSV table for `pairs`) and a draft (schema ``autosim-problem/1``):
+directory of such npz files, or a CSV table for `predict`) and a draft (schema ``autosim-problem/1``):
 the names of the arrays, units and a description, and a split rule. The framework makes the splits,
 writes a loadable application directory (``docs/applications.md``, "Your own problem in five steps")
 and runs the setup checks. The draft names no code; the access file is generated. The rollout keys
 of the draft, the windows and their split rules are in ``scaffold_rollout.py``; this module holds the
-data loading, the `pairs` scaffold, the shared draft keys, the refusals, the warning on generic field
+data loading, the `predict` scaffold, the shared draft keys, the refusals, the warning on generic field
 names and the written files common to every problem.
 """
 
@@ -27,9 +27,9 @@ RULES = ("random", "group", "block", "column")
 _ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 COMMON_KEYS = {"schema", "id", "name", "protocol", "description", "displayName", "allowDuplicates", "goal",
                "metrics", "aux", "split", "defaultMetric"}
-PAIRS_KEYS = {"entry", "inputs", "targets", "extraOutputs", "subsets", "refitSplits", "refitScoring"}
+PREDICT_KEYS = {"entry", "inputs", "targets", "extraOutputs", "subsets", "refitSplits", "refitScoring"}
 ROLLOUT_ONLY = {"fields", "fieldsArray", "scalars", "staticFields", "dt", "windows", "penalties"}
-DRAFT_KEYS = COMMON_KEYS | PAIRS_KEYS | ROLLOUT_ONLY
+DRAFT_KEYS = COMMON_KEYS | PREDICT_KEYS | ROLLOUT_ONLY
 METRIC_DRAFT_KEYS = {"file", "helpers", "primary", "functions"}
 METRIC_ENTRY_KEYS = {"name", "function", "direction", "unit", "description", "title", "aggregate"}
 #: Keys of an earlier draft format, refused with the reason so the owner can delete them.
@@ -212,7 +212,7 @@ def _parse_common(draft: dict[str, Any], base_dir: str) -> dict[str, Any]:
     default = draft.get("defaultMetric")
     if default is not None:
         # The metric a viewer shows by default; no prompt reads it (problem_metrics.default_metric).
-        extra = ["valNormalizedRmse"] if draft.get("protocol") == "pairs" else []
+        extra = ["valNormalizedRmse"] if draft.get("protocol") == "predict" else []
         names = ["valRmse", "objectiveScore", *extra] + [f["name"] for f in out["metrics"].get("functions", [])]
         if default not in names:
             raise ScaffoldError(f"defaultMetric {default!r} must be one of {names}")
@@ -240,20 +240,20 @@ def parse_draft(draft: Any, base_dir: str = ".") -> dict[str, Any]:
     if draft.get("schema", SCHEMA) != SCHEMA:
         raise ScaffoldError(f"schema must be {SCHEMA!r}")
     protocol = draft.get("protocol", "rollout")
-    if protocol not in ("pairs", "rollout"):
-        raise ScaffoldError(f"protocol {protocol!r} is not `pairs` or `rollout`")
+    if protocol not in ("predict", "rollout"):
+        raise ScaffoldError(f"protocol {protocol!r} is not `predict` or `rollout`")
     common = _parse_common(draft, base_dir)
     if protocol == "rollout":
-        wrong = sorted(set(draft) & PAIRS_KEYS)
+        wrong = sorted(set(draft) & PREDICT_KEYS)
         if wrong:
-            raise ScaffoldError(f"draft keys {wrong} belong to the `pairs` protocol")
+            raise ScaffoldError(f"draft keys {wrong} belong to the `predict` protocol")
         from .scaffold_rollout import parse_rollout  # noqa: PLC0415
 
         return parse_rollout(draft, common)
     wrong = sorted(set(draft) & ROLLOUT_ONLY)
     if wrong:
         raise ScaffoldError(f"draft keys {wrong} belong to the `rollout` protocol")
-    out: dict[str, Any] = dict(common, protocol="pairs", entry=str(draft.get("entry") or "predict"))
+    out: dict[str, Any] = dict(common, protocol="predict", entry=str(draft.get("entry") or "predict"))
     for role in ("inputs", "targets"):
         spec = draft.get(role)
         if not isinstance(spec, dict) or not spec:
@@ -315,7 +315,7 @@ def parse_draft(draft: Any, base_dir: str = ".") -> dict[str, Any]:
     return out
 
 
-# ── splits (pairs) ──────────────────────────────────────────────────────────────────────────────
+# ── splits (predict) ──────────────────────────────────────────────────────────────────────────────
 
 def _float_arrays(data: dict[str, np.ndarray], draft: dict[str, Any]) -> tuple[dict[str, np.ndarray], int]:
     names = list(draft["inputs"]) + list(draft["targets"])
@@ -528,7 +528,7 @@ def problems(registry):
     yield registry.ProblemSpec(
         problem_id={pid!r},
         well_dataset_name={pid!r},
-        protocol="pairs",
+        protocol="predict",
         entry_function={entry!r},
         input_names={inputs!r},
         output_names={outputs!r},
@@ -544,7 +544,7 @@ def problems(registry):
 
 def _aux_arrays(data: dict[str, np.ndarray], draft: dict[str, Any], n: int, what: str,
                 used: set[str]) -> dict[str, np.ndarray]:
-    """The draft's evaluator-only arrays, one entry per example (pairs) or trajectory (rollout)."""
+    """The draft's evaluator-only arrays, one entry per example (predict) or trajectory (rollout)."""
     out = {}
     for name in draft["aux"]:
         if name in used:
@@ -696,7 +696,7 @@ def write(p: dict[str, Any], data_path: str, out_dir: str) -> None:
                                    for k, v in p["_splits"].items()}
         manifest["subsets"] = {k: {**draft["subsets"][k], "indices": [int(i) for i in v]}
                                for k, v in p["_subsets"].items()}
-        _write_pairs(p, draft, out, data_root_expr)
+        _write_predict(p, draft, out, data_root_expr)
     (data_dir / "split_manifest.json").write_text(json.dumps(manifest, indent=1))
     _metric_files(draft, out)
     if draft.get("goal"):
@@ -707,7 +707,7 @@ def write(p: dict[str, Any], data_path: str, out_dir: str) -> None:
     (out / "problem.json").write_text(json.dumps({**draft, "data": manifest["data"]}, indent=1))
 
 
-def _write_pairs(p: dict[str, Any], draft: dict[str, Any], out: Path, data_root_expr: str) -> None:
+def _write_predict(p: dict[str, Any], draft: dict[str, Any], out: Path, data_root_expr: str) -> None:
     pid = draft["id"]
     (out / "access" / f"{pid}.py").write_text(ACCESS_TEMPLATE.format(pid=pid, schema=SCHEMA))
     extra = ""
@@ -739,7 +739,7 @@ EVAL_KEYS = ("AUTOSIM_APP_DIR", "AUTOSIM_INTERNAL_EVAL_SPLITS", "AUTOSIM_INTERNA
 
 def check(out_dir: str) -> dict[str, Any]:
     """Setup checks of a written directory: the registry loads it, its access code loads the data with
-    the recorded hash, the control scores (training mean for `pairs`, persistence for `rollout`), and
+    the recorded hash, the control scores (training mean for `predict`, persistence for `rollout`), and
     the problem metrics pass their check. Metric functions run in the metric worker when bubblewrap is
     available (``AUTOSIM_INTERNAL_METRIC_SANDBOX=on``, the run default), else in this process."""
     import dataset_registry as reg  # noqa: PLC0415
@@ -747,7 +747,7 @@ def check(out_dir: str) -> dict[str, Any]:
 
     from . import metric_hooks as mh  # noqa: PLC0415
     from . import metric_sandbox  # noqa: PLC0415
-    from . import pairs_eval  # noqa: PLC0415
+    from . import predict_eval  # noqa: PLC0415
     from . import problem_metrics  # noqa: PLC0415
     from .scaffold_rollout import check_rollout  # noqa: PLC0415
 
@@ -775,17 +775,17 @@ def check(out_dir: str) -> dict[str, Any]:
             if computed:
                 report = problem_metrics.check(hook.problem, hook.problem_functions, profile, r["train"][:8])
         else:
-            access = seed_kb.pairs_access(spec)
+            access = seed_kb.predict_access(spec)
             req = {"simulationId": "__control__", "datasetId": pid, "runCode": "", "accessCode": access,
                    "comparisonCode": "", "fieldNames": list(spec.output_names), "splits": ["train", "val"],
                    "fit": False, "protocol": protocol, "control": "train_mean"}
-            resp = pairs_eval.run_pairs_eval(req)
+            resp = predict_eval.run_predict_eval(req)
             control = {"name": "trainMean", "valRmse": resp.get("valRmse"), "trainRmse": resp.get("trainRmse"),
                        "message": resp.get("message")}
-            loaded = resp.get("pairsExamples")
+            loaded = resp.get("predictExamples")
             if computed:
-                train = pairs_eval.train_examples(access, protocol, 64)
-                report = pairs_eval.check_metrics(computed, hook.problem_functions, profile, train,
+                train = predict_eval.train_examples(access, protocol, 64)
+                report = predict_eval.check_metrics(computed, hook.problem_functions, profile, train,
                                                   list(spec.output_names), extra_outputs=dict(spec.extra_outputs))
         isolation = metric_sandbox.isolation() or "in-process"
     finally:

@@ -23,12 +23,12 @@ def scoring_profile_for(dataset_id: str):
     return spec.scoring_profile() if spec is not None else None
 
 
-PROBLEM_PROTOCOLS = ("rollout", "pairs")
+PROBLEM_PROTOCOLS = ("rollout", "predict")
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def problem_protocol_record(spec) -> Optional[dict]:
-    """Validated protocol declaration of a problem: None for `rollout`, a dict for `pairs`."""
+    """Validated protocol declaration of a problem: None for `rollout`, a dict for `predict`."""
     kind = str(getattr(spec, "protocol", "rollout") or "rollout")
     if kind not in PROBLEM_PROTOCOLS:
         raise ValueError(f"{spec.problem_id}: unknown protocol {kind!r} "
@@ -68,8 +68,8 @@ def problem_protocol_record(spec) -> Optional[dict]:
         if like not in outputs:
             problems.append(f"extra output {name!r} names {like!r}, which is not an output")
     if problems:
-        raise ValueError(f"{spec.problem_id}: incomplete pairs protocol: {'; '.join(problems)}")
-    record = {"kind": "pairs", "entry": entry, "inputs": inputs, "outputs": outputs}
+        raise ValueError(f"{spec.problem_id}: incomplete predict protocol: {'; '.join(problems)}")
+    record = {"kind": "predict", "entry": entry, "inputs": inputs, "outputs": outputs}
     if extras:
         record["extraOutputs"] = extras
     if refit:
@@ -160,7 +160,7 @@ class ProblemSpec:
     window_file: str = ""
     # Render policy: when non-empty, cells whose truth is exactly zero in every channel for the
     # whole clip are drawn in a neutral colour and named with this label in the clip (for example
-    # "land"). Pairs with `exclude_static_zero_cells`, which removes the same cells from the RMSE.
+    # "land"). Predict with `exclude_static_zero_cells`, which removes the same cells from the RMSE.
     render_zero_region_label: str = ""
     # Render policy: a non-empty dict declares that the field is ONE profile repeated over the first
     # spatial axis (a one-dimensional state staged as [time, ny, nx, channel] with ny identical
@@ -252,7 +252,7 @@ class ProblemSpec:
     # Evaluation protocol of the problem, fixed at setup (see `PROBLEM_PROTOCOLS`).
     #   "rollout" (default): the candidate's `rollout(initial_window, scalars, dt, n_steps)` continues
     #             a trajectory; the fields above describe that trajectory.
-    #   "pairs":  examples of input and target arrays without a time axis, `dt`, initial window or
+    #   "predict":  examples of input and target arrays without a time axis, `dt`, initial window or
     #             step count. The candidate defines `entry_function` (default `predict`, called with
     #             the inputs of a batch, returning the outputs) and optionally `fit(train)`.
     #             `input_names` and `output_names` name the arrays of every example; `access_file`
@@ -268,15 +268,15 @@ class ProblemSpec:
     input_names: list[str] = field(default_factory=list)
     output_names: list[str] = field(default_factory=list)
     access_file: str = ""
-    # `pairs` only: extra training splits of the access code (for example an earlier and a later
+    # `predict` only: extra training splits of the access code (for example an earlier and a later
     # period) on which an admitted program is fitted once each, so its fitted parameters can be
-    # compared across them (refit mode of `autosim_eval/pairs_eval.py`). Empty: no refits.
+    # compared across them (refit mode of `autosim_eval/predict_eval.py`). Empty: no refits.
     refit_splits: list[str] = field(default_factory=list)
-    # `pairs` only: held-out splits of the access code on which a refit is also scored, per refit split
+    # `predict` only: held-out splits of the access code on which a refit is also scored, per refit split
     # (for example {"train_p1": ["val_p2"], "train_p2": ["val_p1"]}: each period's fit scored on the
     # other period's validation examples). The refit child receives their inputs only.
     refit_scoring: dict = field(default_factory=dict)
-    # `pairs` only: unscored outputs the entry function also returns, each with the per-example shape of
+    # `predict` only: unscored outputs the entry function also returns, each with the per-example shape of
     # a declared target (for example {"y_sd": "y"} for a predictive standard deviation). RMSE ignores
     # them; problem and goal metrics read them. With extra outputs the entry function returns a dict.
     extra_outputs: dict = field(default_factory=dict)
@@ -285,7 +285,7 @@ class ProblemSpec:
         """The protocol as the seed and the knowledge base record it, or None for `rollout`.
 
         Validates the declaration and raises ValueError on an unknown protocol or an incomplete
-        `pairs` declaration, so a problem never runs under a protocol it did not declare."""
+        `predict` declaration, so a problem never runs under a protocol it did not declare."""
         return problem_protocol_record(self)
 
     def __post_init__(self) -> None:

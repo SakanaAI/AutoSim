@@ -14,7 +14,7 @@ array ``[n_traj]``. The framework cuts windows of ``windows.input`` input frames
   * ``column``: a key array ``[n_traj]`` of split labels (``train``, ``val``, ``test``, ``ood``).
 
 The trajectories are stored once (``data/<id>/trajectories.npz``); the split manifest lists the
-windows of each split as ``[trajectory, start]`` pairs, and the generated access file cuts them at load
+windows of each split as ``[trajectory, start]`` predict, and the generated access file cuts them at load
 time. Shared parts (data loading, goal, metric draft, refusals) are in ``scaffold.py``.
 """
 
@@ -288,14 +288,14 @@ def leakage(arrays: dict[str, np.ndarray], data: dict[str, np.ndarray], d: dict[
 
     dig = {k: {digest(k, i, s) for i, s in v} for k, v in windows.items()}
     order = [k for k in ("train", "val", "test", "ood") if k in dig]
-    pairs = [(a, b) for j, a in enumerate(order) for b in order[j + 1:]]
-    dup = {f"{a}-{b}": len(dig[a] & dig[b]) for a, b in pairs}
+    predict = [(a, b) for j, a in enumerate(order) for b in order[j + 1:]]
+    dup = {f"{a}-{b}": len(dig[a] & dig[b]) for a, b in predict}
     used: dict[str, dict[int, set]] = {}
     for k, v in windows.items():
         for i, s in v:
             used.setdefault(k, {}).setdefault(i, set()).update(range(s, s + n_in + horizons[k]))
     shared = {}
-    for a, b in pairs:
+    for a, b in predict:
         shared[f"{a}-{b}"] = int(sum(
             len(used.get(a, {}).get(i, set()) & used.get(b, {}).get(i, set()))
             for i in used.get(a, {})

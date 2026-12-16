@@ -1,12 +1,12 @@
-// The program contract of a `pairs` problem (`protocol/problemProtocol.ts`), as the modification
+// The program contract of a `predict` problem (`protocol/problemProtocol.ts`), as the modification
 // prompt states it.
 //
-// A `pairs` problem is a set of independent examples of named input and target arrays. The prompt
+// A `predict` problem is a set of independent examples of named input and target arrays. The prompt
 // sections that describe a trajectory (the rollout signature, time semantics, the solver menu, the
 // persistence steer, the GPU steer and the rollout calibration menu) are replaced by the sections
 // below. The prompt assembler (`prompt.ts`) and nothing else chooses between the two.
 
-import type { PairsProtocol } from "../protocol/problemProtocol.js";
+import type { PredictProtocol } from "../protocol/problemProtocol.js";
 import type { JuliaLibraryReport } from "./libraries.js";
 
 type Lang = "python" | "julia";
@@ -16,30 +16,30 @@ function lang(language: string | undefined): Lang {
 }
 
 /** Whether the problem passes its arrays directly (one input, one output) or as dictionaries. */
-export function pairsSingle(pairs: PairsProtocol): boolean {
-  return pairs.inputs.length === 1 && pairs.outputs.length === 1;
+export function predictSingle(predict: PredictProtocol): boolean {
+  return predict.inputs.length === 1 && predict.outputs.length === 1;
 }
 
 /** Whether the entry function returns a dict (several outputs, or unscored extra outputs). */
-function returnsDict(pairs: PairsProtocol): boolean {
-  return !pairsSingle(pairs) || Object.keys(pairs.extraOutputs ?? {}).length > 0;
+function returnsDict(predict: PredictProtocol): boolean {
+  return !predictSingle(predict) || Object.keys(predict.extraOutputs ?? {}).length > 0;
 }
 
 /** The entry function's signature line in the run's language. */
-export function pairsSignature(pairs: PairsProtocol, language: string | undefined): string {
-  const arg = pairsSingle(pairs) ? pairs.inputs[0]! : "inputs";
-  return lang(language) === "julia" ? `function ${pairs.entry}(${arg})` : `def ${pairs.entry}(${arg}):`;
+export function predictSignature(predict: PredictProtocol, language: string | undefined): string {
+  const arg = predictSingle(predict) ? predict.inputs[0]! : "inputs";
+  return lang(language) === "julia" ? `function ${predict.entry}(${arg})` : `def ${predict.entry}(${arg}):`;
 }
 
-/** Julia notes rendered at the top of the prompt for a `pairs` problem (Python has none). */
-export function pairsHeaderLines(
-  pairs: PairsProtocol, language: string | undefined, juliaLibs: JuliaLibraryReport | undefined,
+/** Julia notes rendered at the top of the prompt for a `predict` problem (Python has none). */
+export function predictHeaderLines(
+  predict: PredictProtocol, language: string | undefined, juliaLibs: JuliaLibraryReport | undefined,
 ): string[] {
   if (lang(language) !== "julia") return [];
   const lines: string[] = [];
   lines.push("## LANGUAGE: JULIA — write Julia, NOT Python");
   lines.push(
-    `Write this program in the **Julia** language. Define \`${pairsSignature(pairs, "julia")}\` in Julia ` +
+    `Write this program in the **Julia** language. Define \`${predictSignature(predict, "julia")}\` in Julia ` +
     "syntax (`function … end`, 1-based indexing, broadcasting). Write the file `simulation.jl` AND/OR " +
     "print a fenced ```julia block. Do NOT shell out to Python: Python is unavailable in the evaluator.",
   );
@@ -63,13 +63,13 @@ export function pairsHeaderLines(
     "**Arrays across the Python↔Julia boundary:** every input arrives as a Julia `Array{Float64}` with " +
     "the dimension order stated in the contract below (the example axis first, NOT reversed), indexed " +
     "from 1: `x[i, :]` is example `i`. " +
-    (returnsDict(pairs)
+    (returnsDict(predict)
       ? "Return a `Dict` (or NamedTuple) of `Array`s of the stated shapes, keyed by output name."
       : "Return a Julia `Array` of the stated shape."),
   );
   lines.push(
     "**EMIT CODE EVERY TURN — this is mandatory, not optional.** Each iteration you MUST write " +
-    `\`simulation.jl\` and/or print a fenced \`\`\`julia block containing a COMPLETE \`function ${pairs.entry}(...)\`. ` +
+    `\`simulation.jl\` and/or print a fenced \`\`\`julia block containing a COMPLETE \`function ${predict.entry}(...)\`. ` +
     "A turn that returns only prose scores nothing.",
   );
   lines.push("");
@@ -77,11 +77,11 @@ export function pairsHeaderLines(
 }
 
 /** The `## Program contract` section: signature, batch semantics, scoring and the optional `fit`. */
-export function pairsContractLines(pairs: PairsProtocol, language: string | undefined, fitOn: boolean): string[] {
+export function predictContractLines(predict: PredictProtocol, language: string | undefined, fitOn: boolean): string[] {
   const l = lang(language);
-  const single = pairsSingle(pairs);
-  const ins = pairs.inputs.map((n) => `\`${n}\``).join(", ");
-  const outs = pairs.outputs.map((n) => `\`${n}\``).join(", ");
+  const single = predictSingle(predict);
+  const ins = predict.inputs.map((n) => `\`${n}\``).join(", ");
+  const outs = predict.outputs.map((n) => `\`${n}\``).join(", ");
   const comment = "#";
   const out: string[] = [];
   out.push("## Program contract (paired examples: inputs to outputs)");
@@ -89,18 +89,18 @@ export function pairsContractLines(pairs: PairsProtocol, language: string | unde
     `This problem is a set of independent examples. Each example has the input array(s) ${ins} and the ` +
     `target array(s) ${outs}; the dataset description gives their meaning and per-example shapes. ` +
     "There is no time axis and nothing to integrate: the program follows a scikit-learn-style " +
-    `\`fit\` / \`${pairs.entry}\` contract that maps inputs to outputs.`,
+    `\`fit\` / \`${predict.entry}\` contract that maps inputs to outputs.`,
   );
   out.push("");
   out.push(`Write ${l === "julia" ? "a Julia `function`" : "a Python function"} with this exact signature:`);
   out.push("");
-  out.push(`    ${pairsSignature(pairs, l)}`);
-  const extras = Object.entries(pairs.extraOutputs ?? {});
+  out.push(`    ${predictSignature(predict, l)}`);
+  const extras = Object.entries(predict.extraOutputs ?? {});
   if (single && extras.length === 0) {
-    out.push(`        ${comment} ${pairs.inputs[0]}: array [n, *shape of ${pairs.inputs[0]}]   the inputs of n examples, example axis first`);
-    out.push(`        ${comment} returns: array [n, *shape of ${pairs.outputs[0]}]   the predicted ${pairs.outputs[0]}, one row per example`);
+    out.push(`        ${comment} ${predict.inputs[0]}: array [n, *shape of ${predict.inputs[0]}]   the inputs of n examples, example axis first`);
+    out.push(`        ${comment} returns: array [n, *shape of ${predict.outputs[0]}]   the predicted ${predict.outputs[0]}, one row per example`);
   } else if (single) {
-    out.push(`        ${comment} ${pairs.inputs[0]}: array [n, *shape of ${pairs.inputs[0]}]   the inputs of n examples, example axis first`);
+    out.push(`        ${comment} ${predict.inputs[0]}: array [n, *shape of ${predict.inputs[0]}]   the inputs of n examples, example axis first`);
     out.push(`        ${comment} returns: ${l === "julia" ? "Dict" : "dict"} name -> array [n, *shape], for ${outs} and ${extras.map(([k]) => `\`${k}\``).join(", ")}`);
   } else {
     out.push(`        ${comment} inputs: ${l === "julia" ? "Dict{String,Any}" : "dict"} name -> array [n, *shape], for ${ins}`);
@@ -110,7 +110,7 @@ export function pairsContractLines(pairs: PairsProtocol, language: string | unde
   if (l === "julia") out.push("    end");
   out.push("");
   out.push(
-    `The evaluator calls \`${pairs.entry}\` once per split with every example of that split, checks that the ` +
+    `The evaluator calls \`${predict.entry}\` once per split with every example of that split, checks that the ` +
     "returned shape is the declared one and that every value is finite, and scores the root mean square " +
     "error over the outputs on the validation examples, together with the problem's own metrics when it " +
     "defines any. A wrong shape or a non-finite value fails the attempt.",
@@ -125,24 +125,24 @@ export function pairsContractLines(pairs: PairsProtocol, language: string | unde
   out.push("");
   if (fitOn) {
     const fit = l === "julia" ? "function fit(train)" : "def fit(train)";
-    const access = `train["inputs"]["${pairs.inputs[0]}"]`;
-    out.push(`Optional \`${fit}\`: called ONCE before \`${pairs.entry}\`, with the training examples and their targets:`);
+    const access = `train["inputs"]["${predict.inputs[0]}"]`;
+    out.push(`Optional \`${fit}\`: called ONCE before \`${predict.entry}\`, with the training examples and their targets:`);
     out.push(
       `\`train = {"inputs": {name: [n_train, ...]}, "targets": {name: [n_train, ...]}}\` (for example ` +
       `\`${access}\`). Validation and test targets are never passed to it. Store what you learn in ` +
-      `module-level state and read it in \`${pairs.entry}\`. Use \`fit\` to estimate the constants of YOUR ` +
+      `module-level state and read it in \`${predict.entry}\`. Use \`fit\` to estimate the constants of YOUR ` +
       "model (least squares, a small optimisation); the structure of the model belongs in the code. " +
       "Return a short string with the fitted values and their meaning; it is recorded as your findings.",
     );
   } else {
-    out.push(`Fitting is off for this run: no \`fit(train)\` is called. Derive the constants of \`${pairs.entry}\` ` +
+    out.push(`Fitting is off for this run: no \`fit(train)\` is called. Derive the constants of \`${predict.entry}\` ` +
       "from the description and your model.");
   }
   return out;
 }
 
-/** The libraries and budget section that replaces the solver menu for a `pairs` problem. */
-export function pairsLibraryLines(language: string | undefined): string[] {
+/** The libraries and budget section that replaces the solver menu for a `predict` problem. */
+export function predictLibraryLines(language: string | undefined): string[] {
   const l = lang(language);
   return [
     "## Libraries",
@@ -160,8 +160,8 @@ export function pairsLibraryLines(language: string | undefined): string[] {
   ];
 }
 
-/** The ranked fitting tools of a `pairs` problem. */
-export function pairsCalibrationTools(language: string | undefined, fitOn: boolean): string {
+/** The ranked fitting tools of a `predict` problem. */
+export function predictCalibrationTools(language: string | undefined, fitOn: boolean): string {
   const where = fitOn ? "in `fit`" : "from the description";
   return lang(language) === "julia"
     ? `Fitting tools ${where}, ranked:

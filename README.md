@@ -26,7 +26,7 @@ Give AutoSim trajectories of a physical system and a question about its dynamics
 We call this **programmatic regression**. AutoSim searches over complete programs, so the agent can revise the equations, boundary conditions, numerical method, and fitted parameters together. In the paper, AutoSim achieved the lowest median error at the final prediction step on 9 of 20 physical datasets among the eight methods compared, counting ties.
 
 1. **Propose a simulator.** The agent writes a `rollout` function that predicts how the system evolves from an initial observation (or `predict` for non-autoregressive paired input-output problems). It can also write a `fit` function to estimate parameters from the training data.
-2. **Evaluate its predictions.** AutoSim compares the predicted outputs with validation data and scores them against simple baseline controls (`persistence` / `homogenizer` for rollouts, `train_mean` for `pairs` problems; see `examples/driven-oscillator/` for a non-autoregressive starter).
+2. **Evaluate its predictions.** AutoSim compares the predicted outputs with validation data and scores them against simple baseline controls (`persistence` / `homogenizer` for rollouts, `train_mean` for `predict` problems; see `examples/driven-oscillator/` for a non-autoregressive starter).
 3. **Revise and inspect.** The agent records what changed and can build on an earlier version. AutoSim saves the programs, scores, and analyses in a local SQLite knowledge base. At the end of the search, the evaluator tests the selected version on a separate test split.
 
 ## Install

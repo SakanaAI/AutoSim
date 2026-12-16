@@ -84,12 +84,12 @@ flowchart LR
   observe -. "structured evidence" .-> loop
 ```
 
-## Problem protocols (`rollout` and `pairs`)
+## Problem protocols (`rollout` and `predict`)
 
 AutoSim supports two evaluation protocols declared on `ProblemSpec` / `datasets.protocol`:
 
 - **`rollout` (default):** Autoregressive trajectory simulation (`rollout(initial_window, scalars, dt, n_steps)` with optional `fit(train)` and `static_fields`). Scored against persistence and homogenizer reference controls with temporal dynamics, variance, and horizon diagnostics.
-- **`pairs`:** Non-autoregressive paired input-output regression (`predict(x)` / `predict(inputs)` with optional `fit(train)`). Has no time axis or rollout horizon, uses a `train_mean` reference control instead of persistence/homogenizer, reports `valNormalizedRmse` alongside `valRmse` and custom problem metrics, supports `observe binned` and `observe residual` in place of operator/image cards, and skips rollout-only temporal gates (`dynamicsGate`, `terminalHorizon`).
+- **`predict`:** Non-autoregressive paired input-output regression (`predict(x)` / `predict(inputs)` with optional `fit(train)`). Has no time axis or rollout horizon, uses a `train_mean` reference control instead of persistence/homogenizer, reports `valNormalizedRmse` alongside `valRmse` and custom problem metrics, supports `observe binned` and `observe residual` in place of operator/image cards, and skips rollout-only temporal gates (`dynamicsGate`, `terminalHorizon`).
 
 - **Control plane (`src/`):** CLI, Zod schemas, `node:sqlite` KB (single writer), retrieval, selection, agent dispatch, bundles, and `viz` export.
 - **Data plane (`py/`):** Dataset registry, seed generation, trusted evaluator and observation tools, sandboxed candidate runner, scorer, and rollout renderer (never open the KB), plus the viewer data of `autosim viz ui` (`py/autosim_render/viewer_data.py`, which reads a read-only copy of the KB).

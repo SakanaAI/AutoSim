@@ -241,29 +241,29 @@ def check_metrics(ctx: CheckContext) -> list[dict[str, Any]] | None:
     if out.items:
         return out.items
 
-    # 3. One run on training cases with the baseline prediction (`persistence` for rollout, `trainMean` for pairs).
+    # 3. One run on training cases with the baseline prediction (`persistence` for rollout, `trainMean` for predict).
     computed = hook.problem.computed() if hook.problem is not None else []
     skill = hook.functions.get("skill_metrics")
     objective = hook.functions.get("objective")
     if not (computed or skill or objective):
         return out.items
-    is_pairs = getattr(ctx.spec, "protocol", "rollout") == "pairs"
-    if is_pairs:
+    is_predict = getattr(ctx.spec, "protocol", "rollout") == "predict"
+    if is_predict:
         import seed_kb  # noqa: PLC0415
-        from . import goal_metrics, pairs_eval  # noqa: PLC0415
+        from . import goal_metrics, predict_eval  # noqa: PLC0415
 
         proto = ctx.spec.protocol_record()
-        access = ctx.access_code or seed_kb.pairs_access(ctx.spec)
+        access = ctx.access_code or seed_kb.predict_access(ctx.spec)
         try:
-            train = pairs_eval.train_examples(access, proto, CHECK_CASES)
+            train = predict_eval.train_examples(access, proto, CHECK_CASES)
         except Exception as exc:  # noqa: BLE001
             out.warning(py, None, f"the metric functions were not run: the training examples did not load ({type(exc).__name__}: {exc})",
                         "make the dataset's data readable; the run reports the data error when it reads the data")
             return out.items
-        preds = pairs_eval._train_mean_predictions({"train": train}, proto)["train"]
-        rolled = pairs_eval.pairs_rolled(preds, train, proto)
+        preds = predict_eval._train_mean_predictions({"train": train}, proto)["train"]
+        rolled = predict_eval.predict_rolled(preds, train, proto)
         samples = list(train["examples"])
-        field_names = pairs_eval.returned_names(proto)
+        field_names = predict_eval.returned_names(proto)
         where = f"the train_mean prediction of {len(samples)} training example(s)"
         values: dict[str, Any] = {}
         if skill is not None:
@@ -285,7 +285,7 @@ def check_metrics(ctx: CheckContext) -> list[dict[str, Any]] | None:
                                     f"'keys' of {os.path.basename(js)}",
                                     f"return these names from skill_metrics, or remove them from 'keys' of {os.path.basename(js)}")
         if computed:
-            report = pairs_eval.check_metrics(
+            report = predict_eval.check_metrics(
                 computed, hook.problem_functions, profile, train, list(ctx.spec.output_names),
                 goal_metrics.CHECK_BUDGET_SECONDS, extra_outputs=dict(getattr(ctx.spec, "extra_outputs", {}) or {}),
             )
@@ -400,7 +400,7 @@ def check_views(ctx: CheckContext) -> list[dict[str, Any]] | None:
     """The view file of a dataset (see the module docstring); None for a dataset without one."""
     from autosim_render import views  # noqa: PLC0415
 
-    if getattr(ctx.spec, "protocol", "rollout") == "pairs":
+    if getattr(ctx.spec, "protocol", "rollout") == "predict":
         return None
     app_dir = str(getattr(ctx.spec, "app_dir", "") or "")
     path = views.module_path(app_dir, ctx.dataset_id) if app_dir else ""

@@ -2,7 +2,7 @@
 //
 // The loop builds requests at several sites (selection eval, confirmation, held-out test);
 // this wrapper adds the `protocol` of the request's dataset record at one place, so no site can send a
-// `pairs` dataset to the rollout evaluator. A rollout dataset (no protocol in its record) gets no key,
+// `predict` dataset to the rollout evaluator. A rollout dataset (no protocol in its record) gets no key,
 // so its request is byte-identical to a request built before protocols existed.
 
 import type { EvalClient } from "./client.js";

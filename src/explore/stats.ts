@@ -49,7 +49,7 @@ export interface RunInput {
   versions: VersionInput[];
   /** Objective key chosen by the caller; resolved from the versions when absent. */
   objectiveKey?: string | null;
-  /** Names of the prediction entry functions (default `rollout`; a `pairs` problem declares one). */
+  /** Names of the prediction entry functions (default `rollout`; a `predict` problem declares one). */
   entry?: string[];
   /** Enabled goal metrics of the problem with their direction (runs with a goal). */
   goalMetrics?: Array<{ name: string; direction: "lower" | "higher" | "none" }>;

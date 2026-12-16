@@ -1,13 +1,13 @@
-"""Trusted evaluator of the `pairs` protocol: examples of input and target arrays, no time axis.
+"""Trusted evaluator of the `predict` protocol: examples of input and target arrays, no time axis.
 
-``runner.run_eval`` hands a request here when its ``protocol.kind`` is ``pairs``. The steps mirror the
+``runner.run_eval`` hands a request here when its ``protocol.kind`` is ``predict``. The steps mirror the
 rollout path, with the rollout-specific parts left out:
 
 1. The dataset's access code (trusted, parent side) returns ``{"train": [...], "val": [...],
    "test": [...]}``; every example is ``{"inputs": {name: array}, "targets": {name: array}}`` with the
    declared names. A missing or empty validation split is an error: it is never replaced by train.
 2. The inputs of every requested split (and, when fitting is enabled, the train targets) go to the
-   sandboxed child ``pairs_runner.py``, which calls the candidate's entry function. Validation,
+   sandboxed child ``predict_runner.py``, which calls the candidate's entry function. Validation,
    test and OOD targets stay here.
 3. The parent checks the declared output shapes and finiteness and computes the RMSE over the outputs
    on each split (the fields the control plane already reads: ``trainRmse``, ``valRmse``, ``testRmse``,
@@ -19,7 +19,7 @@ in-band persistence and homogenizer controls, gate and terminal horizons, code g
 apply. Their facets stay null, and the response lists them in ``notApplicable``.
 
 The framework control ``train_mean`` (request ``control``) predicts the training mean of every output
-for every example; it needs no candidate and is the startup health check of a `pairs` dataset.
+for every example; it needs no candidate and is the startup health check of a `predict` dataset.
 """
 
 from __future__ import annotations
@@ -34,8 +34,8 @@ import numpy as np
 
 from . import fit_parameters, scratch
 
-#: Rollout checks recorded as not applicable on every `pairs` evaluation (src/protocol/problemProtocol.ts
-#: `PAIRS_NOT_APPLICABLE` holds the same list).
+#: Rollout checks recorded as not applicable on every `predict` evaluation (src/protocol/problemProtocol.ts
+#: `PREDICT_NOT_APPLICABLE` holds the same list).
 NOT_APPLICABLE = [
     "amplitude band",
     "dynamics gate",
@@ -48,7 +48,7 @@ NOT_APPLICABLE = [
 ]
 
 
-class PairsDataError(ValueError):
+class PredictDataError(ValueError):
     """The access code returned examples that do not match the declared protocol."""
 
 
@@ -58,7 +58,7 @@ def _protocol(req: dict[str, Any]) -> dict[str, Any]:
     inputs = [str(n) for n in p.get("inputs") or []]
     outputs = [str(n) for n in p.get("outputs") or []]
     if not inputs or not outputs:
-        raise PairsDataError("the pairs protocol of this request declares no input or output names")
+        raise PredictDataError("the predict protocol of this request declares no input or output names")
     extras = {str(k): str(v) for k, v in (p.get("extraOutputs") or {}).items()}
     return {"entry": entry, "inputs": inputs, "outputs": outputs, "extraOutputs": extras}
 
@@ -70,18 +70,18 @@ def returned_names(proto: dict[str, Any]) -> list[str]:
 
 def _example_arrays(example: Any, key: str, names: list[str], where: str) -> dict[str, np.ndarray]:
     if not isinstance(example, dict) or not isinstance(example.get(key), dict):
-        raise PairsDataError(f"{where}: an example must be a dict with an {key!r} dict of named arrays")
+        raise PredictDataError(f"{where}: an example must be a dict with an {key!r} dict of named arrays")
     got = example[key]
     missing = [n for n in names if n not in got]
     extra = sorted(set(got) - set(names))
     if missing or extra:
-        raise PairsDataError(f"{where}: {key} names {sorted(got)} differ from the declared {names}")
+        raise PredictDataError(f"{where}: {key} names {sorted(got)} differ from the declared {names}")
     out = {}
     for n in names:
         try:
             out[n] = np.asarray(got[n], dtype=np.float64)
         except (TypeError, ValueError) as exc:
-            raise PairsDataError(f"{where}: {key}[{n!r}] is not a numeric array: {exc}") from exc
+            raise PredictDataError(f"{where}: {key}[{n!r}] is not a numeric array: {exc}") from exc
     return out
 
 
@@ -89,13 +89,13 @@ def load_examples(data: Any, splits: list[str], proto: dict[str, Any]) -> dict[s
     """Validate and stack the access code's examples per split.
 
     Returns ``{split: {"n", "inputs": {name: [n, ...]}, "targets": {name: [n, ...]}, "examples"}}``
-    for every requested split the data holds. Raises PairsDataError on a missing validation split, an
+    for every requested split the data holds. Raises PredictDataError on a missing validation split, an
     empty split, undeclared or missing names, or arrays whose shape varies inside a split."""
     if not isinstance(data, dict):
-        raise PairsDataError("load_samples() must return a dict of splits")
+        raise PredictDataError("load_samples() must return a dict of splits")
     if not data.get("val"):
-        raise PairsDataError(
-            "the pairs protocol needs an explicit, non-empty 'val' split (validation examples); the "
+        raise PredictDataError(
+            "the predict protocol needs an explicit, non-empty 'val' split (validation examples); the "
             "access code returned none, and train is never used in its place")
     out: dict[str, dict[str, Any]] = {}
     for split in splits:
@@ -104,7 +104,7 @@ def load_examples(data: Any, splits: list[str], proto: dict[str, Any]) -> dict[s
             continue
         examples = list(examples)
         if not examples:
-            raise PairsDataError(f"split {split!r} is empty")
+            raise PredictDataError(f"split {split!r} is empty")
         stacked: dict[str, dict[str, np.ndarray]] = {}
         for key, names in (("inputs", proto["inputs"]), ("targets", proto["outputs"])):
             per = [_example_arrays(ex, key, names, f"{split}[{i}]") for i, ex in enumerate(examples)]
@@ -112,14 +112,14 @@ def load_examples(data: Any, splits: list[str], proto: dict[str, Any]) -> dict[s
             for n in names:
                 shapes = {a[n].shape for a in per}
                 if len(shapes) != 1:
-                    raise PairsDataError(f"split {split!r}: {key}[{n!r}] has varying shapes {sorted(shapes)}")
+                    raise PredictDataError(f"split {split!r}: {key}[{n!r}] has varying shapes {sorted(shapes)}")
                 stacked[key][n] = np.stack([a[n] for a in per], axis=0)
         out[split] = {"n": len(examples), "examples": examples, **stacked}
     return out
 
 
 def _write_request(scratch_dir: str, by_split: dict, proto: dict, fit_enabled: bool) -> None:
-    from .pairs_runner import REQUEST_JSON, REQUEST_NPZ, TRAIN_NPZ  # noqa: PLC0415
+    from .predict_runner import REQUEST_JSON, REQUEST_NPZ, TRAIN_NPZ  # noqa: PLC0415
 
     arrays: dict[str, np.ndarray] = {}
     for split, d in by_split.items():
@@ -140,10 +140,10 @@ def _write_request(scratch_dir: str, by_split: dict, proto: dict, fit_enabled: b
 
 
 def _spawn_child(scratch_dir: str, language: str) -> tuple[int, str]:
-    """Run ``pairs_runner`` in the same sandbox as the rollout child."""
+    """Run ``predict_runner`` in the same sandbox as the rollout child."""
     from . import runner  # noqa: PLC0415
 
-    return runner._spawn_simulation_child(scratch_dir, language, child_command="pairs-run")
+    return runner._spawn_simulation_child(scratch_dir, language, child_command="predict-run")
 
 
 def _rmse(pred: dict[str, np.ndarray], truth: dict[str, np.ndarray]) -> tuple[float | None, dict[str, float | None]]:
@@ -176,7 +176,7 @@ def per_example_metrics(metrics: list, functions: dict[str, Any], profile: dict[
     if metrics and _ms.isolation():
         # Sandboxed worker (`metric_sandbox.py`): this same loop, numbers returned.
         names = [m.name for m in metrics]
-        raw, err = _ms.remote("pairs_examples", _ms._module_path({m.name: functions[m.name] for m in metrics}),
+        raw, err = _ms.remote("predict_examples", _ms._module_path({m.name: functions[m.name] for m in metrics}),
                               {"metrics": _ms._entries(metrics), "profile": profile, "preds": preds,
                                "split": split, "outputs": list(outputs)}, len(metrics) * max(1, int(split["n"])))
         if err:
@@ -232,7 +232,7 @@ def _problem_metrics(req: dict[str, Any], preds: dict[str, np.ndarray], split: d
     notes: list[str] = []
     if "apply_score" in hook.functions:
         notes.append(f"metric hook {hook.kind!r}: apply_score follows the rollout protocol and is not "
-                     "called under pairs")
+                     "called under predict")
     computed = hook.problem.computed() if hook.problem is not None else []
     values, more = per_example_metrics(computed, hook.problem_functions, profile, preds, split, returned_names(proto))
     notes += more
@@ -240,9 +240,9 @@ def _problem_metrics(req: dict[str, Any], preds: dict[str, np.ndarray], split: d
     if "skill_metrics" in hook.functions:
         # Split-level metrics (a correlation across examples, a skill score against a reference):
         # `skill_metrics(profile, rolled, samples, output_names)` once per split, with the rollout
-        # hook's arguments in pairs form. rolled[i]["preds"] is example i's output (an array for one
+        # hook's arguments in predict form. rolled[i]["preds"] is example i's output (an array for one
         # output, a dict by name for several), samples[i] the access code's example dict.
-        out = mh._evaluate_skill(profile, pairs_rolled(preds, split, proto), list(split["examples"]),
+        out = mh._evaluate_skill(profile, predict_rolled(preds, split, proto), list(split["examples"]),
                                  returned_names(proto))
         if out.get("note"):
             notes.append(str(out["note"]))
@@ -280,7 +280,7 @@ def _goal_metrics(req: dict[str, Any], preds: dict[str, np.ndarray], split: dict
              if m.name not in missing and m.name not in split_names]
     values, notes = per_example_metrics(bound, functions, profile, preds, split, returned_names(proto))
     if split_level:
-        split_vals, note = gm.split_values(module, split_level, profile, pairs_rolled(preds, split, proto),
+        split_vals, note = gm.split_values(module, split_level, profile, predict_rolled(preds, split, proto),
                                            list(split["examples"]), returned_names(proto))
         values.update(split_vals)
         if note:
@@ -291,8 +291,8 @@ def _goal_metrics(req: dict[str, Any], preds: dict[str, np.ndarray], split: dict
     return {"values": values, "note": "; ".join(notes) or None}
 
 
-def pairs_rolled(preds: dict[str, np.ndarray], split: dict[str, Any], proto: dict[str, Any]) -> list[dict]:
-    """The ``rolled`` records of a split-level hook under pairs: ``preds`` is example i's output, an
+def predict_rolled(preds: dict[str, np.ndarray], split: dict[str, Any], proto: dict[str, Any]) -> list[dict]:
+    """The ``rolled`` records of a split-level hook under predict: ``preds`` is example i's output, an
     array for one output and a dict by name for several."""
     names = returned_names(proto)
     single = len(names) == 1
@@ -304,9 +304,9 @@ def pairs_rolled(preds: dict[str, np.ndarray], split: dict[str, Any], proto: dic
 def check_metrics(metrics: list, functions: dict[str, Any], profile: dict[str, Any],
                   train: dict[str, Any], outputs: list[str], budget_seconds: float = 1.0,
                   extra_outputs: dict[str, str] | None = None) -> dict[str, dict]:
-    """Setup check of per-example metrics on training examples of a `pairs` problem.
+    """Setup check of per-example metrics on training examples of a `predict` problem.
 
-    The `pairs` counterpart of `problem_metrics.check`, with the same report keys. Three predictions:
+    The `predict` counterpart of `problem_metrics.check`, with the same report keys. Three predictions:
     the targets themselves (``identity``), the training mean of each output for every example
     (``trainMean``, the role persistence has for a rollout), and the first example's targets for
     every example (``firstExample``, the role of the frozen prediction). ``identityNotWorseThanPersistence``
@@ -367,7 +367,7 @@ def check_metrics(metrics: list, functions: dict[str, Any], profile: dict[str, A
 
 
 def train_examples(access_code: str, protocol: dict[str, Any], max_cases: int) -> dict[str, Any]:
-    """Up to ``max_cases`` training examples of a `pairs` problem, validated and stacked as one
+    """Up to ``max_cases`` training examples of a `predict` problem, validated and stacked as one
     split of `load_examples` (for a setup check or a summary). Raises on a failed load."""
     proto = _protocol({"protocol": protocol})
     previous = os.environ.get("AUTOSIM_INTERNAL_EVAL_SPLITS")
@@ -375,10 +375,10 @@ def train_examples(access_code: str, protocol: dict[str, Any], max_cases: int) -
     try:
         from . import runner  # noqa: PLC0415
 
-        ns = runner._exec_module(access_code, "_pairs_check_access")
+        ns = runner._exec_module(access_code, "_predict_check_access")
         load = ns.get("load_samples")
         if not callable(load):
-            raise PairsDataError("access code defines no load_samples()")
+            raise PredictDataError("access code defines no load_samples()")
         data = load()
     finally:
         if previous is None:
@@ -392,7 +392,7 @@ def train_examples(access_code: str, protocol: dict[str, Any], max_cases: int) -
 
 def summarize_train(access_code: str, protocol: dict[str, Any], max_examples: int = 3,
                     max_values: int = 64) -> dict[str, Any]:
-    """A training-data summary of a `pairs` problem for agents that set up a problem (the role the
+    """A training-data summary of a `predict` problem for agents that set up a problem (the role the
     observation workbench has for a rollout dataset). Training examples only.
 
     Returns ``{"examples": n, "inputs": {name: stats}, "targets": {name: stats}, "first": [...]}``:
@@ -452,7 +452,7 @@ def _primary_objective(hook: Any, values: dict[str, Any]) -> tuple[float, str] |
 def _base_response(**over: Any) -> dict[str, Any]:
     from . import runner  # noqa: PLC0415
 
-    resp = runner._default_response(protocol="pairs", notApplicable=list(NOT_APPLICABLE))
+    resp = runner._default_response(protocol="predict", notApplicable=list(NOT_APPLICABLE))
     resp.update(over)
     return resp
 
@@ -489,7 +489,7 @@ def _score(req: dict[str, Any], proto: dict, by_split: dict, preds_by_split: dic
         valNormalizedRmse=_normalized_rmse(per_channel.get("val") or {}, scale or {}) if "val" in per_channel else None,
         trainNormalizedRmse=_normalized_rmse(per_channel.get("train") or {}, scale or {}) if "train" in per_channel else None,
         testNormalizedRmse=_normalized_rmse(per_channel.get("test") or {}, scale or {}) if "test" in per_channel else None,
-        pairsExamples={s: int(d["n"]) for s, d in by_split.items()},
+        predictExamples={s: int(d["n"]) for s, d in by_split.items()},
         findings=st.get("findings", ""),
         findingsTruncated=bool(st.get("findings_truncated", False)),
     )
@@ -533,7 +533,7 @@ def _score(req: dict[str, Any], proto: dict, by_split: dict, preds_by_split: dic
         worker_failure = _ms.failure_record(objective_metrics)
         if worker_failure:
             resp["metricWorkerFailure"] = worker_failure
-    head = f"pairs: val_rmse={val:.6g}" if isinstance(val, float) else "pairs: val_rmse=n/a"
+    head = f"predict: val_rmse={val:.6g}" if isinstance(val, float) else "predict: val_rmse=n/a"
     resp["message"] = "; ".join([m for m in [head, *notes, resp.get("message", "")] if m])
     return resp
 
@@ -570,7 +570,7 @@ def _run_candidate(req: dict[str, Any], proto: dict[str, Any], language: str, by
         rc, stderr_tail = _spawn_child(scratch_dir, language)
         status_path = os.path.join(scratch_dir, "status.json")
         if not os.path.exists(status_path):
-            msg = "pairs runner timed out" if rc == -9 else "pairs runner crashed"
+            msg = "predict runner timed out" if rc == -9 else "predict runner crashed"
             return _base_response(ran=(rc != -9), message=f"{msg}: {stderr_tail}".strip())
         with open(status_path) as f:
             st = json.load(f)
@@ -597,8 +597,8 @@ def _run_candidate(req: dict[str, Any], proto: dict[str, Any], language: str, by
         problems = st.get("problems") or {}
         if not all(bool(shape_ok.get(s)) for s in by_split):
             detail = "; ".join(f"{s}: {p}" for s, p in problems.items()) or "output shape mismatch"
-            return _base_response(ran=True, shapeOk=False, message=f"pairs: {detail}", **fit_state)
-        from .pairs_runner import RESPONSE_NPZ  # noqa: PLC0415
+            return _base_response(ran=True, shapeOk=False, message=f"predict: {detail}", **fit_state)
+        from .predict_runner import RESPONSE_NPZ  # noqa: PLC0415
 
         z = np.load(os.path.join(scratch_dir, RESPONSE_NPZ), allow_pickle=False)
         preds = {s: {n: z[f"{s}__out__{n}"] for n in returned_names(proto)} for s in by_split}
@@ -613,9 +613,9 @@ def _run_candidate(req: dict[str, Any], proto: dict[str, Any], language: str, by
         dump = req.get("dumpRollout")
         if dump and resp.get("shapeOk") and "val" in by_split:
             try:
-                stage_pairs_artifact(str(dump), req, resp, proto, by_split["val"], preds["val"])
+                stage_predict_artifact(str(dump), req, resp, proto, by_split["val"], preds["val"])
             except Exception as exc:  # noqa: BLE001 - a viewer aid never fails an evaluation
-                sys.stderr.write(f"[eval] pairs result archive not staged: {type(exc).__name__}: {exc}\n")
+                sys.stderr.write(f"[eval] predict result archive not staged: {type(exc).__name__}: {exc}\n")
         return resp
     finally:
         scratch.drop_eval_scratch(scratch_dir)
@@ -625,18 +625,18 @@ MAX_RETAINED_CASES = 8
 MAX_RETAINED_EXAMPLES = 4096
 
 
-def stage_pairs_artifact(path: str, req: dict[str, Any], resp: dict[str, Any], proto: dict[str, Any],
+def stage_predict_artifact(path: str, req: dict[str, Any], resp: dict[str, Any], proto: dict[str, Any],
                          split: dict[str, Any], preds: dict[str, np.ndarray]) -> None:
-    """The result view of a `pairs` evaluation, staged where the loop asks for the retained rollout
+    """The result view of a `predict` evaluation, staged where the loop asks for the retained rollout
     (``dumpRollout``): predictions and targets of the validation examples (capped), and the inputs,
-    targets and predictions of the first cases. Read by the media worker (`autosim_render/pairs_media.py`).
+    targets and predictions of the first cases. Read by the media worker (`autosim_render/predict_media.py`).
     Provenance as for the rollout archive: the source hash is measured from ``runCode``."""
     import hashlib  # noqa: PLC0415
 
     n = min(int(split["n"]), MAX_RETAINED_EXAMPLES)
     k = min(n, MAX_RETAINED_CASES)
     arrays: dict[str, Any] = {
-        "pairs_format": np.int64(1),
+        "predict_format": np.int64(1),
         "simulation_id": np.array(str(req.get("simulationId", ""))),
         "code_md5": np.array(hashlib.md5(str(req.get("runCode", "")).encode("utf-8")).hexdigest()),  # noqa: S324
         "dataset_id": np.array(str(req.get("datasetId", ""))),
@@ -708,13 +708,13 @@ def _refits(req: dict[str, Any], proto: dict[str, Any], language: str, loaded: d
 
     splits = _refit_splits(req)
     if not splits:
-        return _base_response(message="pairs refit: the protocol declares no refitSplits")
+        return _base_response(message="predict refit: the protocol declares no refitSplits")
     if not bool(req.get("fit", True)):
-        return _base_response(message="pairs refit: fitting is off for this run")
+        return _base_response(message="predict refit: fitting is off for this run")
     scoring = _refit_scoring(req)
     missing = [n for n in splits + [h for v in scoring.values() for h in v] if n not in loaded]
     if missing:
-        return _base_response(message=f"pairs refit: the access code returned no split {missing}")
+        return _base_response(message=f"predict refit: the access code returned no split {missing}")
     refits: dict[str, Any] = {}
     for split in splits:
         part = loaded[split]
@@ -741,7 +741,7 @@ def _refits(req: dict[str, Any], proto: dict[str, Any], language: str, loaded: d
     parts = [f"{k}: val_rmse={v['valRmse']:.6g}" if isinstance(v["valRmse"], float) else f"{k}: not scored"
              for k, v in refits.items()]
     return _base_response(ran=True, shapeOk=ok, finite=ok, refits=refits, refitMetrics=comparison,
-                          message="; ".join(["pairs refit", *parts, *([note] if note else [])]))
+                          message="; ".join(["predict refit", *parts, *([note] if note else [])]))
 
 
 def _refit_comparison(req: dict[str, Any], refits: dict[str, Any]) -> tuple[dict[str, float | None], str | None]:
@@ -774,16 +774,16 @@ def _refit_comparison(req: dict[str, Any], refits: dict[str, Any]) -> tuple[dict
     return out, ("; ".join(str(n) for n in notes) or None)
 
 
-def run_pairs_eval(req: dict[str, Any]) -> dict[str, Any]:
-    """Evaluate one `pairs` request; returns a camelCase EvalResponse dict."""
+def run_predict_eval(req: dict[str, Any]) -> dict[str, Any]:
+    """Evaluate one `predict` request; returns a camelCase EvalResponse dict."""
     try:
         proto = _protocol(req)
-    except PairsDataError as exc:
-        return _base_response(message=f"pairs protocol: {exc}")
+    except PredictDataError as exc:
+        return _base_response(message=f"predict protocol: {exc}")
     language = str(req.get("language") or "python").lower()
     control = req.get("control")
     if control not in (None, "train_mean"):
-        return _base_response(message=f"pairs protocol: unknown control {control!r}")
+        return _base_response(message=f"predict protocol: unknown control {control!r}")
     want = list(req.get("splits") or ["train", "val", "test"])
     if control == "train_mean" and "train" not in want:
         want = ["train", *want]

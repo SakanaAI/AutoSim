@@ -310,9 +310,9 @@ def test_the_start_up_check_refuses_a_scratch_directory_inside_a_blocked_path(tm
     assert metric_sandbox.preflight()["ok"] is True
 
 
-PAIRS_ID = "toy_pairs_sandbox"
+PREDICT_ID = "toy_predict_sandbox"
 
-PAIRS_MODULE = textwrap.dedent('''
+PREDICT_MODULE = textwrap.dedent('''
     import numpy as np
 
     def abs_error(pred, truth, sample, profile):
@@ -320,10 +320,10 @@ PAIRS_MODULE = textwrap.dedent('''
 ''')
 
 
-def test_worker_pairs_check_equals_the_in_parent_check(tmp_path, monkeypatch):
-    app = tmp_path / "pairs_app"
+def test_worker_predict_check_equals_the_in_parent_check(tmp_path, monkeypatch):
+    app = tmp_path / "predict_app"
     (app / "access").mkdir(parents=True, exist_ok=True)
-    (app / "access" / f"{PAIRS_ID}.py").write_text(textwrap.dedent("""
+    (app / "access" / f"{PREDICT_ID}.py").write_text(textwrap.dedent("""
         import os
         import numpy as np
 
@@ -338,18 +338,18 @@ def test_worker_pairs_check_equals_the_in_parent_check(tmp_path, monkeypatch):
             return out
     """))
     spec = reg.ProblemSpec(
-        problem_id=PAIRS_ID,
-        well_dataset_name=PAIRS_ID,
-        protocol="pairs",
+        problem_id=PREDICT_ID,
+        well_dataset_name=PREDICT_ID,
+        protocol="predict",
         entry_function="predict",
         input_names=["x"],
         output_names=["y"],
-        access_file=f"access/{PAIRS_ID}.py",
+        access_file=f"access/{PREDICT_ID}.py",
         app_dir=str(app),
     )
-    monkeypatch.setitem(reg.BUILTIN, PAIRS_ID, spec)
-    d = write_problem(tmp_path / "prob", PAIRS_ID, [entry("valGoalAbsError", "abs_error")], module=PAIRS_MODULE)
-    req = {"problemDir": str(d), "accessCode": seed_kb.pairs_access(spec), "datasetId": PAIRS_ID,
+    monkeypatch.setitem(reg.BUILTIN, PREDICT_ID, spec)
+    d = write_problem(tmp_path / "prob", PREDICT_ID, [entry("valGoalAbsError", "abs_error")], module=PREDICT_MODULE)
+    req = {"problemDir": str(d), "accessCode": seed_kb.predict_access(spec), "datasetId": PREDICT_ID,
            "protocol": spec.protocol_record(), "maxCases": 6}
     parent = goal_metrics.check_request(req)
     monkeypatch.setenv(metric_sandbox.MODE_ENV, "unconfined")

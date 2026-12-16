@@ -13,7 +13,7 @@ instead:
   limit and a wall-clock timeout (60 s plus 3 s per metric call);
 - the worker runs the same framework function the parent would (``problem_metrics.evaluate``,
   ``problem_metrics.check``, ``goal_metrics.split_values``, ``goal_metrics._check_split`` or
-  ``pairs_eval.per_example_metrics``) and writes ``result.json``;
+  ``predict_eval.per_example_metrics``) and writes ``result.json``;
 - the parent reads back numbers only: values of the declared metric names (anything else is None
   with a note), notes cut to a length, a result file over 1 MB refused; it recomputes the pass flags
   of a setup check from the returned readings; then it deletes the scratch directory, so nothing
@@ -381,7 +381,7 @@ def worker_main(scratch: str) -> int:
 
     import numpy as np  # noqa: PLC0415
 
-    from . import goal_metrics, pairs_eval  # noqa: PLC0415
+    from . import goal_metrics, predict_eval  # noqa: PLC0415
     from . import problem_metrics as pm  # noqa: PLC0415
 
     with open(os.path.join(scratch, "payload.json"), encoding="utf-8") as fh:
@@ -419,8 +419,8 @@ def worker_main(scratch: str) -> int:
         for r in report.values():
             r["budgetSeconds"] = args["budget"] * max(1, len(args["samples"]))
         out = {"report": report}
-    elif op == "pairs_examples":
-        values, notes = pairs_eval.per_example_metrics(problem.computed(), functions, args["profile"],
+    elif op == "predict_examples":
+        values, notes = predict_eval.per_example_metrics(problem.computed(), functions, args["profile"],
                                                        args["preds"], args["split"], args["outputs"])
         out = {"values": values, "notes": notes}
     else:

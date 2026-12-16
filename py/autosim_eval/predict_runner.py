@@ -1,12 +1,12 @@
-"""Untrusted child of a `pairs` evaluation: runs the candidate's entry function on input arrays.
+"""Untrusted child of a `predict` evaluation: runs the candidate's entry function on input arrays.
 
-Invoked as ``python -m autosim_eval pairs-run <scratch>`` by ``pairs_eval.py``, inside the same
+Invoked as ``python -m autosim_eval predict-run <scratch>`` by ``predict_eval.py``, inside the same
 bubblewrap namespace as the rollout child (``simulation_runner.py``). The scratch directory holds:
 
-  * ``pairs_request.npz`` and ``pairs_request.json``: the INPUT arrays of every split, stacked
+  * ``predict_request.npz`` and ``predict_request.json``: the INPUT arrays of every split, stacked
     ``[n, *shape]`` per input name, and the declared entry function, input and output names and the
     expected per-example shape of each output. No targets.
-  * ``pairs_train.npz`` (only when fitting is enabled): the train split's inputs AND targets, for the
+  * ``predict_train.npz`` (only when fitting is enabled): the train split's inputs AND targets, for the
     candidate's optional ``fit(train)``.
   * ``run_code.py`` or ``run_code.jl``: the candidate.
 
@@ -19,7 +19,7 @@ Candidate contract (documented in docs/applications.md):
     called once before the entry function, as under the rollout protocol.
   * Optional ``parameters()``, called after scoring.
 
-The child checks the output shapes and finiteness and writes ``pairs_response.npz`` and
+The child checks the output shapes and finiteness and writes ``predict_response.npz`` and
 ``status.json``; the trusted parent scores against the targets it kept.
 """
 
@@ -34,15 +34,15 @@ import numpy as np
 from . import fit_parameters, fit_witness
 from .simulation_runner import _clip_findings, _exec, _install_caps, _write_status
 
-REQUEST_NPZ = "pairs_request.npz"
-REQUEST_JSON = "pairs_request.json"
-TRAIN_NPZ = "pairs_train.npz"
-RESPONSE_NPZ = "pairs_response.npz"
+REQUEST_NPZ = "predict_request.npz"
+REQUEST_JSON = "predict_request.json"
+TRAIN_NPZ = "predict_train.npz"
+RESPONSE_NPZ = "predict_response.npz"
 
 # Julia side of the marshalling: build Julia dictionaries of Float64 arrays from numpy arrays, and read
 # a candidate's output back (an array, or an AbstractDict / NamedTuple of arrays keyed by name).
 _JULIA_HELPERS = r"""
-module __AutosimPairs
+module __AutosimPredict
 asarray(x) = Array{Float64}(x)
 newdict() = Dict{String,Any}()
 isnamed(x) = x isa AbstractDict || x isa NamedTuple
@@ -99,7 +99,7 @@ class _Julia:
 
         self.jl = jl
         jl.seval(_JULIA_HELPERS)
-        self.h = jl.seval("__AutosimPairs")
+        self.h = jl.seval("__AutosimPredict")
         jl.include(os.path.join(scratch, "run_code.jl"))
         self.ns = {name: getattr(jl, name, None) for name in ("fit", "parameters")}
 

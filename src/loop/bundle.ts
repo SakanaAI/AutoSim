@@ -35,8 +35,8 @@ import type { RunAgents } from "../agents/resolve.js";
 import type { DefaultMetric } from "../config/defaultMetric.js";
 
 import { explorationMetrics } from "../analysis/exploration/record.js";
-import { pairsProtocol, protocolKind } from "../protocol/problemProtocol.js";
-import { PAIRS_SWITCHED_OFF } from "./pairsProtocol.js";
+import { predictProtocol, protocolKind } from "../protocol/problemProtocol.js";
+import { PREDICT_SWITCHED_OFF } from "./predictProtocol.js";
 import { explorationMeasuresAtRunEnd, explorationMeasuresMarkdown } from "../explore/runEnd.js";
 import { runGitFields } from "./codeProvenance.js";
 import { versionLabel } from "../util/versionIds.js";
@@ -349,10 +349,10 @@ export class RunBundle {
           accessCodeHash: d ? sha256(d.accessCode) : null,
           staticFieldNames: d?.staticFieldNames ?? [],
           // The evaluation protocol of the dataset (`rollout` when its record declares none), and
-          // the pairs declaration (entry function, input and output names) when it has one.
+          // the predict declaration (entry function, input and output names) when it has one.
           protocol: protocolKind(d?.protocol),
-          ...(pairsProtocol(d?.protocol)
-            ? { pairs: pairsProtocol(d?.protocol), switchedOff: PAIRS_SWITCHED_OFF.map((s) => ({ ...s })) }
+          ...(predictProtocol(d?.protocol)
+            ? { predict: predictProtocol(d?.protocol), switchedOff: PREDICT_SWITCHED_OFF.map((s) => ({ ...s })) }
             : {}),
         };
       });

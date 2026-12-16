@@ -1,4 +1,4 @@
-// The `pairs` protocol through the control plane: schema, KB round trip, eval requests, admission,
+// The `predict` protocol through the control plane: schema, KB round trip, eval requests, admission,
 // prompts and run records. The loop tests use the real Python evaluator on a hermetic temporary
 // application (`driven_oscillator_response`, Python candidates; Julia needs bubblewrap).
 
@@ -22,16 +22,16 @@ import type { AnalysisContext, AnalysisMethod, AnalysisResult } from "../analysi
 import { buildAgentPromptDetailed } from "../analysis/prompt.js";
 import { buildSelectionPrompt } from "../analysis/selectionPrompt.js";
 import { buildSummaryPrompt } from "../analysis/summaryPrompt.js";
-import { refitTableLines } from "../analysis/pairsContract.js";
+import { refitTableLines } from "../analysis/predictContract.js";
 import { extractRollout } from "../analysis/extract.js";
 import { evaluateMc } from "../selection/criterion.js";
 import { runDiscovery } from "./discovery.js";
-import { protocolIterationOverrides } from "./pairsProtocol.js";
+import { protocolIterationOverrides } from "./predictProtocol.js";
 
 const REPO = process.cwd();
 const PY = process.env.AUTOSIM_EVAL_PYTHON ?? (existsSync(resolve(REPO, ".venv/bin/python")) ? resolve(REPO, ".venv/bin/python") : "python3");
 const ID = "driven_oscillator_response";
-const PAIRS = { kind: "pairs", entry: "predict", inputs: ["x"], outputs: ["y"] } as const;
+const PREDICT = { kind: "predict", entry: "predict", inputs: ["x"], outputs: ["y"] } as const;
 
 const EXACT = `
 import numpy as np
@@ -54,18 +54,18 @@ def predict(x):
     return y
 `;
 
-function createHermeticPairsApp(root: string): string {
+function createHermeticPredictApp(root: string): string {
   const app = join(root, "autosim");
   mkdirSync(join(app, "access"), { recursive: true });
   mkdirSync(join(app, "descriptions"), { recursive: true });
   mkdirSync(join(app, "metrics"), { recursive: true });
   writeFileSync(join(app, "__init__.py"), [
-    'NAME = "pairs-example"',
+    'NAME = "predict-example"',
     "def problems(registry):",
     "    yield registry.ProblemSpec(",
     `        problem_id=${JSON.stringify(ID)},`,
     `        well_dataset_name=${JSON.stringify(ID)},`,
-    '        protocol="pairs",',
+    '        protocol="predict",',
     '        entry_function="predict",',
     '        input_names=["x"],',
     '        output_names=["y"],',
@@ -133,20 +133,20 @@ function generateSeed(appDir: string): SeedFile | null {
 const available = spawnSync(PY, ["-c", "import numpy"], { cwd: resolve(REPO, "py") }).status === 0;
 
 describe("problem protocol schema", () => {
-  it("parses rollout and pairs and refuses an unknown kind or a reserved entry name", () => {
+  it("parses rollout and predict and refuses an unknown kind or a reserved entry name", () => {
     expect(ProblemProtocol.parse({ kind: "rollout" }).kind).toBe("rollout");
-    expect(ProblemProtocol.parse({ kind: "pairs", inputs: ["x"], outputs: ["y"] })).toEqual({ ...PAIRS });
+    expect(ProblemProtocol.parse({ kind: "predict", inputs: ["x"], outputs: ["y"] })).toEqual({ ...PREDICT });
     expect(() => ProblemProtocol.parse({ kind: "graph" })).toThrow();
-    expect(() => ProblemProtocol.parse({ kind: "pairs", entry: "rollout", inputs: ["x"], outputs: ["y"] })).toThrow();
-    expect(() => ProblemProtocol.parse({ kind: "pairs", inputs: [], outputs: ["y"] })).toThrow();
+    expect(() => ProblemProtocol.parse({ kind: "predict", entry: "rollout", inputs: ["x"], outputs: ["y"] })).toThrow();
+    expect(() => ProblemProtocol.parse({ kind: "predict", inputs: [], outputs: ["y"] })).toThrow();
     expect(protocolKind(null)).toBe("rollout");
   });
 
   it("round-trips through the KB; a dataset without a protocol reads as rollout", () => {
     const kb = new KB(":memory:");
-    kb.addDataset({ id: "p", accessCode: "", protocol: PAIRS });
+    kb.addDataset({ id: "p", accessCode: "", protocol: PREDICT });
     kb.addDataset({ id: "r", accessCode: "" });
-    expect(kb.getDataset("p")?.protocol).toEqual(PAIRS);
+    expect(kb.getDataset("p")?.protocol).toEqual(PREDICT);
     expect(kb.getDataset("r")?.protocol).toBeNull();
     kb.close();
   });
@@ -154,18 +154,18 @@ describe("problem protocol schema", () => {
   it("adds the dataset protocol to eval requests and leaves rollout requests unchanged", async () => {
     const seen: EvalRequest[] = [];
     const inner: EvalClient = { evaluate: async (req) => { seen.push(req); return { ran: false } as never; } };
-    const kb = { getDataset: (id: string) => (id === "p" ? { protocol: PAIRS } : { protocol: null }) };
+    const kb = { getDataset: (id: string) => (id === "p" ? { protocol: PREDICT } : { protocol: null }) };
     const client = withProblemProtocol(inner, kb);
     expect(withProblemProtocol(client, kb)).toBe(client);
     await client.evaluate({ datasetId: "p" } as EvalRequest);
     await client.evaluate({ datasetId: "r" } as EvalRequest);
-    expect(seen[0]!.protocol).toEqual(PAIRS);
+    expect(seen[0]!.protocol).toEqual(PREDICT);
     expect("protocol" in seen[1]!).toBe(false);
   });
 
-  it("switches off the trajectory features for a pairs dataset only", () => {
+  it("switches off the trajectory features for a predict dataset only", () => {
     expect(protocolIterationOverrides({ protocol: null })).toEqual({});
-    const off = protocolIterationOverrides({ protocol: PAIRS });
+    const off = protocolIterationOverrides({ protocol: PREDICT });
     expect(off).not.toHaveProperty("workbenchMode");
     expect(off).not.toHaveProperty("rolloutDir");
     expect(off).toMatchObject({
@@ -179,11 +179,11 @@ describe("problem protocol schema", () => {
   });
 });
 
-describe("pairs prompt and extraction", () => {
+describe("predict prompt and extraction", () => {
   const ctx = (language: string): AnalysisContext => ({
     datasetId: ID, description: "d", agent: "a", bestSimulation: null, relatedSimulations: [],
     crossDatasetSimulations: [], deadEnds: [], iteration: 0, language,
-    pairs: { ...PAIRS },
+    predict: { ...PREDICT },
   });
   for (const language of ["python", "julia"]) {
     it(`${language}: states the entry function and no rollout wording`, () => {
@@ -200,7 +200,7 @@ describe("pairs prompt and extraction", () => {
       metrics: { trainRmse: 0.02, valRmse: 0.03, "refit::train_p1::param::a": 0.996, "refit::train_p2::param::a": 1.505,
         "refit::train_p1::valRmse": 0.026, "refit::train_p2::valRmse": 0.485, valRefitGainScaleChange: 0.509 },
     } as never;
-    const base = { ...ctx("python"), pairs: { ...PAIRS, refitSplits: ["train_p1", "train_p2"] }, bestSimulation: parent,
+    const base = { ...ctx("python"), predict: { ...PREDICT, refitSplits: ["train_p1", "train_p2"] }, bestSimulation: parent,
       calibrations: [{ id: "c1", code: "def fit(train):\n    pass\n", notes: "", fromSimulationId: `${ID}-s001` }] } as never;
     const p = buildAgentPromptDetailed(base, { kbTools: true }).text;
     expect(p).toContain("| a | 0.996 | 1.505 |");
@@ -209,7 +209,7 @@ describe("pairs prompt and extraction", () => {
     expect(p).not.toMatch(/rollout|n_steps|initial_window|\bdt\b|time loop|ODE integrator/i);
   });
 
-  it("selection and summary prompts of a pairs problem", () => {
+  it("selection and summary prompts of a predict problem", () => {
     const sel = buildSelectionPrompt({
       datasetId: ID, description: "d", journal: null, tree: [], deadEnds: [], discovered: [],
       metricBests: [], analyses: [], language: "python", iteration: 1,
@@ -227,11 +227,11 @@ describe("pairs prompt and extraction", () => {
 
   it("states unscored extra outputs in the contract", () => {
     for (const language of ["python", "julia"]) {
-      const p = buildAgentPromptDetailed({ ...ctx(language), pairs: { ...PAIRS, extraOutputs: { y_sd: "y" } } }, {}).text;
+      const p = buildAgentPromptDetailed({ ...ctx(language), predict: { ...PREDICT, extraOutputs: { y_sd: "y" } } }, {}).text;
       expect(p).toContain("for `y` and `y_sd`");
       expect(p).toContain("Also return `y_sd` (the per-example shape of `y`)");
     }
-    expect(() => ProblemProtocol.parse({ kind: "pairs", inputs: ["x"], outputs: ["y"], extraOutputs: { "y sd": "y" } })).toThrow();
+    expect(() => ProblemProtocol.parse({ kind: "predict", inputs: ["x"], outputs: ["y"], extraOutputs: { "y sd": "y" } })).toThrow();
   });
 
   it("extracts a candidate by its declared entry function", () => {
@@ -256,14 +256,14 @@ class ScriptedAnalysis implements AnalysisMethod {
   }
 }
 
-describe.skipIf(!available)("pairs protocol through the loop (real evaluator)", () => {
+describe.skipIf(!available)("predict protocol through the loop (real evaluator)", () => {
   let appRoot: string;
   let appDir: string;
   let previous: string | undefined;
   beforeAll(() => {
     previous = process.env.AUTOSIM_APP_DIR;
-    appRoot = mkdtempSync(join(tmpdir(), "autosim-pairs-app-"));
-    appDir = createHermeticPairsApp(appRoot);
+    appRoot = mkdtempSync(join(tmpdir(), "autosim-predict-app-"));
+    appDir = createHermeticPredictApp(appRoot);
     process.env.AUTOSIM_APP_DIR = appDir;
   });
   afterAll(() => {
@@ -275,28 +275,28 @@ describe.skipIf(!available)("pairs protocol through the loop (real evaluator)", 
     const seed = generateSeed(appDir);
     expect(seed).not.toBeNull();
     const ds = seed!.datasets.find((d) => d.id === ID)!;
-    expect(ds.protocol).toEqual(PAIRS);
+    expect(ds.protocol).toEqual(PREDICT);
     expect(seed!.datasets.filter((d) => d.protocol).map((d) => d.id)).toEqual([ID]);
 
     const kb = new KB(":memory:");
     seedInto(kb, seed!, { only: new Set([ID]) });
-    expect(kb.getDataset(ID)?.protocol).toEqual(PAIRS);
+    expect(kb.getDataset(ID)?.protocol).toEqual(PREDICT);
     const requests: EvalRequest[] = [];
     const real = new SubprocessEvalClient({ python: PY });
     const evalClient: EvalClient = { evaluate: (req) => { requests.push(req); return real.evaluate(req); } };
     const method = new ScriptedAnalysis([EXACT, WRONG_SHAPE, NON_FINITE]);
     const spec = RunSpec.parse({
-      id: "pairs-loop", datasets: [{ id: ID }], agent: "scripted", iterations: 3, modelLang: "python",
+      id: "predict-loop", datasets: [{ id: ID }], agent: "scripted", iterations: 3, modelLang: "python",
     });
     const result = await runDiscovery({ kb, evalClient, method }, spec, {});
 
     expect(result.iterations.map((i) => i.tier)).toEqual(["error", "none", "execution"]);
     expect(result.iterations.map((i) => i.admitted)).toEqual([true, false, true]);
     // Every request carried the protocol; the first is the train-mean startup control.
-    expect(requests.every((r) => r.protocol?.kind === "pairs")).toBe(true);
+    expect(requests.every((r) => r.protocol?.kind === "predict")).toBe(true);
     expect(requests[0]!.control).toBe("train_mean");
-    // The agent context carries the pairs declaration.
-    expect(method.contexts.every((c) => c.pairs?.entry === "predict")).toBe(true);
+    // The agent context carries the predict declaration.
+    expect(method.contexts.every((c) => c.predict?.entry === "predict")).toBe(true);
     const best = kb.bestSimulation(ID)!;
     expect(best.metrics?.valGainRelError).toBeGreaterThan(0);
     expect(best.metrics?.valRmse).toBeLessThan(0.1);
@@ -315,7 +315,7 @@ describe.skipIf(!available)("pairs protocol through the loop (real evaluator)", 
     ].join("\n");
     const kb = new KB(":memory:");
     kb.addDataset({ id: ID, accessCode: periods, description: "d", fieldNames: ["y"],
-      protocol: { ...PAIRS, refitSplits: ["train_p1", "train_p2"], refitScoring: { train_p1: ["val_p2"] } } });
+      protocol: { ...PREDICT, refitSplits: ["train_p1", "train_p2"], refitScoring: { train_p1: ["val_p2"] } } });
     const traces: unknown[] = [];
     const fitted = `
 import numpy as np
@@ -333,13 +333,13 @@ def predict(x):
     y[:, 0] *= _p["a"]
     return y
 `;
-    const spec = RunSpec.parse({ id: "pairs-refit", datasets: [{ id: ID }], agent: "scripted", iterations: 1, modelLang: "python" });
+    const spec = RunSpec.parse({ id: "predict-refit", datasets: [{ id: ID }], agent: "scripted", iterations: 1, modelLang: "python" });
     await runDiscovery({ kb, evalClient: new SubprocessEvalClient({ python: PY }), method: new ScriptedAnalysis([fitted]) },
       spec, { onTrace: (e) => traces.push(e) });
     const sim = kb.bestSimulation(ID)!;
     expect(sim.metrics?.["refit::train_p1::valRmse"]).toBeLessThan(sim.metrics?.["refit::train_p2::valRmse"] ?? 0);
     expect(sim.metrics?.["refit::train_p1::valGainRelError"]).toBeGreaterThan(0);
-    // The held-out test pass fits the program on train as admitted (no horizon to pin under pairs).
+    // The held-out test pass fits the program on train as admitted (no horizon to pin under predict).
     expect(sim.metrics?.terminalFitSkipped).toBeUndefined();
     expect(sim.metrics?.testRmse).toBeLessThan(0.1);
     const ev = (traces[0] as { eval: { refits?: Record<string, { parameters: { a: number } }> } }).eval;
@@ -363,7 +363,7 @@ def predict(x):
       protocol: ds.protocol,
     });
     const [good, shape, nonFinite] = await Promise.all([ev(EXACT), ev(WRONG_SHAPE), ev(NON_FINITE)]);
-    expect(good.protocol).toBe("pairs");
+    expect(good.protocol).toBe("predict");
     expect(good.notApplicable).toContain("amplitude band");
     expect(evaluateMc(good)).toEqual({ admit: true, tier: "error" });
     expect(evaluateMc(shape)).toEqual({ admit: false, tier: "none" });
@@ -371,11 +371,11 @@ def predict(x):
   }, 120_000);
 });
 
-describe.skipIf(process.platform === "win32")("agent adapter on a pairs problem (fake agent)", () => {
+describe.skipIf(process.platform === "win32")("agent adapter on a predict problem (fake agent)", () => {
   let binDir: string;
   beforeAll(() => {
-    binDir = mkdtempSync(join(tmpdir(), "autosim-pairs-fakebin-"));
-    const agent = join(binDir, "pairs-agent");
+    binDir = mkdtempSync(join(tmpdir(), "autosim-predict-fakebin-"));
+    const agent = join(binDir, "predict-agent");
     writeFileSync(agent, [
       "#!/bin/sh",
       "id=$(grep -oE 'Automatic observation id\\(s\\): [A-Za-z0-9_-]+' | head -1 | awk '{print $4}')",
@@ -393,7 +393,7 @@ describe.skipIf(process.platform === "win32")("agent adapter on a pairs problem 
   });
   afterAll(() => rmSync(binDir, { recursive: true, force: true }));
 
-  it("uses the pairs profile as the automatic observation, writes no skill tree, sets entry env, extracts the entry", async () => {
+  it("uses the predict profile as the automatic observation, writes no skill tree, sets entry env, extracts the entry", async () => {
     const bundle = renderAgentSkill({
       language: "python", staticFields: false, observe: true, mc: "execution",
       pythonLibs: ["numpy"],
@@ -406,16 +406,16 @@ describe.skipIf(process.platform === "win32")("agent adapter on a pairs problem 
         profileRequests += 1;
         return {
           protocol: "autosim.observation/v1", status: "complete", datasetId: ID, toolName: "profile",
-          toolVersion: "pairs-observation/1", scope: "train", parameters: {},
+          toolVersion: "predict-observation/1", scope: "train", parameters: {},
           measurements: { examples: 256, inputs: { x: { shape: [2] } }, targets: { y: { shape: [2] } } },
-          summary: "256 training examples", applicability: { status: "valid", reason: "pairs" },
-          artifactRefs: [], provenance: { protocol: "pairs" },
+          summary: "256 training examples", applicability: { status: "valid", reason: "predict" },
+          artifactRefs: [], provenance: { protocol: "predict" },
         };
       },
     });
     const r = await analysis.run({
-      datasetId: ID, description: "d", agent: "pairs-agent", bestSimulation: null, relatedSimulations: [],
-      deadEnds: [], iteration: 0, language: "python", pairs: { ...PAIRS },
+      datasetId: ID, description: "d", agent: "predict-agent", bestSimulation: null, relatedSimulations: [],
+      deadEnds: [], iteration: 0, language: "python", predict: { ...PREDICT },
     });
     expect(profileRequests).toBe(1);
     expect(r.candidate.runCode).toContain("def predict");

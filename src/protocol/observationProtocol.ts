@@ -63,8 +63,8 @@ export const ObservationRequest = z.object({
   reduction: OperatorReduction.optional(),
   nonlinearity: NonlinearitySpec.optional(),
   reactionBasis: ReactionBasisSpec.optional(),
-  /** A `pairs` problem: its protocol record selects the pairs tools (`profile`, `binned`, `residual`,
-   *  `py/autosim_eval/pairs_observe.py`). Absent for a rollout dataset. */
+  /** A `predict` problem: its protocol record selects the predict tools (`profile`, `binned`, `residual`,
+   *  `py/autosim_eval/predict_observe.py`). Absent for a rollout dataset. */
   protocol: ProblemProtocol.nullable().optional(),
   /** `binned` and `residual`: the input array, its flat component and the number of quantile bins. */
   input: z.string().optional(),

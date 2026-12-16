@@ -1,6 +1,6 @@
-# Driven oscillator: a pairs starter application
+# Driven oscillator: a predict starter application
 
-A minimal `pairs` application directory for AutoSim ([applications guide](https://github.com/SakanaAI/AutoSim/blob/main/docs/applications.md)). Each example maps dimensionless driving parameters (`omega_ratio`, `damping_ratio`) directly to steady-state oscillator response (`gain`, `phase_rad`) through `fit(train)` and `predict(driving_params)` without an autoregressive rollout. It needs only the core Python environment from `autosim setup`.
+A minimal `predict` application directory for AutoSim ([applications guide](https://github.com/SakanaAI/AutoSim/blob/main/docs/applications.md)). Each example maps dimensionless driving parameters (`omega_ratio`, `damping_ratio`) directly to steady-state oscillator response (`gain`, `phase_rad`) through `fit(train)` and `predict(driving_params)` without an autoregressive rollout. It needs only the core Python environment from `autosim setup`.
 
 ## Quick run
 
@@ -32,7 +32,7 @@ Set `DRIVEN_OSCILLATOR_DATA_ROOT` to store staged data in a different directory,
 
 | Path | Role |
 |---|---|
-| `autosim/__init__.py` | `NAME` and `problems(registry)` registering `driven_oscillator` (`protocol="pairs"`) |
+| `autosim/__init__.py` | `NAME` and `problems(registry)` registering `driven_oscillator` (`protocol="predict"`) |
 | `autosim/access/driven_oscillator.py` | Split loader reading the staged `.npz` file |
 | `autosim/descriptions/driven_oscillator.md` | Dataset description shown to the agent |
 | `autosim/metrics/driven_oscillator.json`, `driven_oscillator.py` | Problem metrics (`autosim-metrics/1`) and per-example metric functions |

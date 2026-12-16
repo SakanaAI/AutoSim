@@ -29,7 +29,7 @@ Assembled by `buildAgentPromptDetailed` (`src/analysis/prompt.ts`) from context 
 | 8 | `## What a faithful simulator of this data must contain (rubric)` | Required components and known shortcuts | Seed rubric | dataset has a rubric | fixed |
 | 9 | `## Reference implementation(s)` | Reference solver source to adapt | Seed references | dataset has references | fixed |
 | 10 | `## Reference files in your working directory (optional reading)` | Pointer to `autosim/` skill tree | | always | fixed |
-| 11 | `## rollout contract` | Signature, time semantics, `fit(train)` hook (for `pairs` problems, replaced by paired-example `fit` / `predict` contract and library menu) | `src/analysis/promptCommon.ts`, `src/analysis/pairsContract.ts`, `languages/*.ts` | always | fixed |
+| 11 | `## rollout contract` | Signature, time semantics, `fit(train)` hook (for `predict` problems, replaced by paired-example `fit` / `predict` contract and library menu) | `src/analysis/promptCommon.ts`, `src/analysis/predictContract.ts`, `languages/*.ts` | always | fixed |
 | 12 | `## Solver choice` | Solver guidance (available libraries in `environment.md`) | `prompt.ts` | always | fixed |
 | 13 | `## Knowledge base tools` | Permitted `autosim` shim commands | `prompt.ts` | always | fixed |
 | 14 | `## Observation workbench` | Train-only profile JSON, observe commands (omitted under agent sandbox), durable observations, `proposal.json` contract | `observe profile`; KB `observations` (last 12) | always | capped at 12 observations |
@@ -69,7 +69,7 @@ Built by `buildSelectionPrompt` (`src/analysis/selectionPrompt.ts`).
 | 8 | `## Every simulation built for this problem so far` | One line per version (parents, tags, failure mode, metrics) | KB simulations | always | 1 line per version |
 | 9 | ``### Read before you choose — the `autosim` tools are available to you now`` | Shim commands | | always | fixed |
 | 10 | `## Measurements, as reference points` | Per-metric bests and trivial controls | KB, run start | when any | 1 line per metric |
-| 11 | `## Fits on the declared training subsets` | Fitted parameters and validation/held-out RMSE per declared training subset | `src/analysis/refitSelection.ts`, `src/analysis/pairsContract.ts` | `pairs` dataset with `refitSplits` | up to 4 versions |
+| 11 | `## Fits on the declared training subsets` | Fitted parameters and validation/held-out RMSE per declared training subset | `src/analysis/refitSelection.ts`, `src/analysis/predictContract.ts` | `predict` dataset with `refitSplits` | up to 4 versions |
 | 12 | `## What to produce` | Required reply sections | | always | fixed |
 
 ## Evaluation write-up call

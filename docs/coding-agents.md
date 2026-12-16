@@ -45,7 +45,7 @@ The short form `agent: claude:claude-opus-5-5@high` is equivalent. Model names m
 
 | Task | Examples | Model and effort |
 |---|---|---|
-| Paired regression (`pairs`) | Steady-state transfer functions, constitutive laws, tabular or spatial PDE surrogates | a fast model at effort `low` or `medium` (or a stronger model when complex fitting is needed) |
+| Paired regression (`predict`) | Steady-state transfer functions, constitutive laws, tabular or spatial PDE surrogates | a fast model at effort `low` or `medium` (or a stronger model when complex fitting is needed) |
 | Small systems | 0D time series, ODEs, rigid-body or robot dynamics with a few fields | a fast model at effort `low` or `medium` (for example `claude:sonnet@medium`) |
 | Fields on grids | PDEs on 1D to 3D grids, several coupled fields, sub-stepped solvers | the strongest model of your agent at effort `high` or `xhigh` (for example `claude:claude-opus-5-5@high`) |
 

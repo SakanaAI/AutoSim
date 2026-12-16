@@ -67,7 +67,7 @@ interface Mark {
 interface KbRead {
   /** Dataset ids of the `datasets` table (a run that never admitted anything still lists them). */
   datasetIds: string[];
-  /** Entry function of each `pairs` dataset (others use `rollout`). */
+  /** Entry function of each `predict` dataset (others use `rollout`). */
   entries: Map<string, string[]>;
   /** Enabled goal metrics per dataset (KB meta `autosim.goal.<datasetId>`). */
   goals: Map<string, Array<{ name: string; direction: "lower" | "higher" | "none" }>>;
@@ -115,7 +115,7 @@ function readKb(path: string): KbRead {
       for (const r of rows) {
         datasetIds.push(String(r.id));
         const protocol = parseJson(r.protocol) as { kind?: unknown; entry?: unknown } | null;
-        if (protocol?.kind === "pairs") entries.set(String(r.id), [typeof protocol.entry === "string" ? protocol.entry : "predict"]);
+        if (protocol?.kind === "predict") entries.set(String(r.id), [typeof protocol.entry === "string" ? protocol.entry : "predict"]);
       }
     }
     const goals = new Map<string, Array<{ name: string; direction: "lower" | "higher" | "none" }>>();

@@ -141,7 +141,7 @@ describe("autosim evaluate (read-only evaluation of one program)", () => {
     expect(requests).toEqual([{ splits: ["val", "train"], fit: true }, { splits: ["val"], fit: false }]);
   });
 
-  it.skipIf(!process.env.AUTOSIM_EVAL_PYTHON)("--refit runs the refits of a pairs problem with refit splits", async () => {
+  it.skipIf(!process.env.AUTOSIM_EVAL_PYTHON)("--refit runs the refits of a predict problem with refit splits", async () => {
     const root = tmp();
     const py = process.env.AUTOSIM_EVAL_PYTHON!;
     const data = join(root, "data.npz");
@@ -154,7 +154,7 @@ describe("autosim evaluate (read-only evaluation of one program)", () => {
     ].join("\n"), data]);
     const draft = join(root, "draft.json");
     writeFileSync(draft, JSON.stringify({
-      schema: "autosim-problem/1", id: "refit_toy", protocol: "pairs",
+      schema: "autosim-problem/1", id: "refit_toy", protocol: "predict",
       inputs: { forcing: {} }, targets: { response: {} },
       split: { rule: "block", key: "year", fractions: { val: 0.2, test: 0.2 } },
       subsets: { train_p1: { from: "train", key: "year", max: 1985 }, train_p2: { from: "train", key: "year", min: 1986 } },
@@ -202,7 +202,7 @@ describe("autosim evaluate (read-only evaluation of one program)", () => {
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
     const db = new DatabaseSync(kb);
     db.prepare("UPDATE datasets SET protocol = ? WHERE id = 'd1'")
-      .run(JSON.stringify({ kind: "pairs", entry: "predict", inputs: ["x"], outputs: ["y"] }));
+      .run(JSON.stringify({ kind: "predict", entry: "predict", inputs: ["x"], outputs: ["y"] }));
     db.close();
     const requests: Array<Record<string, unknown>> = [];
     const real = StubEvalClient.prototype.evaluate;
@@ -213,7 +213,7 @@ describe("autosim evaluate (read-only evaluation of one program)", () => {
     const program = join(root, "simulation.py");
     writeFileSync(program, "def fit(train):\n    return 'ok'\n\ndef predict(x):\n    return x\n");
     await evaluateCommand({ program, kb, eval: "stub" });
-    expect(requests[0]).toMatchObject({ protocol: { kind: "pairs", entry: "predict" } });
+    expect(requests[0]).toMatchObject({ protocol: { kind: "predict", entry: "predict" } });
   });
 
   it("reads a run's KB through its run.json, with the run's objective", async () => {

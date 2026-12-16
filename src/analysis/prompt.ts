@@ -28,8 +28,8 @@ import {
 import type { BuiltAgentPrompt, PromptOptions } from "./promptCommon.js";
 import { forecastSkillLines } from "./forecastSkill.js";
 import {
-  pairsCalibrationTools, pairsContractLines, pairsHeaderLines, pairsLibraryLines, refitTableLines,
-} from "./pairsContract.js";
+  predictCalibrationTools, predictContractLines, predictHeaderLines, predictLibraryLines, refitTableLines,
+} from "./predictContract.js";
 import { goalMetricLines, goalSectionLines } from "../goal/prompt.js";
 import { compareVersionIds } from "../util/versionIds.js";
 
@@ -41,8 +41,8 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   const lines: string[] = [];
   let providerPrefixLineCount = 0;
   const language = languageProfile(ctx.language);
-  const pairs = ctx.pairs ?? null;
-  const entryName = pairs?.entry ?? "rollout";
+  const predict = ctx.predict ?? null;
+  const entryName = predict?.entry ?? "rollout";
   const fitOn = true;
   const hasStaticContext = ctx.staticFieldsEnabled === true && (ctx.staticFieldNames?.length ?? 0) > 0;
   const spatialRank = profileSpatialRank(opts.observationProfile);
@@ -57,7 +57,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   lines.push(`# Task: build a simulation for the dataset "${ctx.datasetId}"`);
   lines.push("");
   // The language notes go FIRST so they override the shared, Python-shaped sections below.
-  for (const l of (pairs ? pairsHeaderLines(pairs, ctx.language, opts.juliaLibs) : language.headerLines(langParams))) lines.push(l);
+  for (const l of (predict ? predictHeaderLines(predict, ctx.language, opts.juliaLibs) : language.headerLines(langParams))) lines.push(l);
   // Conservative provider-cache boundary. Everything below can vary between iterations directly
   // (vision, parent/tree/history) or indirectly through stepMode gates embedded in otherwise stable
   // contract/tool sections. Keeping those bytes out prevents a misleading prefix hash across
@@ -166,7 +166,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   // agent that over-explores is the failure the emission directives exist to fix, and a skill that
   // read as a prerequisite checklist would attack that fix directly. Everything needed to emit a
   // scoreable candidate (signature, return shape, output file, language) stays in these bytes.
-  if (!pairs) {
+  if (!predict) {
     lines.push("## Reference files in your working directory (optional reading)");
     lines.push(
       "`AGENTS.md` (already in your context) plus `autosim/SKILL.md` and `autosim/references/` hold " +
@@ -185,14 +185,14 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     lines.push("");
   }
 
-  if (pairs) {
-    for (const l of pairsContractLines(pairs, ctx.language, fitOn)) lines.push(l);
+  if (predict) {
+    for (const l of predictContractLines(predict, ctx.language, fitOn)) lines.push(l);
     lines.push("");
-    for (const l of pairsLibraryLines(ctx.language)) lines.push(l);
+    for (const l of predictLibraryLines(ctx.language)) lines.push(l);
     lines.push("");
     for (const l of language.inventoryLines(langParams)) lines.push(l);
     lines.push("");
-    lines.push(pairsCalibrationTools(ctx.language, fitOn));
+    lines.push(predictCalibrationTools(ctx.language, fitOn));
     lines.push("");
   } else {
     lines.push("## rollout contract");
@@ -277,11 +277,11 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     // below, and the text says so.
     lines.push(opts.agentObserve === false
       ? "The observation evidence for this dataset is below: a trusted profile of permitted training " +
-        `data, as compact JSON. It exposes no raw val/test/OOD ${pairs ? "examples." : "trajectories."}` +
+        `data, as compact JSON. It exposes no raw val/test/OOD ${predict ? "examples." : "trajectories."}` +
         " The data directories are hidden from your shell in this run, so there is no `autosim observe` command to rerun it."
       : "Use the trusted `autosim observe` tools for the current dataset before choosing a model. " +
         "They inspect permitted training data and return compact JSON; they do not expose raw val/test/OOD " +
-        (pairs ? "examples." : "trajectories."),
+        (predict ? "examples." : "trajectories."),
     );
     const automaticIds = opts.automaticObservationIds ?? [];
     const profile = opts.observationProfile ?? {
@@ -325,7 +325,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
       lines.push(JSON.stringify(ctx.observations!.map(observationRecord)));
       lines.push("```");
     }
-    if (pairs) {
+    if (predict) {
       if (opts.agentObserve !== false) {
         lines.push("Observation tools: `autosim observe profile`, `autosim observe binned --input <name> [--component <i>] [--bins <n>]`, `autosim observe residual --simulation <id> [--input <name>] [--component <i>]`.");
       }
@@ -425,7 +425,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     if (m.trainRmse !== undefined) parts.push(`feedback(train)=${m.trainRmse}`);
     if (m.valRmse !== undefined) parts.push(`val(selection)=${m.valRmse}`);
     if (parts.length) {
-      lines.push(`${pairs ? "RMSE over the outputs" : "rollout RMSE"} — ${parts.join(", ")}`);
+      lines.push(`${predict ? "RMSE over the outputs" : "rollout RMSE"} — ${parts.join(", ")}`);
     }
     // The SAME val RMSE decomposed over the scored channels, keyed by field name: the pooled scalar
     // cannot distinguish a uniformly-mediocre candidate from one that is excellent on the structured
@@ -451,9 +451,9 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     // Application metrics, validation only. Zero lines on every other dataset.
     for (const l of forecastSkillLines(m)) lines.push(l);
     for (const l of goalMetricLines(ctx.goal, m)) lines.push(l);
-    // A `pairs` problem with refit splits: the parent's fitted parameters per declared subset.
-    if (pairs?.refitSplits?.length) {
-      for (const l of refitTableLines(ctx.bestSimulation, pairs.refitSplits,
+    // A `predict` problem with refit splits: the parent's fitted parameters per declared subset.
+    if (predict?.refitSplits?.length) {
+      for (const l of refitTableLines(ctx.bestSimulation, predict.refitSplits,
         "Fits of this program on the declared training subsets (`fit` once per subset, `parameters()`):")) lines.push(l);
     }
     for (const l of depthLines(m)) lines.push(l);
@@ -501,7 +501,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     lines.push("");
   }
 
-  if (!pairs) {
+  if (!predict) {
     lines.push("## Optional simulator-capability implementation");
     lines.push(
       "Every result is still a simulation and is scored by the same hidden evaluator. Choose " +
@@ -607,7 +607,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   lines.push(
     "The calibrations, analyses, prior art, and reference(s) above are your building blocks." +
       ` Before writing your \`${entryName}\`, review them and ADAPT what transfers — a reusable \`fit()\`,` +
-      (pairs ? " a model form that worked on a related problem, a failure mode to avoid —"
+      (predict ? " a model form that worked on a related problem, a failure mode to avoid —"
         : " a discretization that worked on a related problem, a failure mode to avoid —") +
       " rather than starting from scratch." +
       " Use `autosim calibration show <id>` / `autosim analysis ls` only if" +
@@ -616,7 +616,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   lines.push("");
 
   lines.push("## Output");
-  if (pairs) {
+  if (predict) {
     lines.push(
       `Write \`${language.solutionFile}\` defining \`${entryName}\` (and optional \`fit(train)\`). ` +
       "You may also write `{\"schema\":\"autosim.candidate-choice/v1\",\"kind\":\"inline\"}` to `candidate.json`.",
@@ -663,10 +663,10 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     lines.push("");
   }
   lines.push(opts.observationTools
-    ? `**Inspect the observation profile, then ${pairs ? `write \`${language.solutionFile}\` defining \`${entryName}\`` : "emit the chosen candidate artifact"} promptly.**`
-    : `**${pairs ? `Write \`${language.solutionFile}\` defining \`${entryName}\`` : "Emit the chosen candidate artifact"} first and fast.**`);
+    ? `**Inspect the observation profile, then ${predict ? `write \`${language.solutionFile}\` defining \`${entryName}\`` : "emit the chosen candidate artifact"} promptly.**`
+    : `**${predict ? `Write \`${language.solutionFile}\` defining \`${entryName}\`` : "Emit the chosen candidate artifact"} first and fast.**`);
   lines.push("Base it on the contract, dataset description, and context above.");
-  if (pairs) {
+  if (predict) {
     lines.push("**scientific libraries listed** — prefer a model whose structure explains the data (a law,");
     lines.push("a mechanism, a closed form) over a generic fit or a lookup of the training examples.");
     lines.push("Do NOT load or inspect the dataset files yourself, and do NOT iteratively");

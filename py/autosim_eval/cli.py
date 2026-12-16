@@ -46,11 +46,11 @@ def _cmd_observe() -> int:
     except json.JSONDecodeError as e:
         sys.stderr.write(f"autosim-eval: invalid observation request JSON: {e}\n")
         return 2
-    if (req.get("protocol") or {}).get("kind") == "pairs":
-        # A `pairs` problem has its own observation tools (`pairs_observe.py`).
-        from .pairs_observe import observe_pairs
+    if (req.get("protocol") or {}).get("kind") == "predict":
+        # A `predict` problem has its own observation tools (`predict_observe.py`).
+        from .predict_observe import observe_predict
 
-        sys.stdout.write(json.dumps(observe_pairs(req), separators=(",", ":")))
+        sys.stdout.write(json.dumps(observe_predict(req), separators=(",", ":")))
         sys.stdout.write("\n")
         return 0
     tools = {"profile": observe_profile, "operator": observe_operator}
@@ -378,16 +378,16 @@ def main(argv: list[str] | None = None) -> int:
     # Internal: the sandboxed model child, spawned by runner.py (not for humans).
     mr = sub.add_parser("simulation-run", help=argparse.SUPPRESS)
     mr.add_argument("scratch", help="scratch dir with request.npz + *_code.py")
-    pn = sub.add_parser("problem-new", help="scaffold a pairs or rollout problem from a data file and a draft")
+    pn = sub.add_parser("problem-new", help="scaffold a predict or rollout problem from a data file and a draft")
     pn.add_argument("--data", required=True, help="an .npz of named arrays, a directory of .npz, or a .csv")
     pn.add_argument("--draft", required=True, help="the draft JSON (schema autosim-problem/1)")
     pn.add_argument("--out", required=True, help="the application directory to write (must not exist)")
     pn.add_argument("--data-root", action="store_true",
                     help="reference the .npz in place (its directory becomes the data root) instead of copying it")
     pn.add_argument("--check", action="store_true", help="validate and print the plan; write nothing")
-    # Internal: the sandboxed child of a `pairs` evaluation, spawned by pairs_eval.py.
-    pr = sub.add_parser("pairs-run", help=argparse.SUPPRESS)
-    pr.add_argument("scratch", help="scratch dir with pairs_request.npz + run_code.*")
+    # Internal: the sandboxed child of a `predict` evaluation, spawned by predict_eval.py.
+    pr = sub.add_parser("predict-run", help=argparse.SUPPRESS)
+    pr.add_argument("scratch", help="scratch dir with predict_request.npz + run_code.*")
     args = parser.parse_args(argv)
 
     if args.command == "restage":
@@ -446,8 +446,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         sys.stdout.write(json.dumps(report, default=str) + "\n")
         return 0 if report["status"] in ("planned", "written") else 1
-    if args.command == "pairs-run":
-        from .pairs_runner import main as pairs_main
+    if args.command == "predict-run":
+        from .predict_runner import main as predict_main
 
-        return pairs_main([args.scratch])
+        return predict_main([args.scratch])
     return 2

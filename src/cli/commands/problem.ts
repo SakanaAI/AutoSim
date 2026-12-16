@@ -63,8 +63,8 @@ export function problemNew(options: ProblemNewOptions): ProblemNewReport {
 /** The human-readable summary of a report. */
 export function describeProblemReport(r: ProblemNewReport): string {
   if (r.status === "refused") return `refused: ${r.error}\n`;
-  const pairs = r.draft?.protocol === "pairs";
-  const unit = pairs ? "examples" : "windows";
+  const predict = r.draft?.protocol === "predict";
+  const unit = predict ? "examples" : "windows";
   const lines: string[] = [];
   lines.push(`${r.status}: ${r.examples} ${unit}; splits ${JSON.stringify(r.splits)}` +
     (r.subsets && Object.keys(r.subsets).length ? `; subsets ${JSON.stringify(r.subsets)}` : ""));

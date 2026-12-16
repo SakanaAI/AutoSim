@@ -1,4 +1,4 @@
-"""The `pairs` protocol: input and target arrays without a time axis, scored by the trusted parent.
+"""The `predict` protocol: input and target arrays without a time axis, scored by the trusted parent.
 
 Hermetic: builds a synthetic driven-oscillator application in a temp directory whose access code
 draws examples from a known law with noise, so nothing external is read from disk. Candidates are
@@ -27,18 +27,18 @@ ID = "driven_oscillator_response"
 
 
 @pytest.fixture(scope="module")
-def pairs_app(tmp_path_factory) -> Path:
-    app = tmp_path_factory.mktemp("pairs_app")
+def predict_app(tmp_path_factory) -> Path:
+    app = tmp_path_factory.mktemp("predict_app")
     (app / "access").mkdir()
     (app / "descriptions").mkdir()
     (app / "metrics").mkdir()
     (app / "__init__.py").write_text(
-        'NAME = "pairs-example"\n\n'
+        'NAME = "predict-example"\n\n'
         'def problems(registry):\n'
         '    yield registry.ProblemSpec(\n'
         f'        problem_id={ID!r},\n'
         f'        well_dataset_name={ID!r},\n'
-        '        protocol="pairs",\n'
+        '        protocol="predict",\n'
         '        entry_function="predict",\n'
         '        input_names=["x"],\n'
         '        output_names=["y"],\n'
@@ -110,9 +110,9 @@ def _clean_env(monkeypatch):
 
 
 @pytest.fixture()
-def spec(monkeypatch, pairs_app):
+def spec(monkeypatch, predict_app):
     registry: dict = {}
-    reg.load_application(str(pairs_app), registry)
+    reg.load_application(str(predict_app), registry)
     s = registry[ID]
     monkeypatch.setitem(reg.BUILTIN, ID, s)
     return s
@@ -121,7 +121,7 @@ def spec(monkeypatch, pairs_app):
 def _request(spec, run_code: str, **over):
     req = {
         "simulationId": "t", "datasetId": ID, "runCode": run_code, "language": "python",
-        "accessCode": seed_kb.pairs_access(spec), "comparisonCode": "",
+        "accessCode": seed_kb.predict_access(spec), "comparisonCode": "",
         "fieldNames": list(spec.output_names), "splits": ["train", "val"], "fit": True,
         "protocol": spec.protocol_record(),
     }
@@ -165,7 +165,7 @@ def predict(x):
 
 
 def test_registry_records_the_declared_protocol(spec):
-    assert spec.protocol_record() == {"kind": "pairs", "entry": "predict", "inputs": ["x"], "outputs": ["y"]}
+    assert spec.protocol_record() == {"kind": "predict", "entry": "predict", "inputs": ["x"], "outputs": ["y"]}
     # Every built-in dataset keeps the rollout protocol and records none.
     assert all(s.protocol_record() is None for k, s in reg.BUILTIN.items() if k != ID)
 
@@ -174,10 +174,10 @@ def test_unknown_or_incomplete_protocol_is_refused():
     with pytest.raises(ValueError, match="unknown protocol"):
         reg.ProblemSpec(problem_id="p", well_dataset_name="p", protocol="graph").protocol_record()
     with pytest.raises(ValueError, match="input_names is empty"):
-        reg.ProblemSpec(problem_id="p", well_dataset_name="p", protocol="pairs",
+        reg.ProblemSpec(problem_id="p", well_dataset_name="p", protocol="predict",
                         output_names=["y"], access_file="a.py").protocol_record()
     with pytest.raises(ValueError, match="entry_function"):
-        reg.ProblemSpec(problem_id="p", well_dataset_name="p", protocol="pairs", entry_function="rollout",
+        reg.ProblemSpec(problem_id="p", well_dataset_name="p", protocol="predict", entry_function="rollout",
                         input_names=["x"], output_names=["y"], access_file="a.py").protocol_record()
 
 
@@ -185,7 +185,7 @@ def test_application_with_a_missing_access_file_is_refused(tmp_path):
     (tmp_path / "__init__.py").write_text(
         "NAME = 'broken'\n"
         "def problems(registry):\n"
-        "    yield registry.ProblemSpec(problem_id='broken_pairs', well_dataset_name='b', protocol='pairs',\n"
+        "    yield registry.ProblemSpec(problem_id='broken_predict', well_dataset_name='b', protocol='predict',\n"
         "        input_names=['x'], output_names=['y'], access_file='missing.py')\n")
     with pytest.raises(ValueError, match="access_file"):
         reg.load_application(str(tmp_path), {})
@@ -193,14 +193,14 @@ def test_application_with_a_missing_access_file_is_refused(tmp_path):
 
 def test_correct_program_is_scored_without_rollout_fields(spec):
     resp = run_eval(_request(spec, EXACT))
-    assert resp["protocol"] == "pairs"
+    assert resp["protocol"] == "predict"
     assert resp["ran"] and resp["shapeOk"] and resp["finite"]
     # The targets carry noise, so the exact law scores near the noise level, not zero.
     assert 0 < resp["valRmse"] < 0.2
     assert resp["objectiveScore"] == resp["valRmse"]
     assert resp["trainRmse"] is not None
     assert resp["valRmsePerChannel"].keys() == {"y"}
-    assert resp["pairsExamples"] == {"train": 256, "val": 128}
+    assert resp["predictExamples"] == {"train": 256, "val": 128}
     # No rollout facet is computed; the rollout checks are recorded as not applicable.
     assert resp.get("tempVarRatioMin") is None and resp.get("valDynamicsPenalty") is None
     assert resp["rolloutHorizon"] == 0
@@ -251,7 +251,7 @@ def test_train_mean_control_scores_without_a_candidate(spec):
 
 
 def test_missing_validation_split_is_an_error_never_aliased_to_train(spec):
-    access = seed_kb.pairs_access(spec) + (
+    access = seed_kb.predict_access(spec) + (
         "\n_load = load_samples\n"
         "def load_samples():\n"
         "    d = _load()\n"
@@ -262,14 +262,14 @@ def test_missing_validation_split_is_an_error_never_aliased_to_train(spec):
 
 
 def test_undeclared_example_names_are_refused(spec):
-    access = seed_kb.pairs_access(spec).replace('{"x": np.array', '{"z": np.array')
+    access = seed_kb.predict_access(spec).replace('{"x": np.array', '{"z": np.array')
     resp = run_eval(_request(spec, EXACT, accessCode=access))
     assert not resp["ran"] and "declared" in resp["message"]
 
 
 def test_several_inputs_and_outputs_use_dictionaries(spec):
     two = dataclasses.replace(spec, input_names=["omega", "zeta"], output_names=["gain", "phase"])
-    access = seed_kb.pairs_access(two) + (
+    access = seed_kb.predict_access(two) + (
         "\n_load = load_samples\n"
         "def load_samples():\n"
         "    out = {}\n"
@@ -325,12 +325,12 @@ def test_rollout_request_is_unchanged_by_the_protocol_dispatch():
 def test_normalized_rmse_is_rmse_over_training_std(spec):
     resp = run_eval(_request(spec, EXACT, splits=["val"]))
     # The training split is loaded by the parent for the scale even when only val is requested.
-    assert "train" not in resp["pairsExamples"]
-    access = seed_kb.pairs_access(spec)
+    assert "train" not in resp["predictExamples"]
+    access = seed_kb.predict_access(spec)
     import json as _json  # noqa: PLC0415
-    from autosim_eval import pairs_eval  # noqa: PLC0415
+    from autosim_eval import predict_eval  # noqa: PLC0415
 
-    train = pairs_eval.train_examples(access, spec.protocol_record(), 10_000)
+    train = predict_eval.train_examples(access, spec.protocol_record(), 10_000)
     std = float(np.std(train["targets"]["y"]))
     assert resp["valNormalizedRmse"] == pytest.approx(resp["valRmsePerChannel"]["y"] / std)
     assert _json.dumps(resp)  # serializable
@@ -355,7 +355,7 @@ GOAL_JSON = {
 
 def _two_outputs(spec):
     two = dataclasses.replace(spec, input_names=["omega", "zeta"], output_names=["gain", "phase"])
-    access = seed_kb.pairs_access(two) + (
+    access = seed_kb.predict_access(two) + (
         "\n_load = load_samples\n"
         "def load_samples():\n"
         "    out = {}\n"
@@ -374,7 +374,7 @@ def predict(inputs):
     return two, access, code
 
 
-def test_goal_metrics_under_pairs_receive_named_outputs(spec, tmp_path, monkeypatch):
+def test_goal_metrics_under_predict_receive_named_outputs(spec, tmp_path, monkeypatch):
     import json as _json  # noqa: PLC0415
 
     two, access, code = _two_outputs(spec)
@@ -395,14 +395,14 @@ def test_goal_metrics_under_pairs_receive_named_outputs(spec, tmp_path, monkeypa
     assert "valGoalNames" not in (resp.get("valForecastSkill") or {})
 
 
-def test_pairs_setup_check_of_metrics(spec):
+def test_predict_setup_check_of_metrics(spec):
     from autosim_eval import metric_hooks as mh  # noqa: PLC0415
-    from autosim_eval import pairs_eval  # noqa: PLC0415
+    from autosim_eval import predict_eval  # noqa: PLC0415
 
     hook = mh.hook_for(spec.metric_profile())
-    train = pairs_eval.train_examples(seed_kb.pairs_access(spec), spec.protocol_record(), 16)
+    train = predict_eval.train_examples(seed_kb.predict_access(spec), spec.protocol_record(), 16)
     assert train["n"] == 16
-    report = pairs_eval.check_metrics(hook.problem.computed(), hook.problem_functions, {}, train, ["y"])
+    report = predict_eval.check_metrics(hook.problem.computed(), hook.problem_functions, {}, train, ["y"])
     for name in ("valGainRelError", "valPhaseError"):
         r = report[name]
         assert r["ok"] and r["separatesTruth"], r
@@ -410,15 +410,15 @@ def test_pairs_setup_check_of_metrics(spec):
         assert r["readings"]["trainMean"] > 0.0
 
 
-def test_split_level_skill_metrics_under_pairs(spec, pairs_app, tmp_path, monkeypatch):
-    """A metric hook's `skill_metrics` runs once per validation split under pairs (a correlation
+def test_split_level_skill_metrics_under_predict(spec, predict_app, tmp_path, monkeypatch):
+    """A metric hook's `skill_metrics` runs once per validation split under predict (a correlation
     across examples), beside the per-example problem metrics."""
     import json as _json  # noqa: PLC0415
     import shutil  # noqa: PLC0415
 
     app = tmp_path / "app"
-    shutil.copytree(pairs_app, app)
-    (app / "metrics" / "oscillator.py").write_text((pairs_app / "metrics" / "oscillator.py").read_text() + '''
+    shutil.copytree(predict_app, app)
+    (app / "metrics" / "oscillator.py").write_text((predict_app / "metrics" / "oscillator.py").read_text() + '''
 
 import numpy as np
 
@@ -432,7 +432,7 @@ def skill_metrics(profile, rolled, samples, field_names):
 def objective(values):
     return 1.0 - values["valGainCorr"], None
 ''')
-    display = _json.loads((pairs_app / "metrics" / "oscillator.json").read_text())
+    display = _json.loads((predict_app / "metrics" / "oscillator.json").read_text())
     display["keys"] = ["valGainCorr"]
     (app / "metrics" / "oscillator.json").write_text(_json.dumps(display))
     s = dataclasses.replace(spec, app_dir=str(app))
@@ -446,9 +446,9 @@ def objective(values):
 
 def test_training_summary_for_setup_agents(spec):
     import json as _json  # noqa: PLC0415
-    from autosim_eval import pairs_eval  # noqa: PLC0415
+    from autosim_eval import predict_eval  # noqa: PLC0415
 
-    summary = pairs_eval.summarize_train(seed_kb.pairs_access(spec), spec.protocol_record(), max_examples=2)
+    summary = predict_eval.summarize_train(seed_kb.predict_access(spec), spec.protocol_record(), max_examples=2)
     assert summary["examples"] == 256
     assert summary["inputs"]["x"]["shape"] == [2] and summary["targets"]["y"]["shape"] == [2]
     assert 0.05 <= summary["inputs"]["x"]["min"] and summary["inputs"]["x"]["max"] <= 3.0
@@ -476,15 +476,15 @@ def predict(x):
 """
 
 
-def test_refit_mode_fits_once_per_declared_split(spec, pairs_app, tmp_path, monkeypatch):
+def test_refit_mode_fits_once_per_declared_split(spec, predict_app, tmp_path, monkeypatch):
     """One program fitted on an earlier and a later period: two fresh fits, their parameters and
     validation scores, and the hook's comparison of the two."""
     import json as _json  # noqa: PLC0415
     import shutil  # noqa: PLC0415
 
     app = tmp_path / "app"
-    shutil.copytree(pairs_app, app)
-    (app / "metrics" / "oscillator.py").write_text((pairs_app / "metrics" / "oscillator.py").read_text() + '''
+    shutil.copytree(predict_app, app)
+    (app / "metrics" / "oscillator.py").write_text((predict_app / "metrics" / "oscillator.py").read_text() + '''
 
 
 def refit_metrics(refits, profile):
@@ -496,7 +496,7 @@ def refit_metrics(refits, profile):
     monkeypatch.setitem(reg.BUILTIN, ID, s)
     assert s.protocol_record()["refitSplits"] == ["train_p1", "train_p2"]
     # Period 2 has a 1.5 times larger gain (a regime change); the access code returns both periods.
-    access = seed_kb.pairs_access(s) + (
+    access = seed_kb.predict_access(s) + (
         "\n_load = load_samples\n"
         "def load_samples():\n"
         "    d = _load()\n"
@@ -505,7 +505,7 @@ def refit_metrics(refits, profile):
         "    d['train_p2'] = [{'inputs': e['inputs'], 'targets': {'y': e['targets']['y'] * [1.5, 1.0]}} for e in tr[128:]]\n"
         "    return d\n")
     resp = run_eval(_request(s, SCALED, accessCode=access, refit=True, splits=["val"]))
-    assert resp["protocol"] == "pairs" and resp["shapeOk"] and resp["finite"], resp["message"]
+    assert resp["protocol"] == "predict" and resp["shapeOk"] and resp["finite"], resp["message"]
     r1, r2 = resp["refits"]["train_p1"], resp["refits"]["train_p2"]
     assert r1["examples"] == 128 and r2["examples"] == 128 and r1["fitExecuted"] and r2["fitExecuted"]
     assert r1["parameters"]["a"] == pytest.approx(1.0, abs=0.02)
@@ -522,13 +522,13 @@ def refit_metrics(refits, profile):
 
 def test_refit_splits_are_validated():
     with pytest.raises(ValueError, match="refit_splits"):
-        reg.ProblemSpec(problem_id="p", well_dataset_name="p", protocol="pairs", input_names=["x"],
+        reg.ProblemSpec(problem_id="p", well_dataset_name="p", protocol="predict", input_names=["x"],
                         output_names=["y"], access_file="a.py", refit_splits=["val"]).protocol_record()
 
 
-def test_split_level_goal_metric_under_pairs(spec, tmp_path, monkeypatch):
+def test_split_level_goal_metric_under_predict(spec, tmp_path, monkeypatch):
     """A goal metric whose function is `skill_metrics` gets one call over the validation split with
-    pairs-shaped records; per-case goal metrics keep their per-example call."""
+    predict-shaped records; per-case goal metrics keep their per-example call."""
     import json as _json  # noqa: PLC0415
 
     d = tmp_path / ID / "metrics"
@@ -553,21 +553,21 @@ def case_abs(pred, truth, sample, profile):
     assert 0 <= skill["valGoalCaseAbs"] < 0.2
 
 
-def test_primary_metric_is_the_objective_under_pairs(spec, pairs_app, tmp_path, monkeypatch):
-    """A pairs problem names its score: the display file's `primary` metric becomes objectiveScore
+def test_primary_metric_is_the_objective_under_predict(spec, predict_app, tmp_path, monkeypatch):
+    """A predict problem names its score: the display file's `primary` metric becomes objectiveScore
     (negated for a `higher` metric) without a run flag; RMSE stays reported."""
     import json as _json  # noqa: PLC0415
     import shutil  # noqa: PLC0415
 
     app = tmp_path / "app"
-    shutil.copytree(pairs_app, app)
-    display = _json.loads((pairs_app / "metrics" / "oscillator.json").read_text())
+    shutil.copytree(predict_app, app)
+    display = _json.loads((predict_app / "metrics" / "oscillator.json").read_text())
     for primary, sign in (("valPhaseError", 1.0), ("valGainScore", -1.0)):
         if primary == "valGainScore":
             display["metrics"].append({"name": "valGainScore", "direction": "higher",
                                        "function": "gain_score"})
             (app / "metrics" / "oscillator.py").write_text(
-                (pairs_app / "metrics" / "oscillator.py").read_text()
+                (predict_app / "metrics" / "oscillator.py").read_text()
                 + "\n\ndef gain_score(pred, truth, sample, profile):\n    return 1.0 - abs(float(pred[0]) - float(truth[0]))\n")
         display["primary"] = primary
         (app / "metrics" / "oscillator.json").write_text(_json.dumps(display))
@@ -578,7 +578,7 @@ def test_primary_metric_is_the_objective_under_pairs(spec, pairs_app, tmp_path, 
         assert resp["valRmse"] is not None and resp["objectiveScore"] != resp["valRmse"]
 
 
-def test_a_worker_failure_of_the_primary_metric_is_reported_as_affecting_the_objective(spec, pairs_app, tmp_path, monkeypatch):
+def test_a_worker_failure_of_the_primary_metric_is_reported_as_affecting_the_objective(spec, predict_app, tmp_path, monkeypatch):
     """The metric worker fails (here: exits without a result): the primary metric has no value, and the
     response says so in `metricWorkerFailure` with `primaryAffected`, apart from the objective."""
     import json as _json  # noqa: PLC0415
@@ -587,8 +587,8 @@ def test_a_worker_failure_of_the_primary_metric_is_reported_as_affecting_the_obj
     from autosim_eval import metric_sandbox  # noqa: PLC0415
 
     app = tmp_path / "app"
-    shutil.copytree(pairs_app, app)
-    display = _json.loads((pairs_app / "metrics" / "oscillator.json").read_text())
+    shutil.copytree(predict_app, app)
+    display = _json.loads((predict_app / "metrics" / "oscillator.json").read_text())
     display["primary"] = "valPhaseError"
     (app / "metrics" / "oscillator.json").write_text(_json.dumps(display))
     s = dataclasses.replace(spec, app_dir=str(app))
@@ -608,7 +608,7 @@ def test_refit_cross_period_scoring(spec, tmp_path, monkeypatch):
                             refit_scoring={"train_p1": ["val_p2"], "train_p2": ["val_p1"]})
     monkeypatch.setitem(reg.BUILTIN, ID, s)
     assert s.protocol_record()["refitScoring"] == {"train_p1": ["val_p2"], "train_p2": ["val_p1"]}
-    access = seed_kb.pairs_access(s) + (
+    access = seed_kb.predict_access(s) + (
         "\n_load = load_samples\n"
         "def load_samples():\n"
         "    d = _load()\n"
@@ -630,19 +630,19 @@ def test_refit_cross_period_scoring(spec, tmp_path, monkeypatch):
 
 
 def test_refit_child_receives_held_out_inputs_only(tmp_path):
-    from autosim_eval import pairs_eval  # noqa: PLC0415
+    from autosim_eval import predict_eval  # noqa: PLC0415
 
     split = {"n": 2, "inputs": {"x": np.zeros((2, 2))}, "targets": {"y": np.ones((2, 2))}, "examples": []}
-    pairs_eval._write_request(str(tmp_path), {"train": split, "val": split, "val_p2": split},
+    predict_eval._write_request(str(tmp_path), {"train": split, "val": split, "val_p2": split},
                               {"entry": "predict", "inputs": ["x"], "outputs": ["y"]}, True)
-    z = np.load(tmp_path / "pairs_request.npz")
+    z = np.load(tmp_path / "predict_request.npz")
     assert sorted(z.files) == ["train__in__x", "val__in__x", "val_p2__in__x"]
-    t = np.load(tmp_path / "pairs_train.npz")
+    t = np.load(tmp_path / "predict_train.npz")
     assert sorted(t.files) == ["in__x", "out__y"]
 
 
 def test_refit_scoring_is_validated():
-    base = dict(problem_id="p", well_dataset_name="p", protocol="pairs", input_names=["x"],
+    base = dict(problem_id="p", well_dataset_name="p", protocol="predict", input_names=["x"],
                 output_names=["y"], access_file="a.py", refit_splits=["p1"])
     with pytest.raises(ValueError, match="not one of refit_splits"):
         reg.ProblemSpec(**base, refit_scoring={"p2": ["v"]}).protocol_record()
@@ -650,30 +650,30 @@ def test_refit_scoring_is_validated():
         reg.ProblemSpec(**base, refit_scoring={"p1": ["test"]}).protocol_record()
 
 
-def test_pairs_observation_tools(spec):
+def test_predict_observation_tools(spec):
     """profile, binned and residual on training examples only; autosim.observation/v1 shape."""
     import json as _json  # noqa: PLC0415
-    from autosim_eval.pairs_observe import observe_pairs  # noqa: PLC0415
+    from autosim_eval.predict_observe import observe_predict  # noqa: PLC0415
 
-    base = {"datasetId": ID, "accessCode": seed_kb.pairs_access(spec), "protocol": spec.protocol_record(),
+    base = {"datasetId": ID, "accessCode": seed_kb.predict_access(spec), "protocol": spec.protocol_record(),
             "scope": "train"}
-    prof = observe_pairs({**base, "toolName": "profile"})
+    prof = observe_predict({**base, "toolName": "profile"})
     assert prof["status"] == "complete" and prof["protocol"] == "autosim.observation/v1"
     m = prof["measurements"]
     assert m["examples"] == 256 and m["targets"]["y"]["shape"] == [2]
     assert m["correlation"]["inputComponents"] == ["x[0]", "x[1]"]
     # The gain (y[0]) falls with damping (x[1]): negative correlation.
     assert m["correlation"]["rows"][1]["y[0]"] < 0
-    binned = observe_pairs({**base, "toolName": "binned", "input": "x", "component": 0, "bins": 6})
+    binned = observe_predict({**base, "toolName": "binned", "input": "x", "component": 0, "bins": 6})
     assert binned["status"] == "complete" and sum(b["count"] for b in binned["measurements"]["bins"]) == 256
-    res = observe_pairs({**base, "toolName": "residual", "runCode": EXACT, "language": "python",
+    res = observe_predict({**base, "toolName": "residual", "runCode": EXACT, "language": "python",
                          "simulationId": "s", "input": "x", "component": 0, "bins": 4})
     assert res["status"] == "complete", res["summary"]
     assert 0 < res["measurements"]["trainRmse"] < 0.1
     assert all("residualRmse" in b for b in res["measurements"]["bins"] if b["count"])
-    bad = observe_pairs({**base, "toolName": "residual", "runCode": WRONG_SHAPE, "language": "python"})
+    bad = observe_predict({**base, "toolName": "residual", "runCode": WRONG_SHAPE, "language": "python"})
     assert bad["status"] == "failed"
-    held = observe_pairs({**base, "toolName": "profile", "scope": "val"})
+    held = observe_predict({**base, "toolName": "profile", "scope": "val"})
     assert held["status"] == "failed"
     assert _json.dumps(prof) and _json.dumps(res)
 
@@ -683,17 +683,17 @@ PROBABILISTIC = EXACT.replace("    return np.stack([amplitude, phase], axis=1)\n
                               "    return {'y': y, 'y_sd': 0.02 * np.abs(y) + 0.02}\n")
 
 
-def test_unscored_extra_outputs_reach_the_metrics_only(spec, pairs_app, tmp_path, monkeypatch):
+def test_unscored_extra_outputs_reach_the_metrics_only(spec, predict_app, tmp_path, monkeypatch):
     """An extra output (a predictive standard deviation) is shape-checked, not scored by RMSE, and
     read by a problem metric (a Gaussian CRPS) and by the setup check."""
     import json as _json  # noqa: PLC0415
     import shutil  # noqa: PLC0415
     from autosim_eval import metric_hooks as mh  # noqa: PLC0415
-    from autosim_eval import pairs_eval  # noqa: PLC0415
+    from autosim_eval import predict_eval  # noqa: PLC0415
 
     app = tmp_path / "app"
-    shutil.copytree(pairs_app, app)
-    (app / "metrics" / "oscillator.py").write_text((pairs_app / "metrics" / "oscillator.py").read_text() + '''
+    shutil.copytree(predict_app, app)
+    (app / "metrics" / "oscillator.py").write_text((predict_app / "metrics" / "oscillator.py").read_text() + '''
 
 import numpy as np
 from math import erf, exp, pi, sqrt
@@ -709,7 +709,7 @@ def crps(pred, truth, sample, profile):
         out.append(s * (z * (2 * cdf - 1) + 2 * pdf - 1 / sqrt(pi)))
     return float(np.mean(out))
 ''')
-    display = _json.loads((pairs_app / "metrics" / "oscillator.json").read_text())
+    display = _json.loads((predict_app / "metrics" / "oscillator.json").read_text())
     display["metrics"] = [{"name": "valCrps", "direction": "lower", "function": "crps"}]
     (app / "metrics" / "oscillator.json").write_text(_json.dumps(display))
     s = dataclasses.replace(spec, app_dir=str(app), extra_outputs={"y_sd": "y"})
@@ -725,8 +725,8 @@ def crps(pred, truth, sample, profile):
     assert not missing["shapeOk"] and "must return a dictionary" in missing["message"]
     # The setup check gives the extra output the training standard deviation of its reference target.
     hook = mh.hook_for(s.metric_profile())
-    train = pairs_eval.train_examples(seed_kb.pairs_access(s), s.protocol_record(), 16)
-    report = pairs_eval.check_metrics(hook.problem.computed(), hook.problem_functions, {}, train, ["y"],
+    train = predict_eval.train_examples(seed_kb.predict_access(s), s.protocol_record(), 16)
+    report = predict_eval.check_metrics(hook.problem.computed(), hook.problem_functions, {}, train, ["y"],
                                       extra_outputs={"y_sd": "y"})
     assert report["valCrps"]["finite"] and report["valCrps"]["separatesTruth"]
     # The train-mean startup control predicts the extra output too (the training standard deviation
@@ -738,11 +738,11 @@ def crps(pred, truth, sample, profile):
         dataclasses.replace(spec, extra_outputs={"y_sd": "z"}).protocol_record()
 
 
-def test_pairs_result_archive_is_staged(spec, tmp_path):
-    """When dumpRollout is set on a pairs eval, predictions and targets are staged cleanly."""
+def test_predict_result_archive_is_staged(spec, tmp_path):
+    """When dumpRollout is set on a predict eval, predictions and targets are staged cleanly."""
     path = tmp_path / "rollout.npz"
     resp = run_eval(_request(spec, EXACT, dumpRollout=str(path)))
     assert resp["shapeOk"] and path.is_file()
     with np.load(path, allow_pickle=True) as art:
-        assert int(art["pairs_format"]) == 1 and int(art["n_examples"]) == 128 and int(art["n_samples"]) == 8
+        assert int(art["predict_format"]) == 1 and int(art["n_examples"]) == 128 and int(art["n_samples"]) == 8
         assert art["all_pred__y"].shape == (128, 2) and art["case_input__x"].shape == (8, 2)

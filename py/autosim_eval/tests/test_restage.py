@@ -365,15 +365,15 @@ def test_every_eval_request_key_has_declared_provenance(tmp_path):
     assert set(req) - sent == set(), "the built request carries a key with no declared provenance"
 
 
-def test_a_pairs_dataset_is_refused_with_a_clear_error(tmp_path):
+def test_a_predict_dataset_is_refused_with_a_clear_error(tmp_path):
     b = _current_bundle(tmp_path, FIT_ROT, metrics={"admissionHorizon": 4})
     con = sqlite3.connect(str(b / "kb.sqlite"))
     con.execute("ALTER TABLE datasets ADD COLUMN protocol TEXT")
     con.execute("UPDATE datasets SET protocol = ?",
-                (json.dumps({"kind": "pairs", "entry": "predict", "inputs": ["x"], "outputs": ["y"]}),))
+                (json.dumps({"kind": "predict", "entry": "predict", "inputs": ["x"], "outputs": ["y"]}),))
     con.commit()
     con.close()
-    with pytest.raises(RestageError, match="pairs protocol"):
+    with pytest.raises(RestageError, match="predict protocol"):
         build_restage_request(b, "rotation-s001", 8, str(tmp_path / "o.npz"))
 
 

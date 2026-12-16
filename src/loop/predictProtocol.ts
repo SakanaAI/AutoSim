@@ -1,66 +1,66 @@
-// The loop's handling of a dataset declared under the `pairs` protocol (`protocol/problemProtocol.ts`).
+// The loop's handling of a dataset declared under the `predict` protocol (`protocol/problemProtocol.ts`).
 //
-// A `pairs` problem has examples of input and target arrays, no trajectory. The features of the loop
+// A `predict` problem has examples of input and target arrays, no trajectory. The features of the loop
 // that read or render trajectories have nothing to work on for it, so they are switched off for that
-// dataset only, and the run records which ones (`PAIRS_SWITCHED_OFF`, written per dataset into
+// dataset only, and the run records which ones (`PREDICT_SWITCHED_OFF`, written per dataset into
 // run.json). Rollout datasets of the same run keep every option as given.
 //
-// The startup health check of a `pairs` dataset is the framework control `train_mean` (the training
+// The startup health check of a `predict` dataset is the framework control `train_mean` (the training
 // mean of every output, predicted for every example), evaluated through the same evaluator a candidate
 // takes. It replaces the persistence and homogenizer rollouts, which need an initial window.
 
 import type { EvalClient } from "../eval/client.js";
 import type { EvalRequest, EvalResponse } from "../protocol/evalProtocol.js";
 import type { Dataset } from "../protocol/records.js";
-import { pairsProtocol } from "../protocol/problemProtocol.js";
+import { predictProtocol } from "../protocol/problemProtocol.js";
 import type { IterationParams } from "./discovery.js";
 import { classifyEvalFailure } from "./infraFailure.js";
 
-/** Features switched off for a `pairs` dataset, with the reason recorded in run.json. */
-export const PAIRS_SWITCHED_OFF: readonly { feature: string; reason: string }[] = [
+/** Features switched off for a `predict` dataset, with the reason recorded in run.json. */
+export const PREDICT_SWITCHED_OFF: readonly { feature: string; reason: string }[] = [
   { feature: "in-band persistence and homogenizer controls", reason: "replaced by the train-mean control" },
   { feature: "rollout horizon, horizon curve, and vision residual cards", reason: "there is no trajectory or horizon to roll" },
   { feature: "static fields (--static-fields)", reason: "examples carry their own named inputs" },
-  { feature: "agent skill tree in the prompt (--agent-skill)", reason: "its chapters describe the rollout contract; the prompt states the pairs contract in full" },
-  { feature: "dynamics gate", reason: "a pairs evaluation has no dynamics penalty" },
+  { feature: "agent skill tree in the prompt (--agent-skill)", reason: "its chapters describe the rollout contract; the prompt states the predict contract in full" },
+  { feature: "dynamics gate", reason: "a predict evaluation has no dynamics penalty" },
 ];
 
-/** Whether a dataset record declares the `pairs` protocol. */
-export function isPairsDataset(dataset: Pick<Dataset, "protocol"> | null | undefined): boolean {
-  return pairsProtocol(dataset?.protocol) !== null;
+/** Whether a dataset record declares the `predict` protocol. */
+export function isPredictDataset(dataset: Pick<Dataset, "protocol"> | null | undefined): boolean {
+  return predictProtocol(dataset?.protocol) !== null;
 }
 
 /** IterationParams overrides for one dataset: empty for a rollout dataset, the rollout-only
- *  switches for a `pairs` dataset. Spread last into the iteration parameters. */
+ *  switches for a `predict` dataset. Spread last into the iteration parameters. */
 export function protocolIterationOverrides(
   dataset: Pick<Dataset, "protocol"> | null | undefined,
 ): Partial<IterationParams> {
-  if (!isPairsDataset(dataset)) return {};
+  if (!isPredictDataset(dataset)) return {};
   return {
-    // The observation workbench stays as the run sets it: a pairs problem has its own tools
-    // (`py/autosim_eval/pairs_observe.py`: profile, binned, residual on training examples).
+    // The observation workbench stays as the run sets it: a predict problem has its own tools
+    // (`py/autosim_eval/predict_observe.py`: profile, binned, residual on training examples).
     visionState: undefined,
     horizonState: undefined,
     inertState: undefined,
     selectionHorizon: undefined,
     nScoredFields: undefined,
-    // `--keep-rollouts` stays as the run sets it: the evaluator stages a pairs archive (predictions
+    // `--keep-rollouts` stays as the run sets it: the evaluator stages a predict archive (predictions
     // against targets).
     referenceControls: undefined,
   };
 }
 
-/** The train-mean control of a `pairs` dataset: its validation RMSE, or the infrastructure failure
+/** The train-mean control of a `predict` dataset: its validation RMSE, or the infrastructure failure
  *  that stops the run before iteration 0 (the control needs no agent, so a failure is the
  *  environment's or the problem definition's). */
-export interface PairsControl {
+export interface PredictControl {
   valRmse: number | null;
   failure?: string;
 }
 
-export async function evaluatePairsControl(
+export async function evaluatePredictControl(
   evalClient: EvalClient, dataset: Dataset, comparisonCode: string,
-): Promise<PairsControl> {
+): Promise<PredictControl> {
   try {
     const ev = await evalClient.evaluate({
       simulationId: "__control_train_mean__",
@@ -81,21 +81,21 @@ export async function evaluatePairsControl(
       control: "train_mean",
     });
     if (!ev.ran || ev.valRmse === null) {
-      return { valRmse: null, failure: `pairs train-mean control did not score: ${ev.message}`.trim() };
+      return { valRmse: null, failure: `predict train-mean control did not score: ${ev.message}`.trim() };
     }
     // The metric worker failed on the control: no program's problem or goal metrics can be computed.
     if (ev.metricWorkerFailure) {
-      return { valRmse: ev.valRmse, failure: `the metric worker failed on the pairs train-mean control: ${ev.metricWorkerFailure.error}` };
+      return { valRmse: ev.valRmse, failure: `the metric worker failed on the predict train-mean control: ${ev.metricWorkerFailure.error}` };
     }
     return { valRmse: ev.valRmse };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { valRmse: null, failure: `pairs train-mean control threw (${classifyEvalFailure(message)}): ${message}` };
+    return { valRmse: null, failure: `predict train-mean control threw (${classifyEvalFailure(message)}): ${message}` };
   }
 }
 
-/** The refit reading of an admitted program on a `pairs` dataset that declares `refitSplits`. */
-export interface PairsRefitReading {
+/** The refit reading of an admitted program on a `predict` dataset that declares `refitSplits`. */
+export interface PredictRefitReading {
   /** Per refit split: fitted parameters, findings, RMSE and metrics (`EvalResponse.refits`). */
   refits: NonNullable<EvalResponse["refits"]>;
   /** The metric hook's `refit_metrics(refits, profile)` values. */
@@ -105,10 +105,10 @@ export interface PairsRefitReading {
   message: string;
 }
 
-/** Fit an admitted program once on each refit split of its `pairs` dataset (one fresh evaluator
+/** Fit an admitted program once on each refit split of its `predict` dataset (one fresh evaluator
  *  child per split) and score each fit on validation. Null when the dataset declares no refit splits
  *  or fitting is off; a failed request is a reading with a message and no metrics. */
-export async function evaluatePairsRefits(
+export async function evaluatePredictRefits(
   evalClient: EvalClient,
   dataset: Dataset,
   candidate: {
@@ -117,9 +117,9 @@ export async function evaluatePairsRefits(
     comparisonCode: string; fit: boolean;
     objective: EvalRequest["objective"];
   },
-): Promise<PairsRefitReading | null> {
-  const pairs = pairsProtocol(dataset.protocol);
-  if (!pairs?.refitSplits?.length || !candidate.fit) return null;
+): Promise<PredictRefitReading | null> {
+  const predict = predictProtocol(dataset.protocol);
+  if (!predict?.refitSplits?.length || !candidate.fit) return null;
   try {
     const ev = await evalClient.evaluate({
       simulationId: candidate.simulationId, datasetId: dataset.id, runCode: candidate.runCode,
@@ -160,6 +160,6 @@ export async function evaluatePairsRefits(
     return { refits, refitMetrics, metrics, message: ev.message };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { refits: {}, refitMetrics: {}, metrics: {}, message: `pairs refit failed: ${message}` };
+    return { refits: {}, refitMetrics: {}, metrics: {}, message: `predict refit failed: ${message}` };
   }
 }

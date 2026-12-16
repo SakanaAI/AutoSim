@@ -1,4 +1,4 @@
-"""Custom per-example metrics for the driven-oscillator `pairs` example."""
+"""Custom per-example metrics for the driven-oscillator `predict` example."""
 
 import numpy as np
 

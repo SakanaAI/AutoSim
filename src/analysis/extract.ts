@@ -50,7 +50,7 @@ function stripFenceLines(text: string): string {
 export function extractRollout(text: string, language = "python", entry = "rollout"): string | null {
   const lang = language === "julia" ? "julia" : "python";
   const tags = FENCE_TAGS[lang]!;
-  // `entry` is the candidate's entry function: `rollout`, or the name a `pairs` problem declares.
+  // `entry` is the candidate's entry function: `rollout`, or the name a `predict` problem declares.
   const def = entry === "rollout" ? ROLLOUT_DEF[lang]! : `${lang === "julia" ? "function" : "def"} ${entry}`;
 
   let fallbackBlock: string | null = null;
