@@ -47,6 +47,8 @@ SCHEMA = "autosim-viewer-data/1"
 MAX_SAMPLES = 3
 #: Validation examples kept per version in a series view.
 MAX_CASES = 8
+#: Maximum validation examples retained for 1D predict scatter plots.
+MAX_PREDICT_POINTS = 1000
 #: Metric rows of a dataset.
 MAX_METRICS = 40
 
@@ -71,7 +73,8 @@ HIGHER_HINTS = ("corr", "correlation", "skill", "ss", "r2", "fraction")
 LOWER_HINTS = ("rmse", "mae", "mse", "crps", "loss", "nll", "error", "penalty", "dist")
 #: Keys whose values are identifiers or file paths: version ids in them keep their stored form.
 RENAME_SKIP = {"id", "parents", "parent", "bestId", "attemptId", "versionsWithRollout", "clips", "key",
-               "datasetId", "versionId", "codeFile", "generatedViews", "runStatus", "path", "viewer"}
+               "datasetId", "versionId", "codeFile", "generatedViews", "runStatus", "path", "viewer",
+               "sampleIndices"}
 STATUS_KEYS = ("status", "startedAt", "updatedAt", "refreshSeconds", "datasetId", "iteration", "totalIterations",
                "phase", "phaseKey", "elapsedSeconds", "agentSeconds", "evalSeconds", "tokens", "lastIteration",
                "lastError", "lastFailure", "recentLines")
@@ -720,6 +723,362 @@ def build_clips(versions: list[dict], media_dir: Path, out_dir: Path) -> dict | 
             "versionsWithRollout": [v["id"] for v in versions if v["id"] in clips]}
 
 
+def _predict_names(z, list_key: str, prefix: str) -> list[str]:
+    if list_key in z.files:
+        vals = [str(x) for x in np.asarray(z[list_key]).tolist() if str(x)]
+        if vals:
+            return vals
+    return sorted({k[len(prefix):] for k in z.files if k.startswith(prefix)})
+
+
+def is_predict_archive(z) -> bool:
+    return ("predict_format" in z.files or "pairs_format" in z.files
+            or any(k.startswith("all_target__") for k in z.files))
+
+
+def _round_finite(arr: np.ndarray, digits: int = 5) -> list:
+    a = np.asarray(arr, dtype=np.float64)
+    if a.ndim == 0:
+        return [finite(float(np.round(a, digits)))]
+    if a.ndim == 1:
+        return [finite(float(np.round(v, digits))) for v in a]
+    return [_round_finite(row, digits) for row in a]
+
+
+def _predict_channel_labels(name: str, tail_shape: tuple[int, ...]) -> list[str]:
+    width = int(np.prod(tail_shape)) if tail_shape else 1
+    if width <= 1:
+        return [name]
+    if len(tail_shape) == 1:
+        return [f"{name}[{j}]" for j in range(tail_shape[0])]
+    return [f"{name}[{j}]" for j in range(width)]
+
+
+def _as_2d_channels(arr: np.ndarray, name: str, max_channels: int = 8) -> tuple[np.ndarray, list[str], str | None]:
+    """Normalize a batch of arrays ``[N, *spatial]`` into ``[N, H, W, C]`` plus channel names and slice note."""
+    a = np.asarray(arr, dtype=np.float32)
+    note = None
+    if a.ndim == 3:
+        a = a[..., None]
+    elif a.ndim == 4 and a.shape[-1] > max_channels:
+        mid = a.shape[1] // 2
+        note = f"z={mid} mid-plane slice"
+        a = np.take(a, mid, axis=1)[..., None]
+    elif a.ndim == 5:
+        mid = a.shape[3] // 2
+        note = f"z={mid} mid-plane slice"
+        a = np.take(a, mid, axis=3)
+    while a.ndim > 4:
+        a = a.mean(axis=1)
+    if a.ndim < 4:
+        raise ValueError(f"cannot render 2D field from shape {arr.shape}")
+    c_count = int(a.shape[-1])
+    labels = [name] if c_count == 1 else [f"{name}[{c}]" for c in range(c_count)]
+    return a, labels, note
+
+
+def predict_layout(z) -> str:
+    """Choose ``predict2d`` when any output has two spatial axes > 1, else ``predict1d``."""
+    out_names = _predict_names(z, "output_names", "all_target__") or _predict_names(z, "field_names", "case_target__")
+    for name in out_names:
+        key = f"all_target__{name}" if f"all_target__{name}" in z.files else f"case_target__{name}"
+        if key not in z.files:
+            continue
+        tail = [int(d) for d in np.asarray(z[key]).shape[1:]]
+        if sum(1 for d in tail if d > 1) >= 2:
+            return "predict2d"
+    return "predict1d"
+
+
+def build_predict2d(versions: list[dict], npzs: dict[str, Path], out_dir: Path, spec: Any,
+                    n_examples: int | None) -> dict | None:
+    first = np.load(next(iter(npzs.values())), allow_pickle=True)
+    out_names = _predict_names(first, "output_names", "all_target__") or _predict_names(first, "field_names", "case_target__")
+    in_names = _predict_names(first, "input_names", "case_input__")
+    if not out_names:
+        return None
+    n_cases_raw = min(int(first["n_samples"]), MAX_CASES) if "n_samples" in first.files else MAX_CASES
+    target_blocks = []
+    slice_notes = []
+    for name in out_names:
+        key = f"case_target__{name}" if f"case_target__{name}" in first.files else f"all_target__{name}"
+        arr4, ch_labels, note = _as_2d_channels(first[key][:n_cases_raw], name)
+        target_blocks.append((name, arr4, ch_labels))
+        if note:
+            slice_notes.append(note)
+    n = min(n_cases_raw, *(blk[1].shape[0] for blk in target_blocks))
+    if n <= 0:
+        return None
+    flat_outputs = [lbl for _, _, lbls in target_blocks for lbl in lbls]
+    n_total = int(first["n_examples"]) if "n_examples" in first.files else int(first[f"all_target__{out_names[0]}"].shape[0])
+
+    # Input channels (2D field images per sample and/or scalar/vector summary).
+    input_meta: list[dict[str, Any]] = []
+    input_per_sample: list[list[dict[str, Any]]] = [[] for _ in range(n)]
+    for in_name in in_names:
+        ikey = f"case_input__{in_name}" if f"case_input__{in_name}" in first.files else f"all_input__{in_name}"
+        if ikey not in first.files:
+            continue
+        raw_in = np.asarray(first[ikey][:n], dtype=np.float32)
+        tail = [int(d) for d in raw_in.shape[1:]]
+        if sum(1 for d in tail if d > 1) >= 2:
+            arr4, ch_labels, _ = _as_2d_channels(raw_in, in_name)
+            for c, lbl in enumerate(ch_labels):
+                input_meta.append({"name": lbl, "kind": "field2d"})
+                for i in range(n):
+                    plane_i = arr4[i, ..., c]
+                    with np.errstate(all="ignore"):
+                        lo = float(np.nanpercentile(plane_i, 0.5))
+                        hi = float(np.nanpercentile(plane_i, 99.5))
+                    lo = lo if math.isfinite(lo) else 0.0
+                    hi = hi if math.isfinite(hi) else lo + 1.0
+                    input_per_sample[i].append({
+                        "kind": "field2d",
+                        "height": int(plane_i.shape[0]),
+                        "width": int(plane_i.shape[1]),
+                        "range": [lo, hi],
+                        "data": png_data_uri(quantize(plane_i[None, ...], lo, hi)),
+                    })
+        else:
+            feats = _predict_channel_labels(in_name, raw_in.shape[1:])
+            input_meta.append({"name": in_name, "kind": "vector", "features": feats[:16]})
+            flat_v = raw_in.reshape(n, -1)[:, :16]
+            for i in range(n):
+                input_per_sample[i].append({"kind": "vector", "values": _round_finite(flat_v[i])})
+
+    samples = []
+    ranges: list[list[tuple[float, float]]] = []
+    for i in range(n):
+        sample_outputs = []
+        sample_ranges = []
+        for _, arr4, ch_labels in target_blocks:
+            for c, lbl in enumerate(ch_labels):
+                truth_i = arr4[i, ..., c]
+                with np.errstate(all="ignore"):
+                    lo = float(np.nanpercentile(truth_i, 0.5))
+                    hi = float(np.nanpercentile(truth_i, 99.5))
+                lo = lo if math.isfinite(lo) else 0.0
+                hi = hi if math.isfinite(hi) else lo + 1.0
+                sample_ranges.append((lo, hi))
+                sample_outputs.append({
+                    "name": lbl,
+                    "height": int(truth_i.shape[0]),
+                    "width": int(truth_i.shape[1]),
+                    "range": [lo, hi],
+                    "truth": png_data_uri(quantize(truth_i[None, ...], lo, hi)),
+                })
+        ranges.append(sample_ranges)
+        samples.append({
+            "index": i,
+            "label": f"Validation example {i + 1}",
+            "height": sample_outputs[0]["height"],
+            "width": sample_outputs[0]["width"],
+            "outputs": sample_outputs,
+            "inputs": input_per_sample[i],
+        })
+
+    rollout_out = out_dir / "rollout"
+    rollout_out.mkdir(parents=True, exist_ok=True)
+    kept_versions = []
+    for vid, path in npzs.items():
+        z = np.load(path, allow_pickle=True)
+        pred_blocks = []
+        ok = True
+        for name, target_arr4, _ in target_blocks:
+            pkey = f"case_pred__{name}" if f"case_pred__{name}" in z.files else f"all_pred__{name}"
+            if pkey not in z.files:
+                ok = False
+                break
+            parr4, _, _ = _as_2d_channels(z[pkey][:n], name)
+            if parr4.shape != target_arr4[:n].shape:
+                ok = False
+                break
+            pred_blocks.append((parr4, target_arr4[:n]))
+        if not ok:
+            continue
+        vs = []
+        for i in range(n):
+            pred_uris, err_uris, scales, rmses = [], [], [], []
+            ch_idx = 0
+            for parr4, tarr4 in pred_blocks:
+                for c in range(parr4.shape[-1]):
+                    lo, hi = ranges[i][ch_idx]
+                    ch_idx += 1
+                    p_i = parr4[i, ..., c]
+                    e_i = p_i.astype(np.float64) - tarr4[i, ..., c].astype(np.float64)
+                    sc = error_scale(e_i)
+                    with np.errstate(all="ignore"):
+                        rmse_val = finite(float(np.sqrt(np.nanmean(e_i ** 2))))
+                    pred_uris.append(png_data_uri(quantize(p_i[None, ...], lo, hi)))
+                    err_uris.append(png_data_uri(signed_frames(e_i[None, ...], sc)))
+                    scales.append(sc)
+                    rmses.append(rmse_val)
+            vs.append({"pred": pred_uris, "error": err_uris, "errorScale": scales, "rmse": rmses})
+        (rollout_out / f"{vid}.json").write_text(json.dumps({"versionId": vid, "samples": vs}, allow_nan=False))
+        kept_versions.append(vid)
+
+    if not kept_versions:
+        return None
+    kept_set = set(kept_versions)
+    return {
+        "kind": "predict2d",
+        "outputs": flat_outputs,
+        "inputs": input_meta,
+        "origin": "upper",
+        "samples": samples,
+        "nExamples": n_examples or n_total,
+        "sliceNote": "; ".join(dict.fromkeys(slice_notes)) or None,
+        "versionsWithRollout": [v["id"] for v in versions if v["id"] in kept_set],
+    }
+
+
+def build_predict1d(versions: list[dict], npzs: dict[str, Path], spec: Any,
+                    n_examples: int | None) -> dict | None:
+    first = np.load(next(iter(npzs.values())), allow_pickle=True)
+    out_names = _predict_names(first, "output_names", "all_target__") or _predict_names(first, "field_names", "case_target__")
+    in_names = _predict_names(first, "input_names", "case_input__")
+    if not out_names:
+        return None
+
+    # Determine whether the primary output represents a 1D curve profile (e.g. length > 8).
+    first_t_key = f"all_target__{out_names[0]}" if f"all_target__{out_names[0]}" in first.files else f"case_target__{out_names[0]}"
+    if first_t_key not in first.files:
+        return None
+    first_target_shape = tuple(int(d) for d in first[first_t_key].shape[1:])
+    profile_mode = len(out_names) == 1 and len(first_target_shape) == 1 and first_target_shape[0] > 8
+
+    # Load all target examples and evenly subsample to MAX_PREDICT_POINTS for scatter.
+    raw_targets = {name: np.asarray(first[f"all_target__{name}" if f"all_target__{name}" in first.files else f"case_target__{name}"],
+                                    dtype=np.float64) for name in out_names}
+    n_total = min(a.shape[0] for a in raw_targets.values())
+    if n_total <= 0:
+        return None
+    idx = (np.linspace(0, n_total - 1, MAX_PREDICT_POINTS, dtype=np.int64)
+           if n_total > MAX_PREDICT_POINTS else np.arange(n_total, dtype=np.int64))
+
+    if profile_mode:
+        output_labels = [out_names[0]]
+        all_target_mat = raw_targets[out_names[0]][idx].mean(axis=1, keepdims=True)
+    else:
+        output_labels = []
+        cols = []
+        for name in out_names:
+            arr = raw_targets[name]
+            output_labels.extend(_predict_channel_labels(name, arr.shape[1:]))
+            cols.append(arr[idx].reshape(len(idx), -1))
+        all_target_mat = np.concatenate(cols, axis=1)
+
+    n_cases = min(int(first["n_samples"]), MAX_CASES, n_total) if "n_samples" in first.files else min(MAX_CASES, n_total)
+    if profile_mode:
+        ckey = f"case_target__{out_names[0]}" if f"case_target__{out_names[0]}" in first.files else f"all_target__{out_names[0]}"
+        case_target_mat = np.asarray(first[ckey][:n_cases], dtype=np.float64).mean(axis=1, keepdims=True)
+        case_profile_target = np.asarray(first[ckey][:n_cases], dtype=np.float64)
+    else:
+        case_cols = []
+        for name in out_names:
+            ckey = f"case_target__{name}" if f"case_target__{name}" in first.files else f"all_target__{name}"
+            case_cols.append(np.asarray(first[ckey][:n_cases], dtype=np.float64).reshape(n_cases, -1))
+        case_target_mat = np.concatenate(case_cols, axis=1)
+        case_profile_target = None
+
+    # Inputs: use full validation set when all_input__* was stored, else stored k cases.
+    has_all_inputs = bool(in_names) and all(f"all_input__{name}" in first.files for name in in_names)
+    input_coverage = "all" if has_all_inputs else "cases"
+    input_labels: list[str] = []
+    in_cols: list[np.ndarray] = []
+    case_in_profile: list[list] | None = None
+    for in_name in in_names:
+        key = f"all_input__{in_name}" if has_all_inputs else f"case_input__{in_name}"
+        if key not in first.files:
+            continue
+        arr = np.asarray(first[key], dtype=np.float64)
+        sliced = arr[idx] if has_all_inputs else arr[:n_cases]
+        if profile_mode and len(in_names) == 1 and arr.ndim == 2 and arr.shape[1] == first_target_shape[0]:
+            case_in_profile = _round_finite(np.asarray(first.get(f"case_input__{in_name}", arr)[:n_cases], dtype=np.float64))
+            input_labels.append(f"mean({in_name})")
+            in_cols.append(sliced.mean(axis=1, keepdims=True))
+        else:
+            feats = _predict_channel_labels(in_name, arr.shape[1:])
+            flat_in = sliced.reshape(len(sliced), -1)
+            limit = min(len(feats), 24)
+            input_labels.extend(feats[:limit])
+            in_cols.append(flat_in[:, :limit])
+    input_matrix = np.concatenate(in_cols, axis=1) if in_cols else np.zeros((n_cases, 0), dtype=np.float64)
+
+    all_pred: dict[str, list] = {}
+    case_pred: dict[str, list] = {}
+    case_profile_pred: dict[str, list] = {}
+    for vid, path in npzs.items():
+        z = np.load(path, allow_pickle=True)
+        if profile_mode:
+            pkey = f"all_pred__{out_names[0]}" if f"all_pred__{out_names[0]}" in z.files else f"case_pred__{out_names[0]}"
+            c_pkey = f"case_pred__{out_names[0]}" if f"case_pred__{out_names[0]}" in z.files else pkey
+            if pkey not in z.files or c_pkey not in z.files:
+                continue
+            parr = np.asarray(z[pkey], dtype=np.float64)
+            if parr.shape[0] <= int(idx.max()):
+                continue
+            all_pred[vid] = _round_finite(parr[idx].mean(axis=1, keepdims=True))
+            cp = np.asarray(z[c_pkey][:n_cases], dtype=np.float64)
+            case_pred[vid] = _round_finite(cp.mean(axis=1, keepdims=True))
+            case_profile_pred[vid] = _round_finite(cp)
+        else:
+            p_cols, cp_cols = [], []
+            ok = True
+            for name in out_names:
+                pkey = f"all_pred__{name}" if f"all_pred__{name}" in z.files else f"case_pred__{name}"
+                c_pkey = f"case_pred__{name}" if f"case_pred__{name}" in z.files else pkey
+                if pkey not in z.files or c_pkey not in z.files:
+                    ok = False
+                    break
+                parr = np.asarray(z[pkey], dtype=np.float64)
+                if parr.shape[0] <= int(idx.max()):
+                    ok = False
+                    break
+                p_cols.append(parr[idx].reshape(len(idx), -1))
+                cp_cols.append(np.asarray(z[c_pkey][:n_cases], dtype=np.float64).reshape(n_cases, -1))
+            if not ok:
+                continue
+            all_pred[vid] = _round_finite(np.concatenate(p_cols, axis=1))
+            case_pred[vid] = _round_finite(np.concatenate(cp_cols, axis=1))
+
+    if not all_pred:
+        return None
+    full_total = int(first["n_examples"]) if "n_examples" in first.files else n_total
+    out: dict[str, Any] = {
+        "kind": "predict1d",
+        "mode": "profile" if profile_mode else "tabular",
+        "outputs": output_labels,
+        "nExamples": n_examples or full_total,
+        "sampleIndices": idx.tolist(),
+        "allTarget": _round_finite(all_target_mat),
+        "allPred": all_pred,
+        "inputFeatures": input_labels,
+        "inputCoverage": input_coverage,
+        "inputValues": _round_finite(input_matrix),
+        "cases": [{"index": i, "label": f"Validation example {i + 1}"} for i in range(n_cases)],
+        "caseTarget": _round_finite(case_target_mat),
+        "casePred": case_pred,
+        "versionsWithRollout": [v["id"] for v in versions if v["id"] in all_pred],
+    }
+    if profile_mode and case_profile_target is not None:
+        out["x"] = list(range(first_target_shape[0]))
+        out["caseProfileTarget"] = _round_finite(case_profile_target)
+        out["caseProfilePred"] = case_profile_pred
+        if case_in_profile is not None:
+            out["caseInputProfile"] = case_in_profile
+    return out
+
+
+def build_predict(versions: list[dict], npzs: dict[str, Path], out_dir: Path, spec: Any,
+                  n_examples: int | None) -> dict | None:
+    with np.load(next(iter(npzs.values())), allow_pickle=True) as first:
+        layout = predict_layout(first)
+    if layout == "predict2d":
+        return build_predict2d(versions, npzs, out_dir, spec, n_examples)
+    return build_predict1d(versions, npzs, spec, n_examples)
+
+
 def rollout_files(run_dir: Path, versions: list[dict], admitted_rows: dict[str, dict]) -> dict[str, Path]:
     """The stored rollout of each version: the file the admitted attempt's trace row names
     (``rolloutArtifact``), else ``rollouts/<version>@*.npz``."""
@@ -742,6 +1101,9 @@ def build_rollout(run_dir: Path, out_dir: Path, versions: list[dict], admitted_r
         try:
             with np.load(next(iter(npzs.values())), allow_pickle=True) as first:
                 truth = first["truth_0"] if "truth_0" in first.files else None
+                predict_flag = truth is None and is_predict_archive(first)
+            if predict_flag:
+                return build_predict(versions, npzs, out_dir, spec, n_examples)
             if truth is not None:
                 layout = rollout_layout(truth, spec)
                 if layout == "series":
@@ -852,9 +1214,7 @@ def replace_viewer_dir(out_dir: Path) -> None:
 
 def split_text(spec: Any, trace: list[dict] | None = None) -> str:
     """Split sizes from the dataset's ``ProblemSpec`` (or ``predictExamples`` in trace); empty without one."""
-    if spec is None:
-        return ""
-    if getattr(spec, "protocol", "rollout") == "predict":
+    if spec is None or getattr(spec, "protocol", "rollout") == "predict":
         ex = next((r.get("predictExamples") for r in (trace or []) if isinstance(r.get("predictExamples"), dict)), None)
         if isinstance(ex, dict) and all(k in ex for k in ("train", "val")):
             parts = [f"{ex['train']} training, {ex['val']} validation"]

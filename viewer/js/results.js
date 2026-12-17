@@ -7,7 +7,7 @@ import { state, on, emit, versions, version, metricMeta, selected, colorFor, tog
 const VIRIDIS = lut(viridisRgb);
 const RDBU = lut((t) => rdbuRgb(1 - t)); // red = simulation above data, blue = below
 const cache = new Map();                  // decoded frame stacks
-const play = { step: 0, timer: null, playing: true, field: 0, sample: 0, channelView: "all" };
+const play = { step: 0, timer: null, playing: true, field: 0, sample: 0, inputIdx: 0, channelView: "all" };
 let foldState = { fields: true, curve: true, table: true };
 const tableOpen = {};                     // metric group -> all rows shown
 
@@ -182,6 +182,8 @@ function renderStandard(host, r) {
   if (r.kind === "series") return renderSeries(host, r);
   if (r.kind === "clip") return renderClips(host, r);
   if (r.kind === "profile1d") return renderProfile1d(host, r);
+  if (r.kind === "predict1d") return renderPredict1d(host, r);
+  if (r.kind === "predict2d") return renderPredict2d(host, r);
 }
 
 // Generic view of 1D profiles: data, start profile and simulations at one lead, with a lead slider.
@@ -409,6 +411,300 @@ function renderClips(host, r) {
   $("#clips-sync").addEventListener("click", () => host.querySelectorAll("video").forEach((vd) => { vd.currentTime = 0; vd.play(); }));
 }
 
+const SCATTERS = new Map();
+let scatterSeq = 0;
+
+function scatterPlot({ xVals, pointsSeries, height = 225, diagonal = false, zeroLine = false, xLabel = "", yLabel = "", title = "", indices = [] }) {
+  const W = 440, H = height, m = { l: 54, r: 14, t: 18, b: 36 };
+  const xs = [], ys = [];
+  for (let i = 0; i < xVals.length; i++) {
+    const xv = xVals[i];
+    if (!Number.isFinite(xv)) continue;
+    for (const s of pointsSeries) {
+      const yv = s.y[i];
+      if (Number.isFinite(yv)) { xs.push(xv); ys.push(yv); }
+    }
+  }
+  if (!xs.length) return `<div class="chart-note">No finite points for ${esc(title || yLabel)}.</div>`;
+  let xLo = Math.min(...xs), xHi = Math.max(...xs);
+  let yLo = Math.min(...ys, zeroLine ? 0 : Infinity), yHi = Math.max(...ys, zeroLine ? 0 : -Infinity);
+  if (diagonal) { const lo = Math.min(xLo, yLo), hi = Math.max(xHi, yHi); xLo = yLo = lo; xHi = yHi = hi; }
+  const pxPad = (xHi - xLo) * 0.06 || Math.abs(xLo) * 0.1 || 1;
+  const pyPad = (yHi - yLo) * 0.06 || Math.abs(yLo) * 0.1 || 1;
+  xLo -= pxPad; xHi += pxPad; yLo -= pyPad; yHi += pyPad;
+  const sx = scaleFn(xLo, xHi, m.l, W - m.r);
+  const sy = scaleFn(yLo, yHi, H - m.b, m.t);
+  const sid = ++scatterSeq;
+  SCATTERS.set(sid, { xVals, pointsSeries, indices, xLabel, yLabel, sx, sy, W, H, m });
+  if (SCATTERS.size > 80) SCATTERS.delete(SCATTERS.keys().next().value);
+  const parts = [`<div class="scatter-wrap" data-sid="${sid}">`];
+  if (title) parts.push(`<div class="chart-note" style="margin-bottom:2px"><b>${esc(title)}</b></div>`);
+  parts.push(`<svg class="chart" viewBox="0 0 ${W} ${H}" style="max-height:${Math.round(H * 1.35)}px"><g class="grid">`);
+  for (const t of niceTicks(yLo, yHi, 5)) parts.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${sy(t)}" y2="${sy(t)}"/>`);
+  parts.push(`</g><g class="axis">`);
+  for (const t of niceTicks(yLo, yHi, 5)) parts.push(`<text x="${m.l - 6}" y="${sy(t) + 3}" text-anchor="end">${fmt(t, 3)}</text>`);
+  for (const t of niceTicks(xLo, xHi, 6)) parts.push(`<text x="${sx(t)}" y="${H - m.b + 13}" text-anchor="middle">${fmt(t, 3)}</text>`);
+  parts.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}"/>`);
+  if (xLabel) parts.push(`<text x="${(m.l + W - m.r) / 2}" y="${H - 4}" text-anchor="middle">${esc(xLabel)}</text>`);
+  if (yLabel) parts.push(`<text x="12" y="${(m.t + H - m.b) / 2}" text-anchor="middle" transform="rotate(-90 12 ${(m.t + H - m.b) / 2})">${esc(yLabel)}</text>`);
+  if (diagonal) parts.push(`<line x1="${sx(xLo)}" x2="${sx(xHi)}" y1="${sy(xLo)}" y2="${sy(xHi)}" stroke="#8c8c8c" stroke-dasharray="5 4"/>`);
+  if (zeroLine) parts.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${sy(0)}" y2="${sy(0)}" stroke="#8c8c8c" stroke-dasharray="4 3"/>`);
+  parts.push(`</g>`);
+  const radius = xVals.length > 250 ? 2.4 : 3.2;
+  for (const s of pointsSeries) {
+    parts.push(`<g fill="${s.color}" fill-opacity="0.72">`);
+    for (let i = 0; i < xVals.length; i++) {
+      const xv = xVals[i], yv = s.y[i];
+      if (Number.isFinite(xv) && Number.isFinite(yv)) parts.push(`<circle cx="${sx(xv).toFixed(1)}" cy="${sy(yv).toFixed(1)}" r="${radius}"/>`);
+    }
+    parts.push(`</g>`);
+  }
+  parts.push(`<circle class="hover-pt" cx="0" cy="0" r="4.5" fill="none" stroke="#1c2026" stroke-width="1.4" visibility="hidden"/></svg><div class="chart-tip" hidden></div></div>`);
+  return parts.join("");
+}
+
+function renderPredict1d(host, r) {
+  const outputs = r.outputs || [];
+  const feats = r.inputFeatures || [];
+  play.field = Math.min(play.field, Math.max(0, outputs.length - 1));
+  play.inputIdx = Math.min(play.inputIdx, Math.max(0, feats.length - 1));
+  play.sample = Math.min(play.sample, Math.max(0, (r.cases || []).length - 1));
+  const outIdx = play.field;
+  const inIdx = play.inputIdx;
+  const outName = outputs[outIdx] || "target";
+  const featName = feats[inIdx] || "input";
+  const ids = selected().filter((id) => r.allPred?.[id]);
+  const missing = selected().filter((id) => !r.allPred?.[id]).map((id) => version(id).short);
+
+  const outCtl = outputs.length > 1
+    ? `<label>Output <select id="pred-out">${outputs.map((f, i) => `<option value="${i}" ${i === outIdx ? "selected" : ""}>${esc(f)}</option>`).join("")}</select></label>` : "";
+  const inCtl = feats.length > 0
+    ? `<label>Input feature <select id="pred-in">${feats.map((f, i) => `<option value="${i}" ${i === inIdx ? "selected" : ""}>${esc(f)}</option>`).join("")}</select></label>` : "";
+  const sampleCtl = r.mode === "profile" && r.cases?.length
+    ? `<label>Example <select id="ctl-sample">${r.cases.map((s, i) => `<option value="${i}" ${i === play.sample ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select></label>` : "";
+
+  const obsAll = (r.allTarget || []).map((row) => row[outIdx]);
+  const predSeries = ids.map((id) => ({ id, color: colorFor(id), label: version(id).short, y: r.allPred[id].map((row) => row[outIdx]) }));
+  const residSeries = ids.map((id) => ({ id, color: colorFor(id), label: version(id).short, y: r.allPred[id].map((row, i) => Number.isFinite(row[outIdx]) && Number.isFinite(obsAll[i]) ? row[outIdx] - obsAll[i] : null) }));
+
+  // Input -> Output 1D response view (sorted by selected input feature).
+  let ioHtml = "";
+  if (feats.length > 0 && r.inputValues?.length) {
+    const useAll = r.inputCoverage === "all" && r.inputValues.length === obsAll.length;
+    const rawX = r.inputValues.map((row) => row[inIdx]);
+    const obsY = useAll ? obsAll : (r.caseTarget || []).map((row) => row[outIdx]);
+    const order = rawX.map((x, i) => ({ x, i })).filter((p) => Number.isFinite(p.x)).sort((a, b) => a.x - b.x || a.i - b.i);
+    const xs = order.map((p) => p.x);
+    const obsSorted = order.map((p) => obsY[p.i]);
+    const ioSeries = ids.map((id) => {
+      const src = useAll ? r.allPred[id] : r.casePred?.[id];
+      return src ? { id, color: colorFor(id), y: order.map((p) => src[p.i]?.[outIdx]), dots: !useAll || order.length <= 24 } : null;
+    }).filter(Boolean);
+    const covNote = useAll
+      ? `${order.length} validation examples plotted by ${featName} (stored in all_input__).`
+      : `${order.length} stored validation case examples (full validation targets and predictions are in the parity plots above).`;
+    ioHtml = `<div class="chart-note"><b>Input → Output</b> (${esc(outName)} vs ${esc(featName)})</div>
+      <div data-annot="results:predict:io">${lineChart({ xs, series: [{ y: obsSorted, cls: "observed" }, ...ioSeries], height: 220, xLabel: featName, yLabel: outName })}</div>
+      <div class="chart-note">${esc(covNote)}</div>`;
+  }
+
+  // Optional 1D profile plots when mode === "profile".
+  let profileHtml = "";
+  if (r.mode === "profile" && r.caseProfileTarget?.[play.sample]) {
+    const k = play.sample;
+    const xs = r.x || r.caseProfileTarget[k].map((_, i) => i);
+    const pObs = r.caseProfileTarget[k];
+    const pLines = ids.filter((id) => r.caseProfilePred?.[id]?.[k]).map((id) => ({ id, color: colorFor(id), y: r.caseProfilePred[id][k] }));
+    const inCurve = r.caseInputProfile?.[k];
+    profileHtml = `
+      ${inCurve ? `<div class="chart-note"><b>Input profile</b> (${esc(r.cases[k]?.label || "")})</div>${lineChart({ xs, series: [{ y: inCurve, cls: "baseline", label: "Input" }], height: 140, xLabel: "", yLabel: feats[0] || "input" })}` : ""}
+      <div class="chart-note"><b>Output profile</b> (Observed vs predict())</div>
+      ${lineChart({ xs, series: [{ y: pObs, cls: "observed" }, ...pLines], height: 210, xLabel: "index", yLabel: outName })}
+      <div class="chart-note">Residual (predicted − observed)</div>
+      ${lineChart({ xs, series: pLines.map((l) => ({ id: l.id, color: l.color, y: l.y.map((v, i) => v - pObs[i]) })), height: 110, zero: true, xLabel: "" })}`;
+  }
+
+  // Stored validation sample table.
+  let tableHtml = "";
+  if (r.cases?.length && r.caseTarget?.length) {
+    const featSlice = feats.slice(0, 6);
+    const rows = r.cases.map((c, k) => {
+      const xVals = (r.inputValues?.[k] || []).slice(0, featSlice.length);
+      const obsVal = r.caseTarget[k]?.[outIdx];
+      const vCells = ids.map((id) => {
+        const pv = r.casePred?.[id]?.[k]?.[outIdx];
+        const err = Number.isFinite(pv) && Number.isFinite(obsVal) ? pv - obsVal : null;
+        return `<td>${fmt(pv, 4)}</td><td>${err === null ? "—" : `${err >= 0 ? "+" : ""}${fmt(err, 3)}`}</td>`;
+      }).join("");
+      return `<tr><td>${k + 1}</td>${xVals.map((v) => `<td>${fmt(v, 3)}</td>`).join("")}<td><b>${fmt(obsVal, 4)}</b></td>${vCells}</tr>`;
+    }).join("");
+    tableHtml = `<details class="predict-cases"><summary class="chart-note" style="cursor:pointer">Stored validation sample values (${r.cases.length} examples)</summary>
+      <div class="predict-table-wrap"><table class="metrics predict-table"><thead><tr><th>#</th>${featSlice.map((f) => `<th>${esc(f)}</th>`).join("")}<th>Observed (${esc(outName)})</th>${ids.map((id) => `<th>${esc(version(id).short)} pred</th><th>err</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div></details>`;
+  }
+
+  host.innerHTML = `<div class="controls">${outCtl}${inCtl}${sampleCtl}<span class="muted" style="font-size:.75rem">${obsAll.length} of ${r.nExamples || obsAll.length} validation examples shown</span></div>
+    <div class="legend"><span><i style="border-color:#1c2026"></i>Observed / y = x</span>${ids.map((id) => `<span><i style="border-color:${colorFor(id)}"></i>${esc(version(id).short)}</span>`).join("")}</div>
+    ${profileHtml}
+    <div class="predict-scatter-grid" data-annot="results:predict:scatter">
+      ${scatterPlot({ xVals: obsAll, pointsSeries: predSeries, diagonal: true, xLabel: `Observed ${outName}`, yLabel: `Predicted ${outName}`, title: "Predicted vs Observed", indices: r.sampleIndices || [] })}
+      ${scatterPlot({ xVals: obsAll, pointsSeries: residSeries, zeroLine: true, xLabel: `Observed ${outName}`, yLabel: "Residual", title: "Residual (predicted − observed)", indices: r.sampleIndices || [] })}
+    </div>
+    ${ioHtml}
+    ${missing.length ? `<div class="chart-note">No stored predictions for ${esc(missing.join(", "))}.</div>` : ""}
+    ${tableHtml}`;
+
+  $("#pred-out", host)?.addEventListener("change", (e) => { play.field = +e.target.value; renderFields(); });
+  $("#pred-in", host)?.addEventListener("change", (e) => { play.inputIdx = +e.target.value; renderFields(); });
+  $("#ctl-sample", host)?.addEventListener("change", (e) => { play.sample = +e.target.value; renderFields(); });
+}
+
+async function renderPredict2d(host, r) {
+  const outputs = r.outputs || [];
+  const inputs = r.inputs || [];
+  play.field = Math.min(play.field, Math.max(0, outputs.length - 1));
+  play.inputIdx = Math.min(play.inputIdx, Math.max(0, inputs.length - 1));
+  play.sample = Math.min(play.sample, Math.max(0, r.samples.length - 1));
+  const c = play.field, inIdx = play.inputIdx;
+  const s = r.samples[play.sample];
+  const outSpec = s.outputs[c];
+  const inMeta = inputs[inIdx];
+  const inSample = s.inputs?.[inIdx];
+  const hasFieldInput = inMeta?.kind === "field2d" && inSample?.kind === "field2d";
+  const ids = selected();
+
+  const outCtl = outputs.length > 1
+    ? `<label>Output <select id="pred-out">${outputs.map((f, i) => `<option value="${i}" ${i === c ? "selected" : ""}>${esc(f)}</option>`).join("")}</select></label>` : "";
+  const inCtl = inputs.length > 1
+    ? `<label>Input <select id="pred-in">${inputs.map((f, i) => `<option value="${i}" ${i === inIdx ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>` : "";
+  const exCtl = `<label>Example <select id="ctl-sample">${r.samples.map((sm, i) => `<option value="${i}" ${i === play.sample ? "selected" : ""}>${esc(sm.label)}</option>`).join("")}</select></label>
+    <button class="btn" id="pred-prev" ${play.sample <= 0 ? "disabled" : ""}>Prev</button>
+    <button class="btn" id="pred-next" ${play.sample >= r.samples.length - 1 ? "disabled" : ""}>Next</button>`;
+
+  const vecBanner = !hasFieldInput && inputs.length
+    ? `<div class="chart-note">${inputs.map((m, idx) => m.kind === "vector" ? `${esc(m.name)}: ${(s.inputs[idx]?.values || []).map((v) => fmt(v, 3)).join(", ")}` : "").filter(Boolean).join(" · ")}</div>` : "";
+
+  const [lo, hi] = outSpec.range;
+  const [ilo, ihi] = hasFieldInput ? inSample.range : [0, 1];
+  const colsClass = hasFieldInput ? "field-grid predict-grid" : "field-grid";
+  const rowsHtml = ids.map((id, i) => {
+    const v = version(id);
+    const has = r.versionsWithRollout.includes(id);
+    const close = i === 0 ? "" : `<button data-close="${esc(id)}">× remove</button>`;
+    const label = `<div class="rowlabel" style="border-color:${colorFor(id)}"><span>${esc(v.short)}${i === 0 ? " · primary" : ""}</span><span class="escale" data-prmse="${esc(id)}"></span><span class="escale" data-escale="${esc(id)}"></span>${close}</div>`;
+    const inCell = hasFieldInput ? `<div class="field-cell"><canvas data-role="input" data-id="${esc(id)}" data-annot="results:predict:input"></canvas></div>` : "";
+    const dataCell = `<div class="field-cell"><canvas data-role="data" data-id="${esc(id)}" data-annot="results:field:data"></canvas></div>`;
+    if (!has) return `${label}${inCell}${dataCell}<div class="field-cell" style="grid-column: span 2"><div class="empty">No stored predictions for ${esc(v.short)}.</div></div>`;
+    return `${label}${inCell}${dataCell}<div class="field-cell"><canvas data-role="sim" data-id="${esc(id)}" data-annot="results:field:sim:${esc(v.short)}"></canvas></div><div class="field-cell"><canvas data-role="err" data-id="${esc(id)}" data-annot="results:field:error:${esc(v.short)}"></canvas></div>`;
+  }).join("");
+
+  const gridH = Math.round(Math.min(340, Math.max(190, 220 * Math.sqrt(outSpec.height / outSpec.width))));
+  host.style.setProperty("--field-h", `${gridH}px`);
+  host.innerHTML = `<div class="controls">${outCtl}${inCtl}${exCtl}<span class="muted" style="font-size:.75rem">${r.samples.length} stored examples (metric uses all ${r.nExamples || r.samples.length})</span></div>
+    ${vecBanner}
+    <div class="readout" id="readout">Hover a field to read values.</div>
+    <div class="${colsClass}">
+      <div></div>${hasFieldInput ? `<div class="colhead">Input (${esc(inMeta.name)})</div>` : ""}<div class="colhead">Observed (${esc(outSpec.name)})</div><div class="colhead">Predicted</div><div class="colhead">Error = predicted − observed</div>
+      <div></div>${hasFieldInput ? `<div class="cbar"><span>${fmt(ilo, 2)}</span><canvas id="cb-in" width="90" height="1"></canvas><span>${fmt(ihi, 2)}</span></div>` : ""}
+      <div class="cbar"><span>${fmt(lo, 2)}</span><canvas id="cb-data" width="90" height="1"></canvas><span>${fmt(hi, 2)}</span></div>
+      <div class="cbar"><span>${fmt(lo, 2)}</span><canvas id="cb-sim" width="90" height="1"></canvas><span>${fmt(hi, 2)}</span></div>
+      <div class="cbar"><span id="cb-err-lo"></span><canvas id="cb-err" width="90" height="1"></canvas><span id="cb-err-hi"></span></div>
+      ${rowsHtml}
+    </div>`;
+
+  for (const [id, table] of [["cb-in", VIRIDIS], ["cb-data", VIRIDIS], ["cb-sim", VIRIDIS], ["cb-err", RDBU]]) paintBar($(`#${id}`, host), table);
+  $("#pred-out", host)?.addEventListener("change", (e) => { play.field = +e.target.value; renderFields(); });
+  $("#pred-in", host)?.addEventListener("change", (e) => { play.inputIdx = +e.target.value; renderFields(); });
+  $("#ctl-sample", host)?.addEventListener("change", (e) => { play.sample = +e.target.value; renderFields(); });
+  $("#pred-prev", host)?.addEventListener("click", () => { if (play.sample > 0) { play.sample -= 1; renderFields(); } });
+  $("#pred-next", host)?.addEventListener("click", () => { if (play.sample < r.samples.length - 1) { play.sample += 1; renderFields(); } });
+  host.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => toggleCompare(b.dataset.close)));
+
+  const truth = await decodeSprite(outSpec.truth, outSpec.width, outSpec.height, 1);
+  const inImg = hasFieldInput ? await decodeSprite(inSample.data, inSample.width, inSample.height, 1) : null;
+  const preds = new Map(), errs = new Map(), scales = new Map(), rmses = new Map();
+  await Promise.all(ids.filter((id) => r.versionsWithRollout.includes(id)).map(async (id) => {
+    const ro = await loadRollout(id);
+    const ps = ro?.samples?.[play.sample];
+    if (!ps) return;
+    preds.set(id, await decodeSprite(ps.pred[c], outSpec.width, outSpec.height, 1));
+    if (ps.error?.[c]) { errs.set(id, await decodeSprite(ps.error[c], outSpec.width, outSpec.height, 1)); scales.set(id, ps.errorScale[c]); }
+    if (Array.isArray(ps.rmse) && Number.isFinite(ps.rmse[c])) rmses.set(id, ps.rmse[c]);
+  }));
+  if (!host.isConnected || !$("#readout", host)) return;
+
+  const span = (hi - lo) / 255;
+  const inSpan = (ihi - ilo) / 255;
+  const shared = Math.max(0, ...scales.values());
+  $("#cb-err-lo", host).textContent = `−${fmt(shared, 2)}`;
+  $("#cb-err-hi", host).textContent = `+${fmt(shared, 2)}`;
+  host.querySelectorAll("[data-escale]").forEach((el) => {
+    const sc = scales.get(el.dataset.escale);
+    el.textContent = sc === undefined ? "" : `error within ±${fmt(sc, 2)}`;
+  });
+  host.querySelectorAll("[data-prmse]").forEach((el) => {
+    const rv = rmses.get(el.dataset.prmse);
+    el.textContent = rv === undefined ? "" : `example RMSE ${fmt(rv, 3)}`;
+  });
+  const errorAt = (id, k) => {
+    const q = errs.get(id)?.data[k];
+    return q ? ((q - 128) / 127) * scales.get(id) : NaN;
+  };
+  const flip = r.origin === "lower";
+  host.querySelectorAll("canvas[data-role]").forEach((cv) => {
+    const role = cv.dataset.role;
+    const W = role === "input" ? inSample.width : outSpec.width;
+    const H = role === "input" ? inSample.height : outSpec.height;
+    cv.width = W; cv.height = H;
+    const ctx = cv.getContext("2d");
+    const img = ctx.createImageData(W, H);
+    const pred = preds.get(cv.dataset.id);
+    for (let y = 0; y < H; y++) {
+      const sy = flip ? H - 1 - y : y;
+      for (let x = 0; x < W; x++) {
+        const k = sy * W + x;
+        let r0, g0, b0;
+        if (role === "input") { const q = inImg.data[k] * 3; r0 = VIRIDIS[q]; g0 = VIRIDIS[q + 1]; b0 = VIRIDIS[q + 2]; }
+        else if (role === "data") { const q = truth.data[k] * 3; r0 = VIRIDIS[q]; g0 = VIRIDIS[q + 1]; b0 = VIRIDIS[q + 2]; }
+        else if (!pred) { r0 = g0 = b0 = 240; }
+        else if (role === "sim") { const q = pred.data[k] * 3; r0 = VIRIDIS[q]; g0 = VIRIDIS[q + 1]; b0 = VIRIDIS[q + 2]; }
+        else {
+          const e = errorAt(cv.dataset.id, k);
+          if (!Number.isFinite(e)) { r0 = g0 = b0 = 160; }
+          else {
+            const q = Math.max(0, Math.min(255, Math.round(127.5 + (shared > 0 ? e / shared : 0) * 127.5))) * 3;
+            r0 = RDBU[q]; g0 = RDBU[q + 1]; b0 = RDBU[q + 2];
+          }
+        }
+        const o = (y * W + x) * 4;
+        img.data[o] = r0; img.data[o + 1] = g0; img.data[o + 2] = b0; img.data[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  });
+
+  host.querySelectorAll("canvas[data-role]").forEach((cv) => {
+    cv.addEventListener("mousemove", (e) => {
+      const role = cv.dataset.role;
+      const W = role === "input" ? inSample.width : outSpec.width;
+      const H = role === "input" ? inSample.height : outSpec.height;
+      const rect = cv.getBoundingClientRect();
+      const fx = Math.max(0, Math.min(0.999999, (e.clientX - rect.left) / rect.width));
+      const fy = Math.max(0, Math.min(0.999999, (e.clientY - rect.top) / rect.height));
+      const syFrac = flip ? 1 - 1e-6 - fy : fy;
+      const x = Math.floor(fx * W), y = Math.floor(syFrac * H);
+      const ox = Math.floor(fx * outSpec.width), oy = Math.floor(syFrac * outSpec.height);
+      const k = oy * outSpec.width + ox;
+      const id = preds.has(cv.dataset.id) ? cv.dataset.id : state.primary;
+      const pred = preds.get(id);
+      const d = lo + truth.data[k] * span;
+      const sv = pred ? lo + pred.data[k] * span : NaN;
+      const ik = inImg ? Math.floor(syFrac * inSample.height) * inSample.width + Math.floor(fx * inSample.width) : 0;
+      const iv = inImg ? ilo + inImg.data[ik] * inSpan : NaN;
+      $("#readout", host).textContent = `${hasFieldInput ? `input ${fmt(iv, 3)} · ` : ""}row ${y}, column ${x} · observed ${fmt(d, 3)} · predicted ${fmt(sv, 3)} · error ${fmt(errorAt(id, k), 2)}`;
+    });
+  });
+}
+
 function xOf(r, i) {
   return r.timeUnit === "frame" || r.timeUnit === "step" ? i + 1 : Number(((i + 1) * (r.dt || 1)).toPrecision(6));
 }
@@ -506,6 +802,9 @@ function lineChart({ xs, series, height = 220, log = false, zero = false, xLabel
 }
 
 function onChartMove(e) {
+  const sWrap = e.target.closest?.(".scatter-wrap");
+  document.querySelectorAll(".scatter-wrap.hovering").forEach((w) => { if (w !== sWrap) hideScatterTip(w); });
+  if (sWrap) showScatterTip(sWrap, e);
   const wrap = e.target.closest?.(".chart-wrap");
   document.querySelectorAll(".chart-wrap.hovering").forEach((w) => { if (w !== wrap) hideTip(w); });
   if (!wrap) return;
@@ -533,6 +832,48 @@ function hideTip(wrap) {
   const tip = wrap.querySelector(".chart-tip");
   if (tip) tip.hidden = true;
   wrap.querySelector(".hover-line")?.setAttribute("visibility", "hidden");
+}
+
+function showScatterTip(wrap, e) {
+  const sc = SCATTERS.get(+wrap.dataset.sid);
+  const svg = wrap.querySelector("svg");
+  if (!sc || !svg) return;
+  const rect = svg.getBoundingClientRect();
+  const px = ((e.clientX - rect.left) / rect.width) * sc.W;
+  const py = ((e.clientY - rect.top) / rect.height) * sc.H;
+  let bestI = -1, bestDist = Infinity;
+  for (let i = 0; i < sc.xVals.length; i++) {
+    const xv = sc.xVals[i];
+    if (!Number.isFinite(xv)) continue;
+    const gx = sc.sx(xv);
+    for (const s of sc.pointsSeries) {
+      const yv = s.y[i];
+      if (!Number.isFinite(yv)) continue;
+      const d2 = (gx - px) ** 2 + (sc.sy(yv) - py) ** 2;
+      if (d2 < bestDist) { bestDist = d2; bestI = i; }
+    }
+  }
+  if (bestI < 0 || bestDist > 625) return hideScatterTip(wrap);
+  const primaryY = sc.pointsSeries.find((s) => Number.isFinite(s.y[bestI]))?.y[bestI];
+  const pt = svg.querySelector(".hover-pt");
+  const cx = sc.sx(sc.xVals[bestI]), cy = sc.sy(primaryY);
+  pt.setAttribute("cx", cx); pt.setAttribute("cy", cy); pt.setAttribute("visibility", "visible");
+  const rows = sc.pointsSeries.filter((s) => Number.isFinite(s.y[bestI])).map((s) => `<div class="r"><i style="background:${s.color}"></i>${esc(s.label)}<b style="margin-left:auto;font-weight:400">${fmt(s.y[bestI], 4)}</b></div>`);
+  const exNum = sc.indices?.[bestI] !== undefined ? sc.indices[bestI] + 1 : bestI + 1;
+  const tip = wrap.querySelector(".chart-tip");
+  tip.innerHTML = `<div class="muted">Example ${exNum} · ${esc(sc.xLabel)}: ${fmt(sc.xVals[bestI], 4)}</div>${rows.join("")}`;
+  tip.hidden = false;
+  const left = (cx / sc.W) * rect.width;
+  tip.style.left = `${left + 12 + tip.offsetWidth > rect.width ? left - tip.offsetWidth - 12 : left + 12}px`;
+  tip.style.top = "6px";
+  wrap.classList.add("hovering");
+}
+
+function hideScatterTip(wrap) {
+  wrap.classList.remove("hovering");
+  const tip = wrap.querySelector(".chart-tip");
+  if (tip) tip.hidden = true;
+  wrap.querySelector(".hover-pt")?.setAttribute("visibility", "hidden");
 }
 
 function barChart(vals) {
@@ -662,7 +1003,7 @@ export function initResults() {
   on("run", (detail) => {
     // A refresh of the open run (new versions while it runs) keeps the player, the folds and the
     // open metric groups; a newly opened run starts from the defaults.
-    if (!detail?.refresh) { play.field = 0; play.sample = 0; play.step = 0; play.playing = true; play.channelView = "all"; play.view = null; for (const g of Object.keys(tableOpen)) delete tableOpen[g]; pinnedMetric = state.activeMetric; }
+    if (!detail?.refresh) { play.field = 0; play.sample = 0; play.inputIdx = 0; play.step = 0; play.playing = true; play.channelView = "all"; play.view = null; for (const g of Object.keys(tableOpen)) delete tableOpen[g]; pinnedMetric = state.activeMetric; }
     for (const k of [...cache.keys()]) if (detail?.refresh && !k.startsWith("data:")) cache.delete(k);
     renderResults();
   });

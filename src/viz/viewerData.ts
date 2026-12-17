@@ -25,7 +25,7 @@ export interface ViewerDataRun {
   label: string;
   datasetId: string;
   versions: number;
-  rollout: "field2d" | "profile1d" | "series" | "clip" | "none";
+  rollout: "field2d" | "profile1d" | "series" | "predict1d" | "predict2d" | "clip" | "none";
 }
 
 export interface ViewerDataResult {

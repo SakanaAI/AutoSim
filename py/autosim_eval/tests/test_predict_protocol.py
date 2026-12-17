@@ -746,3 +746,22 @@ def test_predict_result_archive_is_staged(spec, tmp_path):
     with np.load(path, allow_pickle=True) as art:
         assert int(art["predict_format"]) == 1 and int(art["n_examples"]) == 128 and int(art["n_samples"]) == 8
         assert art["all_pred__y"].shape == (128, 2) and art["case_input__x"].shape == (8, 2)
+        assert art["all_input__x"].shape == (128, 2)
+
+
+def test_predict_result_archive_skips_oversized_all_input(spec, tmp_path):
+    """Large 2D inputs stay in case_input__* without bloating the staged npz with all_input__*."""
+    from autosim_eval import predict_eval  # noqa: PLC0415
+
+    path = tmp_path / "big.npz"
+    proto = {"inputs": ["field"], "outputs": ["out"]}
+    split = {
+        "n": 64,
+        "inputs": {"field": np.zeros((64, 128, 128), dtype=np.float32)},
+        "targets": {"out": np.zeros((64, 128, 128), dtype=np.float32)},
+    }
+    predict_eval.stage_predict_artifact(str(path), {"simulationId": "s1", "datasetId": "d1"}, {"valRmse": 0.1},
+                                        proto, split, {"out": np.zeros((64, 128, 128), dtype=np.float32)})
+    with np.load(path, allow_pickle=True) as art:
+        assert "case_input__field" in art.files and art["case_input__field"].shape == (8, 128, 128)
+        assert "all_input__field" not in art.files

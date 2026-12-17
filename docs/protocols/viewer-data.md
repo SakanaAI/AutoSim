@@ -29,7 +29,7 @@ to replace a directory that does not hold viewer data. Other files of `<out>` ar
 
 A `runs.json` entry is `{key, title, description, label, datasetId, versions, rollout}`, where
 `versions` is the number of admitted versions and `rollout` the kind of the rollout view (`field2d`,
-`profile1d`, `series`, `clip` or `none`).
+`profile1d`, `series`, `predict1d`, `predict2d`, `clip` or `none`).
 
 ## Sources
 
@@ -130,6 +130,17 @@ Read from the stored rollouts, `rollouts/<version id>@<attempt>.npz` (the admitt
   percentile of the absolute error of the sample's frames for that field (the largest absolute error
   when the percentile is zero; `0` when the error is zero everywhere), so a version with a small
   error shows its pattern.
+- `predict1d`: non-autoregressive `predict` archive (`predict_format = 1` or `all_target__*` without
+  `truth_0`) whose outputs have at most one non-singleton axis per example. Fields `mode`
+  (`tabular` or `profile`), `outputs`, `nExamples`, `sampleIndices`, `allTarget`, `allPred`,
+  `inputFeatures`, `inputCoverage` (`all` or `cases`), `inputValues`, `cases`, `caseTarget`,
+  `casePred`, and (for 1D curve outputs) `x`, `caseProfileTarget`, `caseProfilePred`,
+  `caseInputProfile`.
+- `predict2d`: `predict` archive whose output has at least two axes > 1 per example. Fields
+  `outputs`, `inputs` (`field2d` or `vector` metadata), `origin`, `samples` (`index`, `label`,
+  `height`, `width`, `outputs` PNG sprites and `[lo, hi]` ranges, `inputs` PNG sprites or numeric
+  vectors), `nExamples`, `sliceNote`. Per-version `rollout/<version id>.json` holds `pred`, `error`,
+  `errorScale`, and per-example `rmse`.
 - `clip`: no stored rollout, and `<run>/viz/<version id>*.mp4` exist. Fields `clips`, `clipLayout`.
 
 All kinds carry `kind` and `versionsWithRollout`. `perStep.valRmse` is the scorer's per-step RMSE

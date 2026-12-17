@@ -435,3 +435,66 @@ def test_dt_keeps_six_significant_digits():
 
     assert vd.time_axis(Z(dt=np.array([np.float64(np.float32(0.1))])), None) == (0.1, "step")
     assert vd.time_axis(Z(dt=np.array([np.nan])), None) == (1.0, "step")
+
+
+def test_build_predict1d_tabular_and_legacy_pairs_format(tmp_path):
+    p1 = tmp_path / "rollouts" / "ds-v1@a.npz"
+    p2 = tmp_path / "rollouts" / "ds-v2@b.npz"
+    p1.parent.mkdir(parents=True, exist_ok=True)
+    x_all = np.arange(20, dtype=np.float32).reshape(10, 2)
+    y_all = (x_all[:, :1] * 2.0 + 1.0).astype(np.float32)
+    np.savez(p1, predict_format=np.int64(1), n_samples=np.int64(4), n_examples=np.int64(10),
+             input_names=np.array(["params"], dtype=object), output_names=np.array(["y"], dtype=object),
+             all_target__y=y_all, all_pred__y=(y_all + 0.1).astype(np.float32),
+             all_input__params=x_all, case_input__params=x_all[:4],
+             case_target__y=y_all[:4], case_pred__y=(y_all[:4] + 0.1).astype(np.float32))
+    np.savez(p2, pairs_format=np.int64(1), n_samples=np.int64(4), n_examples=np.int64(10),
+             input_names=np.array(["params"], dtype=object), output_names=np.array(["y"], dtype=object),
+             all_target__y=y_all, all_pred__y=(y_all - 0.1).astype(np.float32),
+             case_input__params=x_all[:4], case_target__y=y_all[:4],
+             case_pred__y=(y_all[:4] - 0.1).astype(np.float32))
+    versions = [{"id": "ds-v1"}, {"id": "ds-v2"}]
+    w = []
+    out_all = vd.build_rollout(tmp_path, tmp_path / "out1", versions, {}, None, 10, w)
+    assert out_all["kind"] == "predict1d" and out_all["mode"] == "tabular"
+    assert out_all["inputCoverage"] == "all" and len(out_all["inputValues"]) == 10
+    assert out_all["outputs"] == ["y"] and out_all["versionsWithRollout"] == ["ds-v1", "ds-v2"]
+    assert not w
+
+    # Legacy pairs_format archive as first version falls back cleanly to case_input__*
+    out_cases = vd.build_predict([{"id": "ds-v2"}], {"ds-v2": p2}, tmp_path / "out2", None, 10)
+    assert out_cases["kind"] == "predict1d" and out_cases["inputCoverage"] == "cases"
+    assert len(out_cases["inputValues"]) == 4 and len(out_cases["allPred"]["ds-v2"]) == 10
+
+
+def test_build_predict1d_profile_and_predict2d(tmp_path):
+    prof = tmp_path / "prof" / "rollouts" / "p-v1@a.npz"
+    prof.parent.mkdir(parents=True, exist_ok=True)
+    x1 = np.linspace(0, 1, 16, dtype=np.float32)[None, :].repeat(5, axis=0)
+    y1 = (x1 ** 2).astype(np.float32)
+    np.savez(prof, predict_format=np.int64(1), n_samples=np.int64(3), n_examples=np.int64(5),
+             input_names=np.array(["grid"], dtype=object), output_names=np.array(["curve"], dtype=object),
+             all_target__curve=y1, all_pred__curve=(y1 + 0.01).astype(np.float32),
+             case_target__curve=y1[:3], case_pred__curve=(y1[:3] + 0.01).astype(np.float32),
+             case_input__grid=x1[:3])
+    r1 = vd.build_rollout(tmp_path / "prof", tmp_path / "outp", [{"id": "p-v1"}], {}, None, 5, [])
+    assert r1["kind"] == "predict1d" and r1["mode"] == "profile"
+    assert len(r1["x"]) == 16 and len(r1["caseProfileTarget"]) == 3 and len(r1["caseInputProfile"]) == 3
+
+    p2d = tmp_path / "f2d" / "rollouts" / "d-v1@a.npz"
+    p2d.parent.mkdir(parents=True, exist_ok=True)
+    a2 = np.linspace(0.1, 1.0, 4 * 8 * 8, dtype=np.float32).reshape(4, 8, 8)
+    u2 = (a2 * 0.5).astype(np.float32)
+    np.savez(p2d, predict_format=np.int64(1), n_samples=np.int64(2), n_examples=np.int64(4),
+             input_names=np.array(["perm"], dtype=object), output_names=np.array(["head"], dtype=object),
+             all_target__head=u2, all_pred__head=(u2 + 0.05).astype(np.float32),
+             case_target__head=u2[:2], case_pred__head=(u2[:2] + 0.05).astype(np.float32),
+             case_input__perm=a2[:2])
+    out2d = tmp_path / "out2d"
+    r2 = vd.build_rollout(tmp_path / "f2d", out2d, [{"id": "d-v1"}], {}, None, 4, [])
+    assert r2["kind"] == "predict2d" and r2["outputs"] == ["head"]
+    assert r2["inputs"] == [{"name": "perm", "kind": "field2d"}]
+    assert len(r2["samples"]) == 2 and r2["samples"][0]["inputs"][0]["data"].startswith("data:image/png;base64,")
+    assert r2["samples"][0]["outputs"][0]["truth"].startswith("data:image/png;base64,")
+    ver_json = json.loads((out2d / "rollout" / "d-v1.json").read_text())
+    assert len(ver_json["samples"]) == 2 and ver_json["samples"][0]["rmse"][0] == pytest.approx(0.05, abs=1e-4)

@@ -654,7 +654,10 @@ def stage_predict_artifact(path: str, req: dict[str, Any], resp: dict[str, Any],
         arrays[f"case_target__{name}"] = np.asarray(split["targets"][name][:k], dtype=np.float32)
         arrays[f"case_pred__{name}"] = np.asarray(preds[name][:k], dtype=np.float32)
     for name in proto["inputs"]:
-        arrays[f"case_input__{name}"] = np.asarray(split["inputs"][name][:k], dtype=np.float32)
+        arr = np.asarray(split["inputs"][name], dtype=np.float32)
+        arrays[f"case_input__{name}"] = arr[:k]
+        if arr[:n].nbytes <= 512 * 1024:
+            arrays[f"all_input__{name}"] = arr[:n]
     tmp = path + ".tmp"
     np.savez_compressed(tmp, **arrays)
     os.replace(tmp + ".npz", path)
