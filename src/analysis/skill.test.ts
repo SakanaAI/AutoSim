@@ -410,3 +410,22 @@ describe("observation.md — the measured guards on the operator reading", () =>
     expect(chapterOf()).toContain("symbol(∇²) = −|k|²");
   });
 });
+
+describe("train_data documentation across the in-run skill tree", () => {
+  const bundle = renderAgentSkill(facts({ observe: true }));
+
+  it("documents ./train_data/ tools across router, contract, environment, and evaluation chapters", () => {
+    expect(chapter(bundle, SKILL_ROUTER_FILE)!).toContain("./train_data/");
+    const contract = chapter(bundle, "autosim/references/contract.md")!;
+    expect(contract).toContain("./train_data/eval_train.py");
+    expect(contract).not.toContain("ONLY place you get labelled data");
+    const env = chapter(bundle, "autosim/references/environment.md")!;
+    expect(env).toContain("## Training data workspace (`./train_data/`)");
+    expect(env).toContain("metadata.json");
+    expect(env).toContain("load_train.py");
+    expect(env).toContain("eval_train.py");
+    const evaluation = chapter(bundle, "autosim/references/evaluation.md")!;
+    expect(evaluation).toContain("./train_data/eval_train.py");
+    expect(evaluation).toContain("held-out `val` evaluation");
+  });
+});

@@ -9,11 +9,10 @@ description: The in-run contract, environment inventory and tool semantics for p
 ## The task in brief
 
 Write a Python `rollout(initial_window, scalars, dt, n_steps)` that
-integrates the dynamics forward and returns the predicted trajectory. The framework evaluates it
-against hidden ground truth, applies a validity gate, and stores what it admits in a shared
-knowledge base carried across datasets. Your prompt holds the per-iteration material — the
-dataset description, the parent candidate, prior findings, and the exact output instruction.
-This tree holds the parts that do not change during the run.
+predicts the trajectory from the initial window. When `./train_data/` is mounted, inspect
+training samples and test locally with `./train_data/eval_train.py`. The framework scores every
+candidate against train and hidden val splits, applies a validity gate, and stores admitted
+versions in a shared KB. Your prompt holds per-iteration context; this tree holds fixed contracts.
 
 **Emit first.** Everything here is reference. A candidate written straight from the prompt is a
 valid, scoreable turn; a turn spent reading is not.

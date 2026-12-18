@@ -2,9 +2,10 @@
 
 ## Splits
 
-`fit(train)` sees the TRAIN split WITH targets — fitting on it is the point. The val, test and
-ood splits stay hidden and are how you are scored, so a candidate that memorises train does not
-generalise.
+When mounted, `./train_data/` exposes the `train` split read-only beside `fit(train)` in the
+evaluator, and `./train_data/eval_train.py` mirrors training evaluation locally. Every iteration
+scores `train` and hidden `val` splits so overfitting is visible; admission and selection use the
+held-out `val` evaluation. Test and OOD splits remain held out.
 
 ## What "evaluated" requires
 

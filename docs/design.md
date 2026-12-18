@@ -12,9 +12,9 @@ Each admitted simulation is an executable program version for one dataset. Paren
 flowchart LR
   tree["Current simulation tree"] --> choose["Select parent and direction"]
   choose --> propose["Agent proposes one candidate"]
-  observations["Input windows and optional trusted observations"] --> propose
+  observations["Staged ./train_data/ and trusted observations"] --> propose
   propose --> preflight["Validate source and declarations"]
-  preflight --> eval["Trusted evaluation against hidden targets"]
+  preflight --> eval["Trusted evaluation against train and hidden val"]
   eval --> gate{"Admission gate"}
   gate -- admit --> add["Add Simulation, Analysis, and Lineage"]
   gate -- reject --> reject["Record attempt and dead-end evidence"]
@@ -24,11 +24,11 @@ flowchart LR
 
 Each iteration runs these steps (prompt details in [docs/prompts.md](prompts.md)):
 
-1. **Selection (from iteration 2 onward):** A separate agent call picks the parent version, writes a `selection` entry (up to 400 chars) to the append-only `journal` table, and updates the dataset description (stored in the journal only when a scientific goal is active).
-2. **Context and generation:** AutoSim builds context from the dataset, parent, active simulations, recent analyses, calibrations, observations, dead ends, and the last 8,000 characters of the journal. Iteration 0 asks for the simplest baseline; later iterations make one incremental change.
+1. **Selection (from iteration 2 onward):** A separate agent call reads the version tree (and read-only `./train_data/` when staged), picks the parent version, writes a `selection` entry (up to 400 chars) to the append-only `journal` table, and updates the dataset description (stored in the journal only when a scientific goal is active).
+2. **Context and generation:** AutoSim builds context from the dataset, parent, active simulations, recent analyses, calibrations, observations, dead ends, and the last 8,000 characters of the journal, and mounts `./train_data/` read-only into the working directory when staged. Iteration 0 asks for the simplest baseline; later iterations make one incremental change.
 3. **Preflight validation:** Checks the candidate contract, source size (<= 128 KiB), and `proposal.json` (stripping unknown keys and normalizing direction spellings, logged in `proposalNormalization`). One bounded repair round is allowed. If only `proposal.json` still fails after repair, evaluation proceeds with `proposalWaived`.
-4. **Trusted evaluation:** Runs the candidate in an isolated child process and scores predictions against hidden validation targets.
-5. **Admission and recording:** TypeScript applies the admission gate, runs the write-up call (adding a `tried` journal entry if rejected), and atomically commits the attempt, lineage, analysis, and exploration marks (`changeKind`, `fitEffect`, and `lostCause` for failed attempts; defined in [exploration-measures.md](exploration-measures.md)).
+4. **Trusted evaluation:** Runs the candidate in an isolated child process and scores predictions against both `train` and hidden `val` targets every iteration (`train*` and `val*` metrics), staging train and validation rollouts for residual cards under `rollout`.
+5. **Admission and recording:** TypeScript applies the admission gate on validation metrics, runs the write-up call (with read-only `./train_data/` available, adding a `tried` journal entry if rejected), and atomically commits the attempt, lineage, analysis, and exploration marks (`changeKind`, `fitEffect`, and `lostCause` for failed attempts; defined in [exploration-measures.md](exploration-measures.md)).
 
 ## Selection and the reported version
 
@@ -108,7 +108,8 @@ AutoSim supports two evaluation protocols declared on `ProblemSpec` / `datasets.
 
 ### Agent sandbox and filtered KB copy
 
-- **Linux (`bubblewrap`):** Every agent call runs in a mount namespace that blanks application directories, their Git repositories, seed data roots, `AUTOSIM_SANDBOX_HIDE` paths, scratch/split caches, other run bundles, and the current bundle's `attempts/`, `rollouts/`, `views/`, `analysis-content/`, `problem/`, `trace.jsonl`, `run.json`, `metrics.json`, `summary.md`, `application-seed.json`, and `kb.sqlite*` (`tool_calls.log` stays writable for the shim). The agent keeps network access to reach its model provider and normal host read/write outside the hidden paths.
+- **Linux (`bubblewrap`):** Every agent call runs in a mount namespace that blanks application directories, their Git repositories, seed data roots, `AUTOSIM_SANDBOX_HIDE` paths, scratch/split caches, other run bundles, and the current bundle's `attempts/`, `rollouts/`, `views/`, `analysis-content/`, `problem/`, `trace.jsonl`, `run.json`, `metrics.json`, `summary.md`, `application-seed.json`, and `kb.sqlite*` (`tool_calls.log` stays writable for the shim). When subprocess evaluation stages the training split (`python -m autosim_eval stage-train`, setting `AUTOSIM_INTERNAL_EVAL_SPLITS=train`), AutoSim hardens that staged directory (`0555`/`0444`) and binds it read-only (`--ro-bind`) at `./train_data/` inside each selection, modification, and write-up working directory (`train_samples.npz`, `metadata.json`, `load_train.py`, `eval_train.py`) for both `rollout` and `predict` problems. The agent keeps network access to reach its model provider and normal host read/write outside the hidden paths and `./train_data/`.
+- **Unsandboxed fallback (`macOS` / no `bubblewrap`):** When `bubblewrap` is off, AutoSim attaches `./train_data/` as a symlink to the hardened (`0555`/`0444`) staged training directory while the agent keeps normal user filesystem permissions.
 - **Per-call KB copy:** The `autosim` shim reads a filtered copy (`AUTOSIM_INTERNAL_KB`) with all `test*` and `ood*` values stripped. In modification calls, `simulation note` writes are merged back to the real KB after the call; all other edits are discarded. Selection and write-up calls get a read-only shim. If the copy fails, the call runs without KB reads (`kbCopyFailure`).
 - **macOS:** Without `bubblewrap`, the filtered copy is the only guard; the agent runs with your account permissions and can access local paths directly.
 - **Read-only inspection:** CLI inspection commands open SQLite read-only without creating `-wal` or `-shm` files, so they are safe on live runs.

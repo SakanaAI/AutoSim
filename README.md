@@ -26,7 +26,7 @@ Give AutoSim observations or trajectories of a physical system and a question ab
 We call this **programmatic regression**. AutoSim searches over complete programs, so the agent can revise the equations, boundary conditions, numerical method, and fitted parameters together. In the paper, AutoSim achieved the lowest median error at the final prediction step on 9 of 20 physical datasets among the eight methods compared, counting ties.
 
 1. **Propose a model.** The agent writes a Python (or Julia) prediction function from the data description, and can also write a `fit` function to estimate parameters from training data.
-2. **Evaluate its predictions.** AutoSim compares the predicted outputs with validation data and scores them against simple reference baselines.
+2. **Evaluate its predictions.** AutoSim computes scores on both the training data and held-out validation data, and compares validation predictions against simple reference baselines.
 3. **Revise and inspect.** The agent records what changed and can build on an earlier version. AutoSim saves the programs, scores, and analyses in a local SQLite knowledge base. At the end of the search, the evaluator tests the selected version on a separate test split.
 
 ## Install
@@ -89,6 +89,8 @@ AutoSim supports two protocols depending on whether your system evolves step by 
 - **`rollout` (time-ordered trajectories, default):** Use this when your data consists of sequential time series or 1D, 2D, or 3D grid trajectories with a constant time step `dt`. The model steps forward in time from an initial observation window and is scored against persistence and homogenizer baselines (`damped-wave`, `plankton-patches`, `turbulent-radiative-layer-2d`).
 - **`predict` (paired input-output examples):** Use this for non-autoregressive regression without a time rollout, such as tabular measurements, constitutive laws, steady-state transfer functions, or spatial boundary-value maps stored in `.npz` or `.csv`. The model defines `predict(x)` (with optional `fit(train)`) and is scored against the `train_mean` baseline. To try a minimal starter first, run `autosim example copy oscillator --example driven-oscillator --stage` (see [examples/driven-oscillator/](examples/driven-oscillator/README.md)).
 
+For both protocols, when subprocess evaluation runs, AutoSim mounts a read-only `./train_data/` workspace (`train_samples.npz`, `metadata.json`, `load_train.py`, and `eval_train.py`) into the agent's working directory so the agent can inspect training samples and verify candidate scripts locally while validation and test splits remain strictly held out.
+
 Start in a dedicated project folder with your dataset. Describe what the variables measure, their units (and sampling interval for trajectories), what inputs will be known at prediction time, and which physical behavior matters to you. Reserve independent trajectories or groups for validation and testing.
 
 For a guided setup, run `autosim skills install` in a terminal and choose your agent and installation scope. Then open the project folder in your agent and ask:
@@ -127,7 +129,7 @@ AutoSim supports Claude Code (`claude`), Codex CLI (`codex`), Gemini CLI (`gemin
 
 ## Safety
 
-On Linux with working `bubblewrap`, candidates run with a read-only filesystem, no network, and hidden application and data directories. The coding agent keeps provider network access and can access files outside the hidden directories. On macOS, Python candidates use a weaker in-process guard, and Julia candidates require Linux with `bubblewrap`. See the [sandbox guide](docs/sandbox.md) before running searches on sensitive data.
+On Linux with working `bubblewrap`, candidates run with a read-only filesystem, no network, and hidden application and data directories. The coding agent keeps provider network access, receives only the staged `./train_data/` training split mounted read-only (while validation and test data roots stay hidden), and can access host files outside the hidden directories. On macOS, Python candidates use a weaker in-process guard, and Julia candidates require Linux with `bubblewrap`. See the [sandbox guide](docs/sandbox.md) before running searches on sensitive data.
 
 ## Contributing
 

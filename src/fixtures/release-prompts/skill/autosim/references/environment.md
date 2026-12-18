@@ -24,11 +24,21 @@ Fitting tools for `fit`, ranked for the calibrate-don't-discover rule: `scipy.op
 term you cannot derive); `optuna` (numerical constants of a scheme you already wrote).
 Use finite differences across the input frames to estimate ∂ₜ.
 
+## Training data workspace (`./train_data/`)
+
+When mounted, `./train_data/` exposes the read-only `train` split:
+
+- `metadata.json`: counts, shapes, field/scalar names, `dt_values`, `channel_stats`, `n_scored_fields`.
+- `train_samples.npz` + `load_train.py`: `from load_train import load_train_samples`.
+- `eval_train.py <script.py> [--samples N] [--horizon H]`: runs `fit()` + `rollout()`, checks shape, reports `train_rmse` over scored channels.
+
+Validation and test data stay outside this workspace.
+
 ## Hardware
 
 CPU. numpy/scipy-class work; no GPU steer applies to this run.
 
 Data-plane interpreter: `<python>`.
 
-Your candidate runs in an isolated child process with the dataset directories replaced by empty
-mounts and no network. You cannot read the data files, and you cannot download anything.
+Your candidate runs in an isolated child process with held-out validation/test directories replaced by empty
+mounts and no network. Use `./train_data/` locally if mounted; do not attempt to read held-out splits or download.

@@ -37,7 +37,8 @@ Ask for:
 - Raw data location and file format (`.npz`, directory of `.npz` files, or `.csv` table for `predict`).
 - Protocol (`rollout` for time evolution, or `predict` for static input-output regression) and physical meaning and units of each field (`fields`/`scalars` for `rollout`, or `inputs`/`targets` for `predict`).
 - For `rollout`: time step `dt` (constant positive number, or per-trajectory array) and spatial layout (`0D` or regular grid with spacing and boundary conditions). For `predict`: coordinate/grid layout of inputs and outputs and any boundary conditions or auxiliary error arrays (`aux`).
-- Natural split boundary that prevents leakage (whole trajectories or examples, groups/experiments/geometries, time blocks with a gap, or explicit split column; whether a held-out `test` split is wanted or validation-only).
+- Natural split boundary that prevents leakage (`train` data is staged read-only for the search agent at `./train_data/` and passed to `fit(train)`, while `val` and optional `test` remain held out): whole trajectories or examples, groups/experiments/geometries, time blocks with a gap, or explicit split column; whether a held-out `test` split is wanted or validation-only.
+- Representative and bounded training size: because AutoSim stages the `train` split into `./train_data/` for inspection and local testing under both `rollout` and `predict`, keep `train` representative and compact (for example with `windows.limit.train` on large trajectory datasets) so staging and local checks stay fast without drawing on `val` or `test`.
 - Scientific question (`goal`) and how a scientist would judge a good prediction, so you can propose domain metrics beyond RMSE (see section 3).
 
 When the user needs sources (physical parameter ranges, canonical models or conservation laws for the description, or a public dataset to try AutoSim on), offer the `autosim-find-literature` skill. It searches and reports with checked citations, edits no file, starts no run, and asks before any download.
@@ -125,6 +126,7 @@ Split rules (`split`), one object per rule (`random` applies to `predict`; `traj
 - `column`: `key` names an array `[n_traj]` of split labels (`train`, `val`, `test`, `ood`); trajectories with any other label are not used.
 - Cross-split identical windows are blocked by default (`"allowDuplicates": true` overrides only if explicitly intended).
 - Validation-only dataset: set `"fractions": { "val": 0.25, "test": 0 }` (or give no trajectory the label `test` in a `column` split).
+- How AutoSim uses the three splits: `train` is agent-facing (mounted read-only as `./train_data/` with `train_samples.npz`, `metadata.json`, `load_train.py`, and `eval_train.py` during selection, modification, and write-up calls for both `rollout` and `predict`, and passed to `fit(train)` inside the evaluator); `val` is held out (hidden under Linux `bubblewrap`, scored every iteration beside `train` to measure generalization and rank versions); `test` stays held out throughout search and scores only the reported version at run end. When `n_scored_fields` restricts scoring to leading channels, both the evaluator and rollout `./train_data/eval_train.py` validate full-channel shapes while computing metrics on the scored channels only.
 
 Recommended scientific goal (`goal`), shown unchanged to the search agent in every call:
 

@@ -77,7 +77,7 @@ Then show the launch summary for the 2-iteration search (dataset `damped_wave`, 
 autosim run --app autosim --datasets damped_wave --agent claude --iterations 2 --kb ../runs/first/kb.sqlite
 ```
 
-After two iterations a validation RMSE above the persistence baseline is normal: the check shows that the agent, the evaluator and the run bundle work.
+After two iterations a validation RMSE above the persistence baseline is normal: the check shows that the agent (with read-only `./train_data/` access including `./train_data/eval_train.py` while validation and test stay held out), the evaluator, and the run bundle work.
 
 ## 3. Non-autoregressive starter (`driven-oscillator`, `predict` protocol)
 
@@ -107,7 +107,7 @@ A two-field prey-grazer system on a 48 x 48 periodic grid whose generating model
 autosim example copy plankton --example plankton-patches --stage && cd plankton
 ```
 
-Launch summary figures: with Claude Opus 5.5 at effort `high`, 5 iterations took 62 to 106 minutes (12 to 21 minutes per iteration) and 12 to 13 M tokens per run, about 90% cached input. After a yes:
+Launch summary figures: with Claude Opus 5.5 at effort `high`, 5 iterations took 62 to 106 minutes (12 to 21 minutes per iteration) and 12 to 13 M tokens per run, about 90% cached input (agents that run multi-turn checks in `./train_data/` use more cached input tokens per iteration). After a yes:
 
 ```sh
 # replace claude with the agent spec the user chose
@@ -124,7 +124,7 @@ The example ships two views in `autosim/views/plankton_patches.py` (a phase port
 autosim example copy trl2d --example turbulent-radiative-layer-2d && cd trl2d
 ```
 
-Follow the printed commands (keep `../the_well` outside the `trl2d` repository and export `TRL2D_DATA_ROOT`). Launch summary figures: several minutes to about 30 minutes per iteration with a frontier coding agent. Wait for a yes before the run.
+Follow the printed commands (keep `../the_well` outside the `trl2d` repository and export `TRL2D_DATA_ROOT`). When `data/train`, `data/valid`, and `data/test` directories are present under the dataset root, AutoSim loads each split from its own directory with independent seeds (staging `train` read-only in `./train_data/`), falling back to `data/valid` sub-splits only when separate split directories are absent. Launch summary figures: several minutes to about 30 minutes per iteration with a frontier coding agent. Wait for a yes before the run.
 
 ## 6. Custom plots and animations (views)
 

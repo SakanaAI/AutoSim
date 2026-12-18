@@ -28,8 +28,10 @@ error.
 
 ## The `fit` hook
 
-Fitting is ENABLED this run. `fit` receives the TRAIN split *with* ground-truth targets —
-fitting on it is the point, and it is the ONLY place you get labelled data. A scheme with
+Fitting is ENABLED this run. `fit` receives the TRAIN split WITH ground-truth targets inside
+the evaluator: fitting on it is the point. When `./train_data/` is mounted, it exposes those
+same training trajectories read-only for local inspection and verification with
+`./train_data/eval_train.py`; neither surface exposes validation or test targets. A scheme with
 the right form and wrong constants scores worse than persistence, and the input window has
 no targets to read them off. Your findings string is carried to the next iteration, so a
 measurement survives even if this candidate is rejected.

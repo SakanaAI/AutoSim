@@ -133,7 +133,8 @@ function renderRouter(chapters: string[]): string {
     "   open a chapter when you have a specific question, and emit either way.",
     "3. **Before you emit, re-read `autosim/references/contract.md`** and check your signature, your",
     "   return shape and your output filename against it. That is the one read worth making twice.",
-    "4. Do not inspect dataset files, and do not loop run/test/tweak in a shell. Emit.",
+    "4. **Use `./train_data/` when mounted.** It holds the read-only training split (`load_train.py`,",
+    "   `eval_train.py`); inspect trajectories and test locally while validation and test stay held out.",
     "",
     "## Where the detail lives",
     "",
@@ -141,10 +142,10 @@ function renderRouter(chapters: string[]): string {
     "|---|---|",
     "| `autosim/SKILL.md` | You want the task in brief and the full chapter index |",
     "| `autosim/references/contract.md` | Writing or checking the function signature, time semantics, output files |",
-    "| `autosim/references/environment.md` | Choosing a solver library, or a `using`/`import` failed |",
+    "| `autosim/references/environment.md` | Choosing a solver library, using `./train_data/`, or an import failed |",
   ];
   if (has("kb")) lines.push("| `autosim/references/kb.md` | Using the `autosim` CLI to reuse prior art |");
-  lines.push("| `autosim/references/evaluation.md` | Asking what \"good\" means: what runs, what is admitted |");
+  lines.push("| `autosim/references/evaluation.md` | How splits (`train`, `val`, `test`), gates, and admission work |");
   if (has("observation")) lines.push("| `autosim/references/observation.md` | Using the observation workbench or writing `proposal.json` |");
   if (has("capabilities")) lines.push("| `autosim/references/capabilities.md` | Choosing inline / configure / fork / author |");
   lines.push("");
@@ -165,11 +166,10 @@ function renderHub(facts: SkillRunFacts, chapters: string[]): string {
     "## The task in brief",
     "",
     `Write a ${facts.language === "julia" ? "Julia" : "Python"} \`${rolloutSignature(facts)}\` that`,
-    "integrates the dynamics forward and returns the predicted trajectory. The framework evaluates it",
-    "against hidden ground truth, applies a validity gate, and stores what it admits in a shared",
-    "knowledge base carried across datasets. Your prompt holds the per-iteration material — the",
-    "dataset description, the parent candidate, prior findings, and the exact output instruction.",
-    "This tree holds the parts that do not change during the run.",
+    "predicts the trajectory from the initial window. When `./train_data/` is mounted, inspect",
+    "training samples and test locally with `./train_data/eval_train.py`. The framework scores every",
+    "candidate against train and hidden val splits, applies a validity gate, and stores admitted",
+    "versions in a shared KB. Your prompt holds per-iteration context; this tree holds fixed contracts.",
     "",
     "**Emit first.** Everything here is reference. A candidate written straight from the prompt is a",
     "valid, scoreable turn; a turn spent reading is not.",
@@ -251,8 +251,10 @@ function renderContract(facts: SkillRunFacts): string {
       // The encouragement is at the SAME strength as the prompt's: softening "fitting on it is the
       // point" to "it is the only place you get labelled data" to save bytes reintroduces an
       // asymmetry between the chapter and the prompt.
-      "Fitting is ENABLED this run. `fit` receives the TRAIN split *with* ground-truth targets —",
-      "fitting on it is the point, and it is the ONLY place you get labelled data. A scheme with",
+      "Fitting is ENABLED this run. `fit` receives the TRAIN split WITH ground-truth targets inside",
+      "the evaluator: fitting on it is the point. When `./train_data/` is mounted, it exposes those",
+      "same training trajectories read-only for local inspection and verification with",
+      "`./train_data/eval_train.py`; neither surface exposes validation or test targets. A scheme with",
       "the right form and wrong constants scores worse than persistence, and the input window has",
       "no targets to read them off. Your findings string is carried to the next iteration, so a",
       "measurement survives even if this candidate is rejected.",
@@ -470,6 +472,18 @@ function renderEnvironment(facts: SkillRunFacts): string {
       "",
     );
   }
+  lines.push(
+    "## Training data workspace (`./train_data/`)",
+    "",
+    "When mounted, `./train_data/` exposes the read-only `train` split:",
+    "",
+    "- `metadata.json`: counts, shapes, field/scalar names, `dt_values`, `channel_stats`, `n_scored_fields`.",
+    "- `train_samples.npz` + `load_train.py`: `from load_train import load_train_samples`.",
+    "- `eval_train.py <script.py> [--samples N] [--horizon H]`: runs `fit()` + `rollout()`, checks shape, reports `train_rmse` over scored channels.",
+    "",
+    "Validation and test data stay outside this workspace.",
+    "",
+  );
   lines.push("## Hardware");
   lines.push("");
   lines.push("CPU. numpy/scipy-class work; no GPU steer applies to this run.");
@@ -478,8 +492,8 @@ function renderEnvironment(facts: SkillRunFacts): string {
     lines.push(`Data-plane interpreter: \`${facts.evalPython}\`.`, "");
   }
   lines.push(
-    "Your candidate runs in an isolated child process with the dataset directories replaced by empty",
-    "mounts and no network. You cannot read the data files, and you cannot download anything.",
+    "Your candidate runs in an isolated child process with held-out validation/test directories replaced by empty",
+    "mounts and no network. Use `./train_data/` locally if mounted; do not attempt to read held-out splits or download.",
     "",
   );
   return lines.join("\n");
@@ -535,7 +549,10 @@ function renderEvaluation(facts: SkillRunFacts): string {
     "",
     "## Splits",
     "",
-    "`fit(train)` sees the TRAIN split WITH targets — fitting on it is the point. The val, test and\nood splits stay hidden and are how you are scored, so a candidate that memorises train does not\ngeneralise.",
+    "When mounted, `./train_data/` exposes the `train` split read-only beside `fit(train)` in the",
+    "evaluator, and `./train_data/eval_train.py` mirrors training evaluation locally. Every iteration",
+    "scores `train` and hidden `val` splits so overfitting is visible; admission and selection use the",
+    "held-out `val` evaluation. Test and OOD splits remain held out.",
     "",
     "## What \"evaluated\" requires",
     "",

@@ -355,8 +355,8 @@ Core fields (`field_names`, `scalar_names`, `n_steps_input`, `rollout_horizon`, 
 
 | Field | Meaning |
 |---|---|
-| `n_scored_fields` | Score only the first `N` channels of `field_names` (unset scores all channels) |
-| `data_root` | Root holding `<well_dataset_name>/data/valid/*.hdf5` (hidden from agents and candidates) |
+| `n_scored_fields` | Score only the first `N` channels of `field_names` (unset scores all channels); propagated to evaluator and rollout `./train_data/eval_train.py` |
+| `data_root` | Root holding `<well_dataset_name>/data/{train,valid,test}/*.hdf5` loaded with independent RNG seeds per split, falling back to `data/valid` sub-splits only when separate split directories are absent (hidden from agents and candidates) |
 | `well_access_by_path` | Set `True` for datasets using The Well's HDF5 layout outside published Well names |
 | `split_by_file`, `split_file_order` | Read `train.hdf5`, `val.hdf5`, `test.hdf5` (and optional `ood.hdf5`); order `""` (seeded shuffle), `"file"`, or `"first"` |
 | `window_file` | Relative `.npz` window archive replacing HDF5 access (`py/seed_kb.py` `WINDOW_ACCESS_TEMPLATE`) |
@@ -384,7 +384,7 @@ sample = {
 }
 ```
 
-Keep splits leak-free across trajectories or recording groups. Honor `AUTOSIM_INTERNAL_EVAL_SEED` for deterministic sampling, `AUTOSIM_INTERNAL_RP_HORIZON` for variable horizons, and `AUTOSIM_INTERNAL_EVAL_SPLITS` to skip decoding unused splits. See `py/autosim_eval/seed/synthetic_rotation_access.py` for a minimal example. External integrations without `--app` can also pass a generated `SeedFile` (`src/protocol/seed.ts`) via `--seed`.
+Keep splits leak-free across trajectories or recording groups. Honor `AUTOSIM_INTERNAL_EVAL_SEED` for deterministic sampling, `AUTOSIM_INTERNAL_RP_HORIZON` for variable horizons, and `AUTOSIM_INTERNAL_EVAL_SPLITS` to skip decoding unused splits (note that `autosim_eval stage-train` sets `AUTOSIM_INTERNAL_EVAL_SPLITS=train` so only the `train` split is staged to `./train_data/`). See `py/autosim_eval/seed/synthetic_rotation_access.py` for a minimal example. External integrations without `--app` can also pass a generated `SeedFile` (`src/protocol/seed.ts`) via `--seed`.
 
 ### Custom comparison harness (`comparisonCode`)
 
@@ -404,7 +404,7 @@ If a candidate defines `parameters()`, the evaluator calls it after scoring and 
 
 ### Sandbox visibility and provenance
 
-- **Shown to agents:** descriptions, rubrics, metric display text, and access code text (never data contents).
+- **Shown to agents:** descriptions, rubrics, metric display text, access code text (never raw validation/test contents), and when subprocess evaluation stages the training split, the read-only `./train_data/` workspace (`train_samples.npz`, `metadata.json`, `load_train.py`, and `eval_train.py`) mounted in selection, modification, and write-up calls for both `rollout` and `predict` problems.
 - **Hidden under `bubblewrap`:** every `--app` directory, its enclosing Git repository, all declared `data_root` paths, and `<bundle>/problem/`. Neither `AUTOSIM_APP_DIR` nor `AUTOSIM_INTERNAL_PROBLEM_ROOT` is passed to agents or candidates.
 - **Provenance:** `application-seed.json` records loaded application metadata, data roots, and `metricDefinitions`. `run.json` records each directory's Git commit, dirty state, and deterministic `contentSha256`.
 - **Interrupted non-code calls:** If a wrapper stops a selection or write-up call before completion, partial progress output is ignored and the call retries within its budget.

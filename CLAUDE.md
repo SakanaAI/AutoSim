@@ -75,9 +75,10 @@ Preserve these when changing code.
 - **TypeScript is the only KB writer** (`src/kb/store.ts`). An agent call reads a per-call copy of the
   KB through the `autosim` shim on `PATH` (`src/analysis/shimGuard.ts`, `src/analysis/agentKbView.ts`);
   its one write verb, `simulation note`, is copied back by the framework. No agent can write a score.
-- **The framework owns scoring and admission.** Scores are computed by the trusted evaluator from
-  targets the agent never receives. The gate (`src/selection/criterion.ts`) admits a candidate that
-  reaches the tier `execution` (tiers `none < execution < mc1_finite < error`).
+- **The framework owns scoring and admission.** Scores are computed by the trusted evaluator on both
+  `train` and held-out `val` splits every iteration (`train*` and `val*` metrics); agents read
+  only `./train_data/` when subprocess evaluation is active. The gate (`src/selection/criterion.ts`)
+  admits a candidate that reaches the tier `execution` (tiers `none < execution < mc1_finite < error`).
 - **Evaluation isolation is parent and child** (`src/eval/subprocess.ts`, `py/autosim_eval/`). The parent
   runs the dataset access code, holds the validation and test targets and scores; the child
   (`python -m autosim_eval simulation-run` for `rollout`, or `predict-run` for `predict`) runs the candidate's
@@ -103,7 +104,7 @@ src/
   protocol/      Zod schemas for specs, records, eval, proposals, and exports
   kb/            SQLite persistence (the only KB writer)
   retrieval/     lexical retrieval over KB text
-  analysis/      agent calls, prompts, the autosim shim, the observation workbench
+  analysis/      agent calls, prompts, train workspace staging, sandbox, the autosim shim, the observation workbench
   analysisContent/ math-to-code mapping, parameter tracking, and discoveries generation
   agents/        agent specs, launching-agent detection, and resolution
   config/        agent.yaml and run spec loading
@@ -119,7 +120,7 @@ src/
 py/
   dataset_registry.py   problem specifications of the application directories
   seed_kb.py            emits the seed JSON; never writes SQLite
-  autosim_eval/         trusted evaluator, observations, scorer, and sandbox child
+  autosim_eval/         trusted evaluator, stage-train workspace builder, observations, scorer, and sandbox child
   autosim_render/       rollout replay and rendering for the viz commands
   tests/                tests of the registry, the seed and the application loader
 viewer/                 the viewer page of `autosim viz ui` (static HTML, CSS and JavaScript modules)
@@ -135,12 +136,14 @@ docs/                   guides, design, run bundle, viewer data protocol
 ## The discovery loop
 
 A run is a `RunSpec` (`src/protocol/runspec.ts`): an ordered list of datasets, each searched with the
-same `--iterations` budget on one shared KB. Each iteration (`src/loop/discovery.ts`) makes three agent
-calls: a selection call reads the dataset's simulation tree, chooses the parent and rewrites the
-dataset description and development log (skipped on a dataset's first iteration); a modification call
-receives the parent, related simulations, prior work on other datasets and the dead ends, and writes
-one candidate; after evaluation and the gate, a write-up call describes the attempt. The loop then
-stores the simulation, its calibration, analysis and lineage; every admitted simulation stays active.
+same `--iterations` budget on one shared KB. Each iteration (`src/loop/discovery.ts`) evaluates
+candidates on `["val", "train"]` and makes three agent calls (with read-only `./train_data/`
+mounted under subprocess evaluation): a selection call reads the dataset's simulation tree,
+chooses the parent and rewrites the dataset description and development log (skipped on a dataset's
+first iteration); a modification call receives the parent, related simulations, prior work on other
+datasets and the dead ends, and writes one candidate; after evaluation and the gate, a write-up
+call describes the attempt. The loop then stores the simulation, its calibration, analysis and
+lineage; every admitted simulation stays active.
 `autosim run --kb <dir>/kb.sqlite` writes the run bundle beside the KB (`src/loop/bundle.ts`):
 `run.json`, `attempts/`, `trace.jsonl`, `metrics.json` and `summary.md`. The prompts are listed in
 `docs/prompts.md`; the run in steps (`autosim init`, `autosim iter`) in `docs/steps.md`.

@@ -21,7 +21,7 @@ Each agent call runs in a `bubblewrap` mount namespace in which these folders ar
 - the shared scratch folders and the evaluator's split cache;
 - the other run bundles in the same results folder and, in the run's own bundle, the attempts, rollouts, views, state files and KB files.
 
-The agent keeps network access, because it must reach its model provider, and it keeps normal read and write access to every other path on the machine. A copy of your data outside the hidden folders stays readable: the original download, an export, a second checkout. Keep the data inside the application repository or a declared data root, remove other copies, or name their folders in `AUTOSIM_SANDBOX_HIDE`:
+The agent keeps network access, because it must reach its model provider, and it keeps normal read and write access to every other path on the machine. When subprocess evaluation is active (under either `rollout` or `predict`), AutoSim stages the `train` split once via `python -m autosim_eval stage-train` (requesting only `train` and hardening permissions to `0555`/`0444`) and binds it read-only with `--ro-bind` at `./train_data/` inside each selection, modification, and write-up working directory (`train_samples.npz`, `metadata.json`, `load_train.py`, and `eval_train.py`). Validation and test data remain hidden behind empty mounts. A copy of your data outside the hidden folders stays readable: the original download, an export, a second checkout. Keep the data inside the application repository or a declared data root, remove other copies, or name their folders in `AUTOSIM_SANDBOX_HIDE`:
 
 ```sh
 export AUTOSIM_SANDBOX_HIDE="$HOME/Downloads/raw-data:$HOME/old-exports"
@@ -49,7 +49,7 @@ Python candidates run in the child process under an in-process guard (a CPython 
 
 ## Questions
 
-**Can the coding agent read my validation and test data?** On Linux with `bubblewrap`: not inside the application repository, the declared data roots or `AUTOSIM_SANDBOX_HIDE`; any other copy, yes. On macOS: yes.
+**Can the coding agent read my validation and test data?** On Linux with `bubblewrap`: not inside the application repository, the declared data roots or `AUTOSIM_SANDBOX_HIDE`; only the staged `train` split is mounted read-only at `./train_data/` (`train_samples.npz`, `metadata.json`, `load_train.py`, `eval_train.py`). Any separate unhidden copy on disk remains readable. On macOS: yes, because the agent runs without `bubblewrap` and `./train_data/` is symlinked alongside normal user permissions.
 
 **Can a candidate program read my data?** On Linux with `bubblewrap`: not inside the application repository or the declared data roots, and it has no network. On macOS: Python-level reads of those folders are blocked, reads from compiled code are not.
 
