@@ -28,9 +28,9 @@ Ask which coding agent, model, and effort to use:
 
 Before each `autosim run`, `autosim init` or `autosim iter`, show the user this summary in plain language and wait for an explicit yes (for example "yes", "go", "launch"). Silence, a question, or a yes to an earlier summary is not approval.
 
-1. **Dataset:** id, what one trajectory is, fields with units, number of trajectories, grid or 0D, `dt`.
-2. **Splits:** the split rule, the input and horizon frames, the window counts per split, and whether a held-out test split exists (from the `autosim problem new --check` output).
-3. **Metrics:** validation RMSE against the persistence baseline (its value), each custom metric with its direction (`lower` or `higher`) and the threshold the user called good enough, the `objective` if any, and the goal criteria. Check `--solved-rmse` (default `1e-4`, absolute in raw data units): when persistence RMSE is small, propose `--solved-rmse 0` or a scaled value so the run does not stop early on a coarse fit. On noisy data, report whether `penalties.dynamics` is enabled or set to `false` in `metrics/<id>.json`. On oscillating or cyclic data, say whether a metric beyond RMSE covers the oscillation (skill `autosim-prepare-data`, section 3).
+1. **Dataset:** id, protocol (`rollout` or `predict`), what one trajectory or example is, field or input/target names with units, shapes, and (for `rollout`) `dt`.
+2. **Splits:** the split rule, input and horizon frames (for `rollout`), window or example counts per split, and whether a held-out test split exists (from the `autosim problem new --check` output).
+3. **Metrics:** validation RMSE against the baseline control (`persistence` for `rollout`, `train_mean` for `predict`, plus `valNormalizedRmse` on multi-output `predict`), each custom metric with its direction (`lower` or `higher`) and threshold, the `objective` if any, and the goal criteria. Check `--solved-rmse` (default `1e-4`, absolute in raw data units): when the baseline RMSE or scale is small, propose `--solved-rmse 0` or a scaled value so the run does not stop early on a coarse fit. On noisy `rollout` data, report whether `penalties.dynamics` is enabled or set to `false` in `metrics/<id>.json`. On oscillating or cyclic data, say whether a metric beyond RMSE covers the oscillation (skill `autosim-prepare-data`, section 3).
 4. **Agent:** harness, model and effort as `autosim doctor --agent` printed them.
 5. **Iterations and run folder:** the iteration count, the new `--kb` folder (outside the application repository), and whether the run continues an earlier one with `--previous-kb`.
 6. **Expected time and tokens:** iterations times the per-iteration figure. Measured figures: on real datasets with Claude Opus 5.5 at effort `high`, 10 to 15 minutes and 1.3 to 1.8 M tokens per iteration (about 90% cached input); `plankton-patches` with the same agent, 12 to 21 minutes and about 2.5 M tokens per iteration; small 1D problems at effort `xhigh`, about 0.85 M tokens per iteration; with Codex CLI on two 2D PDE datasets, 3 to 8 minutes and 0.7 to 0.9 M tokens per iteration with `gpt-6.2-astra` or 1.2 to 1.8 M with `gpt-6.2-sol`, at every effort from `low` to `xhigh`. Ask the user to check their usage limit first (`/usage` in Claude Code, `/status` in Codex CLI).
@@ -49,8 +49,8 @@ autosim run --app <project>/autosim --datasets <id> \
 ```
 
 Check that:
-- The persistence baseline and any custom metrics scored as expected.
-- The candidate `rollout(initial_window, scalars, dt, n_steps, static_fields=None)` returned `[n_steps, *spatial_shape, n_fields]` (`[n_steps, n_fields]` for a 0D time series).
+- The baseline control (`persistence` for `rollout`, `train_mean` for `predict`) and any custom metrics scored as expected.
+- Under `rollout`: `rollout(initial_window, scalars, dt, n_steps, static_fields=None)` returned `[n_steps, *spatial_shape, n_fields]` (`[n_steps, n_fields]` for 0D). Under `predict`: `fit(train)` (if defined) ran cleanly and `predict(x)` / `predict(inputs)` returned the expected `[n_examples, *target_shape]` arrays.
 - Held-out test status reported explicitly (`scored_fitted`, `scored_unfitted` with fallback note if `fit()` fell back, `failed`, or `not_run`).
 
 ## 4. Review the smoke run with the user
@@ -69,7 +69,7 @@ autosim viz ui runs/smoke
 
 Pause and walk through five checks with the user before spending iterations on a full search:
 
-1. **Visual behavior vs data:** Inspect predicted and true trajectories side by side in `autosim viz ui`. Look for qualitative failures that scalar RMSE can hide, such as blurring, excessive damping, mean reversion, or static persistence (on oscillating data, a flat or near-persistence curve signals that RMSE alone ranks the versions).
+1. **Visual behavior vs data:** Inspect predicted and true outputs in `autosim viz ui` (trajectory comparisons for `rollout`, parity/residual/input-output scatter plots for `predict1d`, and 4-column input/observed/predicted/error grids for `predict2d`). Look for qualitative failures that scalar RMSE can hide, such as blurring, excessive damping, mean reversion, residual bias across regimes, or flat predictions near `persistence` or `train_mean`.
 2. **Fitted parameters:** Read the fitted values in `runs/smoke/summary.md` and `runs/smoke/analysis-content/parameters.json`. Flag parameters that stayed stuck at their initial defaults, pinned on optimizer bounds, or fell outside published physical ranges; offer the `autosim-find-literature` skill to check ranges against primary sources.
 3. **Active vs dead terms:** Open the linked math-to-code panel in the viewer (**Code** tab) and check whether each described equation term is genuinely active in the rollout or effectively zeroed out, overridden, or bypassed.
 4. **Metric alignment:** Ask whether the top-ranked version is the one the scientist prefers. If a shortcut ranks first or a physically better rollout is penalized, update `metrics/<id>.py` and `metrics/<id>.json` (including `penalties.dynamics` on noisy data), `goals/<id>.json`, or `rubrics/<id>.json` before continuing.
@@ -85,7 +85,7 @@ Ask how many iterations (`N`) to run. Each iteration makes up to 3 agent calls (
     --agent <harness>:<model> --iterations <N> --kb runs/run-1/kb.sqlite
   ```
   The continuation keeps the earlier versions (code, write-ups, lineage, development log), so the agent can read them and choose one as a parent. It reads the current description, goal, rubric, references and metrics: a changed description, rubric, reference or interface contract replaces the copied one, and when the metrics, the metric code or the goal changed, every earlier version is evaluated again on the validation split under the current definition (CPU only, no agent call) before the first iteration, so earlier and new versions are compared under the same metrics and `objective`. One stderr line per dataset says what was refreshed, for example `previous_kb: refreshed definition of <id> from <project>/autosim (description, goal, metrics); 7 earlier versions re-scored`.
-- AutoSim refuses the continuation when the data of the dataset changed (data file, data location, split, input window, horizon, fields, or trajectory length): start a fresh run without `--previous-kb` then.
+- AutoSim refuses the continuation when the data or protocol definition changed (data file, data location, protocol, inputs/outputs, split, input window, horizon, fields, or trajectory length): start a fresh run without `--previous-kb` then.
 - Useful flags: `--solved-rmse <val>` (default `1e-4`; `0` disables early stop), `--simulation-lang julia` (Linux with `bubblewrap` and `autosim setup --extras julia`), `--no-analysis-content` (skip mappings/discoveries during the run; backfill later with `autosim analyze --kb runs/run-1`, which makes agent calls and needs the user's yes), `--verbose`.
 - A run stops at the first error that every later iteration would repeat, prints an `[error]` block, and exits with: `26` the agent cannot log in, the model is unknown (HTTP 404, model not found), or its CLI fails on every attempt; `75` a provider usage limit; `25` two iterations in a row with a failed agent call; `23` the evaluator cannot evaluate (full disk, unreadable data, broken Python environment, three failed evaluations in a row); `24` a stalled search (five rejections in a row for the same reason); `1` the application code check before the run failed, or a command or option error. A candidate that crashes or returns NaN is a search result, and the run goes on.
 - Tell the user the exit code and show the `[error]` lines. The fix is the user's step: a login command runs in the user's own terminal. After exit 25, 26 or 75 and the fix, run the command the stop prints on the last log line (a continuation when a version was recorded, otherwise the same command in a new directory; for steps, `autosim iter --kb <kb>`); after exit 1, 23 or 24, the cause must be corrected and the run started again. Either way, relaunch only after a new launch summary and a new yes.
@@ -95,7 +95,7 @@ Ask how many iterations (`N`) to run. Each iteration makes up to 3 agent calls (
 ## 6. Present results
 
 Read `runs/run-1/summary.md` and `runs/run-1/metrics.json` and report:
-- Best reported version, validation RMSE beside persistence, custom metrics, and explicit held-out test status (plus any skipped lower-scoring versions).
+- Best reported version, validation RMSE beside the baseline (`persistence` or `train_mean`), custom metrics, and explicit held-out test status (plus any skipped lower-scoring versions).
 - The viewer, for versions, rollouts, equations, metrics and code (`--headless` prints the address without opening a browser):
   ```sh
   autosim viz ui runs/run-1

@@ -34,6 +34,15 @@ export const EXAMPLES: Record<string, Example> = {
       "autosim run --app autosim --datasets damped_wave --agent claude --iterations 2 --kb ../runs/first/kb.sqlite",
     ],
   },
+  // Non-autoregressive paired input-output starter (`predict` protocol, core environment only).
+  "driven-oscillator": {
+    gitignore: "# Staged data (tools/stage_driven_oscillator.py): hidden from agents and candidates, not part of the repository.\nautosim/data/\n",
+    stage: { script: "autosim/tools/stage_driven_oscillator.py", out: "autosim/data" },
+    next: [
+      "autosim evaluate --app autosim --datasets driven_oscillator --program autosim/tools/reference_driven_oscillator.py",
+      "autosim run --app autosim --datasets driven_oscillator --agent claude --iterations 3 --kb ../runs/oscillator/kb.sqlite",
+    ],
+  },
   // A synthetic two-field dataset generated at staging time (no data in the package), whose
   // generating model stays in `tools/`: the demonstration of a search that improves over iterations.
   "plankton-patches": {

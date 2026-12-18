@@ -59,7 +59,29 @@ describe("autosim example copy", () => {
     expect(existsSync(join(target, "agents"))).toBe(false);
     // Every command printed after the copy names this example's dataset or its setup.
     expect(exampleNext("turbulent-radiative-layer-2d", false).join("\n")).not.toMatch(/damped_wave|stage_damped_wave/);
-    expect(() => exampleCopy(join(tmp(), "x"), "no-such-example")).toThrow(/unknown example 'no-such-example'; available: damped-wave, plankton-patches, turbulent-radiative-layer-2d/);
+    expect(() => exampleCopy(join(tmp(), "x"), "no-such-example")).toThrow(/unknown example 'no-such-example'; available: damped-wave, driven-oscillator, plankton-patches, turbulent-radiative-layer-2d/);
+  });
+
+  it("copies the driven-oscillator predict starter without data and stages when requested", () => {
+    const target = join(tmp(), "oscillator");
+    expect(exampleCopy(target, "driven-oscillator")).toBe(target);
+    for (const f of [
+      "README.md", "autosim/__init__.py", "autosim/access/driven_oscillator.py",
+      "autosim/descriptions/driven_oscillator.md", "autosim/tools/stage_driven_oscillator.py",
+      "autosim/tools/reference_driven_oscillator.py", "autosim/tests/test_contract.py",
+    ]) {
+      expect(existsSync(join(target, f))).toBe(true);
+    }
+    expect(existsSync(join(target, "autosim", "data"))).toBe(false);
+    expect(readFileSync(join(target, ".gitignore"), "utf8")).toBe(EXAMPLES["driven-oscillator"]!.gitignore);
+    const next = exampleNext("driven-oscillator", false).join("\n");
+    expect(next).toMatch(/stage_driven_oscillator\.py autosim\/data/);
+    expect(next).toContain("reference_driven_oscillator.py");
+    if (process.env.AUTOSIM_EVAL_PYTHON) {
+      const stagedTarget = join(tmp(), "oscillator-staged");
+      expect(exampleCopy(stagedTarget, "driven-oscillator", { stage: true })).toBe(stagedTarget);
+      expect(existsSync(join(stagedTarget, "autosim", "data", "driven_oscillator", "examples.npz"))).toBe(true);
+    }
   });
 
   it.skipIf(!process.env.AUTOSIM_EVAL_PYTHON)("stages the data of the copy with --stage, and the printed commands then skip the staging lines", () => {
@@ -94,13 +116,14 @@ describe("autosim example copy", () => {
     const read = (...p: string[]): string => readFileSync(join(packageRoot(), ...p), "utf8");
     const docs: Record<string, string[]> = {
       "damped-wave": [read("README.md"), read("examples", "damped-wave", "README.md"), read("skills", "autosim-quickstart", "SKILL.md")],
+      "driven-oscillator": [read("examples", "driven-oscillator", "README.md"), read("skills", "autosim-quickstart", "SKILL.md")],
       "plankton-patches": [read("examples", "plankton-patches", "README.md"), read("skills", "autosim-quickstart", "SKILL.md")],
     };
     for (const [name, texts] of Object.entries(docs)) {
       for (const text of texts) {
         for (const line of EXAMPLES[name]!.next) expect(text, `${name}: ${line}`).toContain(line);
         expect(text).toContain("--stage");
-        expect(text).not.toMatch(/stage_(damped_wave|plankton)\.py autosim\/data/);
+        expect(text).not.toMatch(/stage_(damped_wave|driven_oscillator|plankton)\.py autosim\/data/);
       }
     }
   });

@@ -1,11 +1,11 @@
 ---
 name: autosim-prepare-data
-description: Prepare scientific trajectory data and scaffold an AutoSim application directory (.npz array layout, draft.json, leakage-free splits, goals, custom metrics). Use when bringing a user's own dataset to AutoSim, writing draft.json, running autosim problem new, or editing application descriptions, goals, rubrics, or metrics.
+description: Prepare scientific trajectory (rollout) or paired input-output (predict) data and scaffold an AutoSim application directory (.npz or .csv layout, draft.json, leakage-free splits, goals, custom metrics). Use when bringing a user's own dataset to AutoSim, writing draft.json, running autosim problem new, or editing application descriptions, goals, rubrics, or metrics.
 ---
 
-# Prepare Trajectory Data for AutoSim
+# Prepare Data for AutoSim
 
-Turn a scientist's raw trajectory data into a validated AutoSim application directory. Ask the user for domain facts before guessing.
+Turn a scientist's raw data (time trajectories under `rollout`, or paired input-output examples under `predict`) into a validated AutoSim application directory. Ask the user for domain facts before guessing.
 
 ## Rules for every step
 
@@ -15,27 +15,29 @@ Turn a scientist's raw trajectory data into a validated AutoSim application dire
 - **Errors stop the work.** When an `autosim` command exits with a non-zero status, or prints a line that says it refused, failed or halted, show the user the error text verbatim and the fix it names, then stop. Do not retry, work around the error, or edit the installed AutoSim package, the application or the data to get past it, unless the user approves that step.
 - **Plain words.** Explain AutoSim terms when you use them. The glossary is `docs/glossary.md` of the AutoSim package (the `docs/` folder beside the `skills/` folder that `autosim skills list` prints).
 
-## 0. Check that the task fits AutoSim
+## 0. Check that the task fits AutoSim and pick the protocol
 
-AutoSim searches for a simulation program that predicts how a system evolves. Before any data work, check the task against these conditions and tell the user the result:
+AutoSim searches for an executable scientific model (`rollout` for dynamical trajectories, or `predict` for non-autoregressive input-output regression). Before any data work, check which protocol applies and tell the user the result:
 
-- **Sequential data:** each sample is a trajectory ordered in time (or another ordered axis), with a constant step `dt` inside a trajectory, and long enough for an input window plus a prediction horizon (for example 4 + 8 frames).
-- **Supported shapes:** numeric arrays with the trajectory axis first: a time series per trajectory (0D), or fields on a fixed regular 1D, 2D or 3D grid. All trajectories of one array have the same length and grid. Optional per-trajectory constants (`scalars`) and time-invariant inputs (`staticFields`) are allowed.
-- **One candidate file:** the answer is a program in one Python file (or one Julia file on Linux with `bubblewrap`) that defines `rollout(initial_window, scalars, dt, n_steps, static_fields=None)` and predicts future frames from the input window.
+1. **Sequential trajectories (`rollout`, default protocol):**
+   - Each sample is ordered in time (or another ordered axis) with a constant step `dt` inside a trajectory and length >= `input + horizon` frames.
+   - Numeric arrays have the trajectory axis first (`[n_traj, time]` for 0D series or `[n_traj, time, *space]` for 1D/2D/3D grids), with optional `[n_traj]` scalars and `[n_traj, *space]` static fields.
+   - One candidate file defines `rollout(initial_window, scalars, dt, n_steps, static_fields=None)` and optional `fit(train)`.
+2. **Paired input-output examples (`predict` protocol, `"protocol": "predict"`):**
+   - Each sample maps one or more fixed-shape numeric input arrays (scalars, vectors, profiles, or 1D/2D/3D spatial fields) directly to one or more fixed-shape numeric target arrays without stepping forward in time. Fits constitutive laws, transfer functions, steady-state PDE solvers, and static regression from `.npz` archives or `.csv` tables.
+   - One candidate file defines optional `fit(train)` and `predict(x)` (one input, one output) or `predict(inputs)` (dict keyed by input name when multiple inputs or outputs are declared, customisable via `"entry"`).
 
-Tasks that do not fit include independent samples without time order (classification or regression on a table), a single snapshot per system, irregular event logs, and questions answered by a statistic or a plot of the data.
+Tasks that do not fit include discrete classification without continuous numerical targets, non-numeric or text outputs, ragged unaligned records that cannot share a fixed per-example shape, and questions answered solely by a descriptive statistic.
 
-When the task does not fit, say which condition fails and why, then ask the user what to do: reshape the task so it fits (for example cut one long record into equal blocks, resample to a constant step, or interpolate onto a regular grid), or continue with ordinary analysis without AutoSim. Never solve the task yourself without AutoSim and present the result as an AutoSim result, and never switch to ordinary analysis without the user's answer.
+When the task does not fit, say which condition fails and why, then ask the user what to do: reshape the task so it fits (for example cut a long record into equal blocks, aggregate irregular events onto a regular grid, or turn tabular features and continuous measurements into a `predict` dataset), or continue with ordinary analysis without AutoSim. Never solve the task yourself without AutoSim and present the result as an AutoSim result, and never switch to ordinary analysis without the user's answer.
 
 ## 1. Gather domain information from the user
 
 Ask for:
-- Raw data location and file format.
-- Dynamic field names, units, and physical meaning.
-- Time step `dt` (constant positive number, or per-trajectory array).
-- Spatial layout: 0D time series, 1D/2D/3D grid, grid spacing, and boundary conditions.
-- Optional constant per-trajectory `scalars` and time-invariant `staticFields`.
-- Natural split boundary that prevents leakage (whole trajectories, groups/experiments, time blocks with a gap, or explicit split column; whether a held-out `test` split is wanted or validation-only).
+- Raw data location and file format (`.npz`, directory of `.npz` files, or `.csv` table for `predict`).
+- Protocol (`rollout` for time evolution, or `predict` for static input-output regression) and physical meaning and units of each field (`fields`/`scalars` for `rollout`, or `inputs`/`targets` for `predict`).
+- For `rollout`: time step `dt` (constant positive number, or per-trajectory array) and spatial layout (`0D` or regular grid with spacing and boundary conditions). For `predict`: coordinate/grid layout of inputs and outputs and any boundary conditions or auxiliary error arrays (`aux`).
+- Natural split boundary that prevents leakage (whole trajectories or examples, groups/experiments/geometries, time blocks with a gap, or explicit split column; whether a held-out `test` split is wanted or validation-only).
 - Scientific question (`goal`) and how a scientist would judge a good prediction, so you can propose domain metrics beyond RMSE (see section 3).
 
 When the user needs sources (physical parameter ranges, canonical models or conservation laws for the description, or a public dataset to try AutoSim on), offer the `autosim-find-literature` skill. It searches and reports with checked citations, edits no file, starts no run, and asks before any download.
@@ -47,7 +49,7 @@ Before packing raw arrays into `.npz`, ask four questions to make sure the repre
 1. **State representation and nuisance signals:** Ask whether the raw arrays hold the physical state variables directly, or whether a nuisance mode dominates pointwise error (such as bulk drift, imaging speckle, sensor noise, or uncertain pixel positions). When raw arrays are dominated by nuisance variation, discuss packing a reduced physical state (such as object tracks, modal amplitudes, envelopes, or regional indices).
 2. **Baselines and unacceptable shortcuts:** Ask what simple baselines exist beyond persistence (for example linear regression, mean reversion, spatial smoothing or diffusion, or a Gaussian process) and what shortcuts would look accurate on RMSE while missing the physics. Record those shortcuts for `cheatSignatures` in `rubrics/<id>.json` and propose custom metrics that separate real dynamics from them.
 3. **Generalization split:** Ask whether validation or test should hold out a distinct forcing regime, parameter range, or experiment so the search is tested on generalization across conditions. Use `"rule": "group"` (with a group array in `.npz`) or `"rule": "column"` (with explicit `train`, `val`, `test`, or `ood` labels) to enforce that boundary.
-4. **Noisy observations and the dynamics gate:** On noisy experimental or observational trajectories, a skillful prediction of the underlying process often has lower temporal variance than the raw measurements. By default, the dynamics gate penalizes candidates whose predicted temporal variation is much smaller than the data's. When observations are noisy, ask whether to set `"penalties": {"dynamics": false, "variance": true}` in `draft.json` (or in `metrics/<id>.json` later) so valid smooth predictions are not flagged as frozen.
+4. **Noisy observations and the dynamics gate:** Under `rollout`, on noisy experimental or observational trajectories a skillful prediction often has lower temporal variance than the raw measurements. By default, the dynamics gate penalizes candidates whose predicted temporal variation is much smaller than the data's; on noisy trajectories ask whether to set `"penalties": {"dynamics": false, "variance": true}` in `draft.json` (or in `metrics/<id>.json` later). Under `predict`, the dynamics gate is off automatically.
 
 ### Confirm the field names before packing and drafting
 
@@ -60,16 +62,22 @@ The viewer, the plots and the search agent's prompts show the field names exactl
 
 `autosim problem new` prints a `warning: generic field names ...` line and a `fix:` line when a field name is still generic. The warning does not stop the command: show it to the user and ask whether to rename the fields before you go on.
 
-## 2. Pack trajectories into `.npz`
+## 2. Pack data (`.npz` or `.csv`)
 
-Store arrays with the trajectory axis first:
+**For `rollout` (trajectories):** store arrays with the trajectory axis first:
 - Dynamic fields: one array `[n_traj, time, *space]` per field, or one stacked array `[n_traj, time, *space, n_fields]` named by `fieldsArray`.
 - 0D time series: one array `[n_traj, time]` per field, with no spatial axes. The candidate then receives `initial_window` as `[T, F]` and returns `[n_steps, F]`, and the search agent's prompt states these shapes. Do not add singleton spatial axes such as `[n_traj, time, 1, 1]`.
 - Optional constant scalars: `[n_traj]` per scalar.
 - Optional static fields: `[n_traj, *space]` per static field.
 - Single long recording: set `n_traj = 1` and use `"rule": "block"` with a non-zero `gap` (at least `input + horizon` frames).
 
+**For `predict` (input-output examples):**
+- Either a `.npz` archive (or directory of `.npz` files) with the example axis first: one `[n_examples, *input_shape]` array per key in `inputs`, one `[n_examples, *target_shape]` array per key in `targets`, and optional `[n_examples, ...]` arrays for `aux` or split `key`s (`group` / `column`).
+- Or a `.csv` table with one row per example and scalar column names matching `inputs`, `targets`, optional `aux`, and optional split `key`.
+
 ## 3. Write `draft.json` (`schema: "autosim-problem/1"`)
+
+For a **`rollout`** problem:
 
 ```json
 {
@@ -84,18 +92,34 @@ Store arrays with the trajectory axis first:
 }
 ```
 
-Split rules (`split`), one object per rule:
+For a **`predict`** problem (`fields`, `scalars`, `dt`, and `windows` are rollout-only and cannot appear alongside `"protocol": "predict"`):
+
+```json
+{
+  "schema": "autosim-problem/1",
+  "id": "my_regression",
+  "protocol": "predict",
+  "entry": "predict",
+  "description": "What one example represents, the input and target variables, units, and generalization split.",
+  "inputs": { "flow_params": { "unit": "Hz, deg, m, m/s, m", "description": "wind-tunnel operating variables" } },
+  "targets": { "sound_pressure_db": { "unit": "dB", "description": "scaled self-noise sound pressure level" } },
+  "split": { "rule": "group", "key": "config_id", "seed": 0, "fractions": { "val": 0.2, "test": 0.2 } }
+}
+```
+
+Split rules (`split`), one object per rule (`example` applies to `predict`; `trajectory` applies to `rollout`):
 
 ```json
 [
   { "rule": "trajectory", "seed": 0, "fractions": { "val": 0.25, "test": 0.25 } },
+  { "rule": "example", "seed": 0, "fractions": { "val": 0.2, "test": 0.2 } },
   { "rule": "group", "key": "experiment_id", "seed": 0, "fractions": { "val": 0.25, "test": 0.25 } },
   { "rule": "block", "gap": 12, "fractions": { "val": 0.2, "test": 0.2 } },
   { "rule": "column", "key": "split_label" }
 ]
 ```
 
-- `trajectory`: whole trajectories go to train, validation or test.
+- `trajectory` / `example`: whole trajectories (`rollout`) or whole examples (`predict`) go to train, validation or test.
 - `group`: whole groups go to one split; `key` names an array `[n_traj]` of group labels in the `.npz`.
 - `block`: each trajectory's time axis is cut into train, validation and test blocks, with `gap` frames dropped at each boundary.
 - `column`: `key` names an array `[n_traj]` of split labels (`train`, `val`, `test`, `ood`); trajectories with any other label are not used.
@@ -125,10 +149,11 @@ Optional custom metrics (`metrics`), computed by functions in a Python file besi
 
 ### Propose metrics with the user
 
-AutoSim scores every version by validation RMSE beside the persistence baseline (repeat the last input frame). It does not ask for other metrics. Ask the user how they judge a prediction and propose metrics with a direction (`lower` or `higher`) and, where the user has one, a threshold for "good enough". Write them down in the launch summary of the `autosim-search` skill.
+AutoSim scores every version by validation RMSE beside the protocol baseline (`persistence` under `rollout`, or `train_mean` under `predict`, plus `valNormalizedRmse` for multi-output `predict` problems). It does not ask for other metrics. Ask the user how they judge a prediction and propose metrics with a direction (`lower` or `higher`) and, where the user has one, a threshold for "good enough". Write them down in the launch summary of the `autosim-search` skill.
 
 - **Oscillating or cyclic dynamics** (seasons, predator-prey cycles, waves, tides): RMSE alone rewards a flat prediction near the mean: a forecast with the right period and amplitude but a phase error above 60 degrees scores worse than a flat line at the mean, so the search can settle on flat programs. Propose metrics that measure the oscillation as well, for example amplitude ratio, dominant period or spectral peak error, phase error, or correlation over the horizon, and name them in the goal criteria.
 - **Conserved quantities, positivity or bounds:** a metric for the drift of the conserved quantity or the fraction of negative values.
+- **Spatial fields or uncertain observations (`predict`):** relative $L_2$ error (`valRelL2`), reduced $\chi^2$ using auxiliary uncertainties (`aux`), or MAE alongside RMSE.
 - **Events:** timing or size error of peaks, fronts or extinctions.
 
 ### Optional initial rubric (`rubrics/<id>.json`)
@@ -171,12 +196,12 @@ git -C my-project add autosim && git -C my-project commit -m "application: my_pr
 autosim doctor --app my-project/autosim
 ```
 
-- `--check` writes nothing: show the user the window counts per split, the shapes, the leakage warnings, any generic field name warning and the persistence baseline RMSE it prints.
+- `--check` writes nothing: show the user the window or example counts per split, the shapes, the leakage warnings, any generic field name warning and the baseline RMSE (`persistence` or `train_mean`) it prints.
 - A `refused:` line or a `FAILED` check is an error: show it verbatim with the fix it names and stop (rules above).
 - Pass `--data-root` to `problem new` to reference `data.npz` in place instead of copying it into `autosim/data/`.
 - Keep raw data inside the application repository or the declared data root: on Linux with `bubblewrap` AutoSim hides those folders from the coding agent, and a copy elsewhere stays readable (see `docs/sandbox.md` of the AutoSim package).
 - Never place ground-truth solvers or held-out validation/test targets in `descriptions/` or `references/`.
-- Stop and confirm the window counts, the persistence baseline RMSE, and the metric checks (`ok`) with the user. Then hand over to the `autosim-search` skill, which prepares the launch summary.
+- Stop and confirm the window or example counts, the baseline RMSE, and the metric checks (`ok`) with the user. Then hand over to the `autosim-search` skill, which prepares the launch summary.
 
 ## 5. Refine an existing application
 

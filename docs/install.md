@@ -106,7 +106,7 @@ Julia runs only on Linux with `bubblewrap` because `juliacall` executes outside 
 autosim skills install
 ```
 
-This copies `autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, and `autosim-find-literature` into the skills directories of your coding agents, so your agent knows how to check an installation, format trajectory data, scaffold problems, run searches, launch `autosim viz ui`, and find reference papers and public datasets for a problem. Run in a terminal, the command asks two questions: install for every project (your home directory: `~/.agents/skills` and `~/.<agent>/skills`) or for this project only (`<project>/.agents/skills` and `<project>/.<agent>/skills`, where the project is the Git repository of the current directory, else the current directory), and for which agents (default: `agents` and each agent with a configuration directory in your home directory, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`).
+This copies `autosim-quickstart`, `autosim-prepare-data`, `autosim-search`, and `autosim-find-literature` into the skills directories of your coding agents, so your agent knows how to check an installation, format trajectory (`rollout`) or paired input-output (`predict`) data, scaffold problems, run searches, launch `autosim viz ui`, and find reference papers and public datasets for a problem. Run in a terminal, the command asks two questions: install for every project (your home directory: `~/.agents/skills` and `~/.<agent>/skills`) or for this project only (`<project>/.agents/skills` and `<project>/.<agent>/skills`, where the project is the Git repository of the current directory, else the current directory), and for which agents (default: `agents` and each agent with a configuration directory in your home directory, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`).
 
 With an option, or when no terminal is attached (for example from a coding agent's shell), it installs without asking, into the home directory by default:
 
@@ -178,7 +178,7 @@ When an agent is named, with `--agent <spec>` or by the `agent.yaml` of an appli
 }
 ```
 
-`goal` is optional. Every draft key, split rule, and custom metric option is documented in [docs/applications.md](applications.md) ("Your own problem in five steps").
+`goal` is optional. For non-autoregressive input-output datasets (static regression, steady-state transfer functions, or PDE operator maps without a time rollout), set `"protocol": "predict"` with `inputs` and `targets` instead of `fields`, `dt`, and `windows` — `--data` can be `.npz` or `.csv`. Every draft key, `predict` example, split rule, and custom metric option is documented in [docs/applications.md](applications.md) ("Your own problem in five steps").
 
 3. **Check and scaffold the application directory:**
 

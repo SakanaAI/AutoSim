@@ -6,7 +6,7 @@ Running `autosim run --kb <dir>/kb.sqlite` creates a run bundle in `<dir>`. Alwa
 
 | Path | What it contains |
 |---|---|
-| `summary.md` | Human-readable result (also printed at the end of `autosim run`): completion/stop status, iterations used per dataset, reported version ID, validation RMSE and explicit held-out test status (`scored_fitted`, `scored_unfitted` with fallback flag, `failed`, or `not_run` with reason) beside persistence (and per-channel RMSE for multi-channel data), fitted values (`parameters()` or `fit()` return, up to 800 chars), links to `candidate.py` and `reply_summary.md`, write-up excerpt, latest dataset description excerpt, token counts, and any skipped lower-scoring versions |
+| `summary.md` | Human-readable result (also printed at the end of `autosim run`): completion/stop status, iterations used per dataset, reported version ID, validation RMSE and explicit held-out test status (`scored_fitted`, `scored_unfitted` with fallback flag, `failed`, or `not_run` with reason) beside the protocol control (`persistence` for `rollout`, `train_mean` for `predict`, plus per-channel RMSE for multi-channel data), fitted values (`parameters()` or `fit()` return, up to 800 chars), links to `candidate.py` and `reply_summary.md`, write-up excerpt, latest dataset description excerpt, token counts, and any skipped lower-scoring versions |
 | `analysis-content/` | Math-to-code mappings (`mappings/<id>.json`), parameter tracking (`parameters.json`), run summary (`discoveries.md`), plain-language summary of the search (`plain-summary.md`), and provenance (`provenance.json`) read by `autosim viz ui` ([analysis-content.md](analysis-content.md)) |
 | `metrics.json` | Machine-readable run summary, including `headline` and `perDataset.<id>` (with explicit `testStatus`, `testReason`, `testFitFallback`, and `skippedVersions`), `tokensByCall`, `tokensByAgent`, `toolUsage.byCall`, `analysisContentUsage`, `exploration`, and `explorationMeasures` |
 | `attempts/<uuid>/candidate.py` | Candidate source code (`.py` or `.jl`) for each attempt |
@@ -28,7 +28,7 @@ Running `autosim run --kb <dir>/kb.sqlite` creates a run bundle in `<dir>`. Alwa
 | `call_usage.jsonl` | One JSON line per agent call: kind (`generation`, `selection`, `summary`, `content`), agent, provider model, effort, input/cached/output tokens, turns, tool calls, timing, and any `limitRefusal` |
 | `agent_call_failures.jsonl` | One line per failed agent or metric-worker call ([steps.md](steps.md)) |
 | `tool_calls.log` | Tab-separated log of every `autosim` shim command run by agents (including refused commands): epoch, agent, iteration, args, call kind |
-| `rollouts/` | Retained validation rollouts of admitted candidates and a bounded ring of rejected ones |
+| `rollouts/` | Retained validation rollouts (`rollout`) or input-target-prediction archives (`predict`) of admitted candidates and a bounded ring of rejected ones |
 | `views/` | Plots, animations and data series of each admitted version from the application's views, and `views/manifest.json` ([views.md](views.md)) |
 | `analysis-content/` | Generated math-to-code mappings, parameter tracking, run summary and plain-language summary (omitted when `--no-analysis-content` is passed; backfilled with `autosim analyze`) |
 | `skill/` | Content-addressed copy of the reference tree given to the agent |

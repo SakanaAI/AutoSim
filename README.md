@@ -15,7 +15,7 @@
 
 # Agents that write simulators from data
 
-Give AutoSim trajectories of a physical system and a question about its dynamics. Your coding agent writes a simulation program and revises it using feedback from AutoSim’s evaluator. The result is source code you can read, run, and edit, alongside the predictions and scores for each version.
+Give AutoSim trajectories or paired input-output examples of a physical system and a question about it. Your coding agent writes a simulation or regression program (`rollout` or `predict`) and revises it using feedback from AutoSim’s evaluator. The result is source code you can read, run, and edit, alongside the predictions and scores for each version.
 
 [Interactive blog](https://pub.sakana.ai/autosim/) · [Live viewer demo](https://sakanaai.github.io/AutoSim/) · [Quickstart](#getting-started) · [Contributing](#contributing) · [Citation](#citation) · [Contact](https://docs.google.com/forms/d/e/1FAIpQLSf7ZDfvOMcC9dS-QXYpv9DTA8qeGrtswziTUQYJvyiR_8l6iA/viewform)
 
@@ -82,13 +82,15 @@ autosim viz ui ../runs/first
 
 Two iterations are enough to inspect the workflow. Open the local URL printed by `autosim viz ui` to compare predictions with the data and inspect each program (press Ctrl-C to stop the viewer). Read `../runs/first/summary.md` for the selected program, validation metrics, and held-out test status. Use a fresh directory for each run.
 
+For a non-autoregressive regression starter (`predict` protocol, using `fit(train)` and `predict(driving_params)`), run `autosim example copy oscillator --example driven-oscillator --stage` (see [examples/driven-oscillator/](examples/driven-oscillator/README.md)).
+
 ### Bring your own data
 
-Start in a dedicated project folder with your trajectories. Describe what the fields measure, their units and sampling interval, what the simulator will know at prediction time, and which physical behavior matters to you. Reserve independent trajectories for validation and testing.
+Start in a dedicated project folder with your trajectories (`rollout`) or paired `.npz`/`.csv` input-output examples (`predict`). Describe what the variables measure, their units (and sampling interval for trajectories), what inputs will be known at prediction time, and which physical behavior matters to you. Reserve independent trajectories or groups for validation and testing.
 
 For a guided setup, run `autosim skills install` in a terminal and choose your agent and installation scope. Then open the project folder in your agent and ask:
 
-> Help me model the trajectories in ./my_data. Ask me about the physical question, propose a train/validation/test split and a metric, and show me the setup before launching a one-iteration search.
+> Help me model the data in ./my_data. Ask me about the physical question, choose between rollout and predict, propose a train/validation/test split and a metric, and show me the setup before launching a smoke search.
 
 The bundled skills cover installation, data preparation, search, and literature. You can also [prepare an application from the shell](docs/applications.md).
 

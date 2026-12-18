@@ -1,9 +1,9 @@
 # AutoSim Plugin for Claude
 
-AutoSim discovers executable Python or Julia simulation models from scientific trajectory data. This plugin bundles the four AutoSim skills for Claude Desktop and Claude Code:
+AutoSim discovers executable Python or Julia models from scientific trajectory (`rollout`) or paired input-output (`predict`) data. This plugin bundles the four AutoSim skills for Claude Desktop and Claude Code:
 
-- `autosim-quickstart`: check a local AutoSim installation and run built-in examples (`damped-wave`, `plankton-patches`, `turbulent-radiative-layer-2d`).
-- `autosim-prepare-data`: verify problem fit, package trajectory data with leakage-free train/validation/test splits, and scaffold an application directory.
+- `autosim-quickstart`: check a local AutoSim installation and run built-in examples (`damped-wave`, `driven-oscillator`, `plankton-patches`, `turbulent-radiative-layer-2d`).
+- `autosim-prepare-data`: verify problem fit (`rollout` or `predict`), package data with leakage-free train/validation/test splits, and scaffold an application directory.
 - `autosim-search`: run discovery searches with interactive pre-launch approval summaries, inspect held-out test metrics, and open the results viewer.
 - `autosim-find-literature`: search for reference papers, parameter ranges, canonical models, and public datasets relevant to a physical system.
 

@@ -5,18 +5,18 @@ A minimal `predict` application directory for AutoSim ([applications guide](http
 ## Quick run
 
 ```sh
-# 1. Stage the dataset into autosim/data/ (Git-ignored, hidden from agents and candidates)
-eval "$(autosim setup --show)"
-"$AUTOSIM_EVAL_PYTHON" autosim/tools/stage_driven_oscillator.py autosim/data
+# 1. Copy the starter outside the AutoSim package and stage its data into autosim/data/
+autosim example copy oscillator --example driven-oscillator --stage
+cd oscillator
 
-# 2. Score the exact reference program (prints JSON; "valRmse" is near 0.024 from measurement noise)
+# 2. Score the exact reference program (prints JSON; "valRmse" is near 0.021 from measurement noise)
 autosim evaluate --app autosim --datasets driven_oscillator --program autosim/tools/reference_driven_oscillator.py
 
 # 3. Run a search with your coding agent
 autosim run --app autosim --datasets driven_oscillator --agent claude --iterations 3 --kb ../runs/oscillator/kb.sqlite
 
-# 4. Export viewer data
-autosim viz export ../runs/oscillator --out ../runs/oscillator-viewer
+# 4. Inspect predictions, parity plots, equations, and code in the viewer
+autosim viz ui ../runs/oscillator
 ```
 
 ### Contract tests
