@@ -107,19 +107,19 @@ For a **`predict`** problem (`fields`, `scalars`, `dt`, and `windows` are rollou
 }
 ```
 
-Split rules (`split`), one object per rule (`example` applies to `predict`; `trajectory` applies to `rollout`):
+Split rules (`split`), one object per rule (`random` applies to `predict`; `trajectory` applies to `rollout`):
 
 ```json
 [
   { "rule": "trajectory", "seed": 0, "fractions": { "val": 0.25, "test": 0.25 } },
-  { "rule": "example", "seed": 0, "fractions": { "val": 0.2, "test": 0.2 } },
+  { "rule": "random", "seed": 0, "fractions": { "val": 0.2, "test": 0.2 } },
   { "rule": "group", "key": "experiment_id", "seed": 0, "fractions": { "val": 0.25, "test": 0.25 } },
   { "rule": "block", "gap": 12, "fractions": { "val": 0.2, "test": 0.2 } },
   { "rule": "column", "key": "split_label" }
 ]
 ```
 
-- `trajectory` / `example`: whole trajectories (`rollout`) or whole examples (`predict`) go to train, validation or test.
+- `trajectory` / `random`: whole trajectories (`rollout`) or whole examples (`predict`) go to train, validation or test.
 - `group`: whole groups go to one split; `key` names an array `[n_traj]` of group labels in the `.npz`.
 - `block`: each trajectory's time axis is cut into train, validation and test blocks, with `gap` frames dropped at each boundary.
 - `column`: `key` names an array `[n_traj]` of split labels (`train`, `val`, `test`, `ood`); trajectories with any other label are not used.

@@ -123,7 +123,7 @@ Additional `predict` draft keys:
 - `entry`: optional entry function name (default `"predict"`; `"rollout"` is reserved for trajectory problems).
 - `extraOutputs`: optional unscored output arrays `{name: like_target}` for custom metrics.
 - `subsets`, `refitSplits`, `refitScoring`: optional named subsets of `train` and held-out refit splits for per-subset `fit(train)` comparison (`autosim evaluate --refit`).
-- `split`: supports `example` (whole examples), `group`, `block`, or `column` rules. During setup and startup, AutoSim evaluates the `train_mean` baseline and omits rollout persistence/homogenizer controls and dynamics penalties. See `examples/driven-oscillator/` for a runnable template.
+- `split`: supports `random` (whole examples), `group`, `block`, or `column` rules. During setup and startup, AutoSim evaluates the `train_mean` baseline and omits rollout persistence/homogenizer controls and dynamics penalties. See `examples/driven-oscillator/` for a runnable template.
 
 ---
 

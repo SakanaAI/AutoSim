@@ -43,6 +43,16 @@ BASE_DRAFT = {
     "split": {"rule": "trajectory", "seed": 0, "fractions": {"val": 0.25, "test": 0.25}},
 }
 
+BASE_PREDICT_DRAFT = {
+    "schema": SCHEMA,
+    "id": "skill_snippet_predict",
+    "protocol": "predict",
+    "description": "Base predict draft that a skill snippet is placed in.",
+    "inputs": {"x": {"unit": "1", "description": "input feature"}},
+    "targets": {"y": {"unit": "1", "description": "target output"}},
+    "split": {"rule": "random", "seed": 0, "fractions": {"val": 0.2, "test": 0.2}},
+}
+
 
 def _blocks() -> list[tuple[str, int, str]]:
     """(skill file, line number, block text) of every fenced json block of the bundled skills."""
@@ -54,10 +64,15 @@ def _blocks() -> list[tuple[str, int, str]]:
     return out
 
 
-def _draft_with(key: str, value) -> dict:
-    draft = copy.deepcopy(BASE_DRAFT)
+def _draft_with(key: str, value, base: dict | None = None) -> dict:
+    draft = copy.deepcopy(BASE_DRAFT if base is None else base)
     draft[key] = value
     return draft
+
+
+def _validate_split(split: dict, tmp_path: Path) -> None:
+    base = BASE_PREDICT_DRAFT if split.get("rule") == "random" else BASE_DRAFT
+    parse_draft(_draft_with("split", split, base), str(tmp_path))
 
 
 def _validate(snippet, tmp_path: Path) -> None:
@@ -65,9 +80,9 @@ def _validate(snippet, tmp_path: Path) -> None:
         parse_draft(snippet, str(tmp_path))
     elif isinstance(snippet, list) and snippet and all(isinstance(s, dict) and "rule" in s for s in snippet):
         for split in snippet:
-            parse_draft(_draft_with("split", split), str(tmp_path))
+            _validate_split(split, tmp_path)
     elif isinstance(snippet, dict) and "rule" in snippet:
-        parse_draft(_draft_with("split", snippet), str(tmp_path))
+        _validate_split(snippet, tmp_path)
     elif isinstance(snippet, dict) and "functions" in snippet:
         names = {str(f.get("function", "")) for f in snippet.get("functions") or [] if isinstance(f, dict)}
         if snippet.get("file"):
