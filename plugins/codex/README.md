@@ -1,9 +1,9 @@
 # AutoSim Plugin for Codex
 
-AutoSim discovers executable Python or Julia models from scientific trajectory (`rollout`) or paired input-output (`predict`) data. This plugin bundles the four AutoSim skills for Codex Desktop and Codex CLI:
+AutoSim discovers executable Python or Julia models from scientific data. This plugin bundles the four AutoSim skills for Codex Desktop and Codex CLI:
 
 - `autosim-quickstart`: check a local AutoSim installation and run built-in examples (`damped-wave`, `driven-oscillator`, `plankton-patches`, `turbulent-radiative-layer-2d`).
-- `autosim-prepare-data`: verify problem fit (`rollout` or `predict`), package data with leakage-free train/validation/test splits, and scaffold an application directory.
+- `autosim-prepare-data`: verify whether a problem fits time-trajectory (`rollout`) or paired input-output (`predict`) modeling, package data with leakage-free train/validation/test splits, and scaffold an application directory.
 - `autosim-search`: run discovery searches with interactive pre-launch approval summaries, inspect held-out test metrics, and open the results viewer.
 - `autosim-find-literature`: search for reference papers, parameter ranges, canonical models, and public datasets relevant to a physical system.
 

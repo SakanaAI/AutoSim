@@ -15,7 +15,7 @@
 
 # Agents that write simulators from data
 
-Give AutoSim trajectories or paired input-output examples of a physical system and a question about it. Your coding agent writes a simulation or regression program (`rollout` or `predict`) and revises it using feedback from AutoSim’s evaluator. The result is source code you can read, run, and edit, alongside the predictions and scores for each version.
+Give AutoSim observations or trajectories of a physical system and a question about it. Your coding agent writes an executable program and revises it using feedback from AutoSim’s evaluator. The result is source code you can read, run, and edit, alongside the predictions and scores for each version.
 
 [Interactive blog](https://pub.sakana.ai/autosim/) · [Live viewer demo](https://sakanaai.github.io/AutoSim/) · [Quickstart](#getting-started) · [Contributing](#contributing) · [Citation](#citation) · [Contact](https://docs.google.com/forms/d/e/1FAIpQLSf7ZDfvOMcC9dS-QXYpv9DTA8qeGrtswziTUQYJvyiR_8l6iA/viewform)
 
@@ -25,8 +25,8 @@ Give AutoSim trajectories or paired input-output examples of a physical system a
 
 We call this **programmatic regression**. AutoSim searches over complete programs, so the agent can revise the equations, boundary conditions, numerical method, and fitted parameters together. In the paper, AutoSim achieved the lowest median error at the final prediction step on 9 of 20 physical datasets among the eight methods compared, counting ties.
 
-1. **Propose a simulator.** The agent writes a `rollout` function that predicts how the system evolves from an initial observation (or `predict` for non-autoregressive paired input-output problems). It can also write a `fit` function to estimate parameters from the training data.
-2. **Evaluate its predictions.** AutoSim compares the predicted outputs with validation data and scores them against simple baseline controls (`persistence` / `homogenizer` for rollouts, `train_mean` for `predict` problems; see `examples/driven-oscillator/` for a non-autoregressive starter).
+1. **Propose a model.** The agent writes a Python (or Julia) prediction function from the data description, and can also write a `fit` function to estimate parameters from training data.
+2. **Evaluate its predictions.** AutoSim compares the predicted outputs with validation data and scores them against simple reference baselines.
 3. **Revise and inspect.** The agent records what changed and can build on an earlier version. AutoSim saves the programs, scores, and analyses in a local SQLite knowledge base. At the end of the search, the evaluator tests the selected version on a separate test split.
 
 ## Install
@@ -82,11 +82,14 @@ autosim viz ui ../runs/first
 
 Two iterations are enough to inspect the workflow. Open the local URL printed by `autosim viz ui` to compare predictions with the data and inspect each program (press Ctrl-C to stop the viewer). Read `../runs/first/summary.md` for the selected program, validation metrics, and held-out test status. Use a fresh directory for each run.
 
-For a non-autoregressive regression starter (`predict` protocol, using `fit(train)` and `predict(driving_params)`), run `autosim example copy oscillator --example driven-oscillator --stage` (see [examples/driven-oscillator/](examples/driven-oscillator/README.md)).
-
 ### Bring your own data
 
-Start in a dedicated project folder with your trajectories (`rollout`) or paired `.npz`/`.csv` input-output examples (`predict`). Describe what the variables measure, their units (and sampling interval for trajectories), what inputs will be known at prediction time, and which physical behavior matters to you. Reserve independent trajectories or groups for validation and testing.
+AutoSim supports two protocols depending on whether your system evolves step by step in time or maps inputs directly to outputs:
+
+- **`rollout` (time-ordered trajectories, default):** Use this when your data consists of sequential time series or 1D, 2D, or 3D grid trajectories with a constant time step `dt`. The model steps forward in time from an initial observation window and is scored against persistence and homogenizer baselines (`damped-wave`, `plankton-patches`, `turbulent-radiative-layer-2d`).
+- **`predict` (paired input-output examples):** Use this for non-autoregressive regression without a time rollout, such as tabular measurements, constitutive laws, steady-state transfer functions, or spatial boundary-value maps stored in `.npz` or `.csv`. The model defines `predict(x)` (with optional `fit(train)`) and is scored against the `train_mean` baseline. To try a minimal starter first, run `autosim example copy oscillator --example driven-oscillator --stage` (see [examples/driven-oscillator/](examples/driven-oscillator/README.md)).
+
+Start in a dedicated project folder with your dataset. Describe what the variables measure, their units (and sampling interval for trajectories), what inputs will be known at prediction time, and which physical behavior matters to you. Reserve independent trajectories or groups for validation and testing.
 
 For a guided setup, run `autosim skills install` in a terminal and choose your agent and installation scope. Then open the project folder in your agent and ask:
 
