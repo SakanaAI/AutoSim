@@ -52,8 +52,8 @@ export interface SelectionPromptContext {
   refitTables?: string[];
   /** Zero-dynamics reference readings, when the run computed them. */
   referenceControls?: {
-    persistence: { valRmse: number | null };
-    homogenizer: { valRmse: number | null };
+    persistence: { trainRmse?: number | null; valRmse: number | null };
+    homogenizer: { trainRmse?: number | null; valRmse: number | null };
   };
   /** The candidate language, so the log's prose does not assume Python. */
   language: string;
@@ -72,6 +72,7 @@ function renderTree(tree: readonly TreeNode[], goal?: GoalPromptView): string[] 
   const lines: string[] = [];
   for (const node of tree) {
     const facets: string[] = [];
+    if (node.trainRmse !== undefined && node.trainRmse !== null) facets.push(`trainRMSE ${num(node.trainRmse)}`);
     if (node.valRmse !== undefined && node.valRmse !== null) facets.push(`valRMSE ${num(node.valRmse)}`);
     if (node.dyn !== undefined && node.dyn !== null) facets.push(`dyn ${num(node.dyn)}`);
     if (node.spectral !== undefined && node.spectral !== null) facets.push(`spectral ${num(node.spectral)}`);
@@ -101,7 +102,10 @@ const COUNT_WORDS = ["zero", "one", "two", "three", "four", "five", "six"];
 const REPLY_HEADINGS = ["DESCRIPTION", "SELECTION", "PARENT"];
 
 /** Render the selection prompt. Pure: every fact it renders is passed in. */
-export function buildSelectionPrompt(ctx: SelectionPromptContext): string {
+export function buildSelectionPrompt(
+  ctx: SelectionPromptContext,
+  opts: { trainDataAvailable?: boolean } = {},
+): string {
   const lines: string[] = [];
   const selectable = ctx.tree.filter((n) => !n.isCheat);
   const headings = REPLY_HEADINGS;
@@ -230,10 +234,14 @@ export function buildSelectionPrompt(ctx: SelectionPromptContext): string {
       lines.push(`- best ${b.metric}: ${b.simulationId} at ${num(b.value)}`);
     }
     if (ctx.referenceControls) {
+      const pTrain = ctx.referenceControls.persistence.trainRmse != null
+        ? `trainRMSE ${num(ctx.referenceControls.persistence.trainRmse)}, ` : "";
+      const hTrain = ctx.referenceControls.homogenizer.trainRmse != null
+        ? `trainRMSE ${num(ctx.referenceControls.homogenizer.trainRmse)}, ` : "";
       lines.push(
         `- trivial baselines (these do NOT simulate anything): repeating the last input frame scores ` +
-        `valRMSE ${num(ctx.referenceControls.persistence.valRmse)}; a spatially uniform field scores ` +
-        `${num(ctx.referenceControls.homogenizer.valRmse)}. A candidate that does not clearly beat ` +
+        `${pTrain}valRMSE ${num(ctx.referenceControls.persistence.valRmse)}; a spatially uniform field scores ` +
+        `${hTrain}valRMSE ${num(ctx.referenceControls.homogenizer.valRmse)}. A candidate that does not clearly beat ` +
         "both has not resolved the dynamics, whatever else its numbers say.",
       );
     }
@@ -251,6 +259,17 @@ export function buildSelectionPrompt(ctx: SelectionPromptContext): string {
     );
     lines.push("");
     for (const l of ctx.refitTables) lines.push(l);
+    lines.push("");
+  }
+
+  if (opts.trainDataAvailable) {
+    lines.push("## Training data workspace");
+    lines.push("");
+    lines.push(
+      "Read-only training split data is mounted at `./train_data/` (`metadata.json`, `train_samples.npz`, " +
+      "`load_train.py`, `eval_train.py`). Use it if helpful to separate training underfit from " +
+      "validation generalization gaps; validation and test data remain held out.",
+    );
     lines.push("");
   }
 

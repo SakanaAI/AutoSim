@@ -123,7 +123,7 @@ describe("autosim evaluate (read-only evaluation of one program)", () => {
     }
   }, 60_000);
 
-  it("requests the train split when the program defines fit, so fit() runs", async () => {
+  it("requests both val and train splits regardless of fit, setting fit=true when fit is defined", async () => {
     const root = tmp();
     const requests: { splits?: string[]; fit?: boolean }[] = [];
     const real = StubEvalClient.prototype.evaluate;
@@ -138,7 +138,7 @@ describe("autosim evaluate (read-only evaluation of one program)", () => {
     const noFit = join(root, "simulation.py");
     writeFileSync(noFit, PROGRAM);
     await evaluateCommand({ program: noFit, datasets: "d1", agent: "none", eval: "stub" });
-    expect(requests).toEqual([{ splits: ["val", "train"], fit: true }, { splits: ["val"], fit: false }]);
+    expect(requests).toEqual([{ splits: ["val", "train"], fit: true }, { splits: ["val", "train"], fit: false }]);
   });
 
   it.skipIf(!process.env.AUTOSIM_EVAL_PYTHON)("--refit runs the refits of a predict problem with refit splits", async () => {

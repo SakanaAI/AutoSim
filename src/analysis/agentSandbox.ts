@@ -393,6 +393,11 @@ export function bwrapAvailable(): boolean {
   }
 }
 
+export interface ReadOnlyMount {
+  source: string;
+  target: string;
+}
+
 interface WrappedCommand {
   command: string;
   args: string[];
@@ -422,10 +427,11 @@ interface AgentSpawnPlan {
 export function planAgentSpawn(
   agent: string, workdir: string, bundleDir?: string,
   env: NodeJS.ProcessEnv = process.env, agentCommandDir?: string,
+  readOnlyMounts: readonly ReadOnlyMount[] = [],
 ): AgentSpawnPlan {
   const isolation = hostIsolationPlan(bundleDir, env, agentCommandDir);
   const bundle = bundleDir ? agentBundleMounts(resolve(bundleDir)) : { args: [], hidden: [] };
-  const args = bwrapArgs(agent, workdir, isolation.args, bundle.args);
+  const args = bwrapArgs(agent, workdir, isolation.args, bundle.args, readOnlyMounts);
   return { args, isolation: { ...isolation, hidden: [...isolation.hidden, ...bundle.hidden] } };
 }
 
@@ -451,17 +457,21 @@ export function agentObserveReadsData(sandbox?: boolean, env: NodeJS.ProcessEnv 
 export function wrapAgentCommand(
   agent: string, workdir: string, enabled: boolean, bundleDir?: string,
   env: NodeJS.ProcessEnv = process.env, agentCommandDir?: string,
+  readOnlyMounts: readonly ReadOnlyMount[] = [],
 ): WrappedCommand {
   const bare = { command: agent, args: [], sandboxed: false, isolation: null };
   if (!enabled) return { ...bare, reason: "disabled" };
   if (!bwrapAvailable()) return { ...bare, reason: "bwrap-unavailable" };
-  const { args, isolation } = planAgentSpawn(agent, workdir, bundleDir, env, agentCommandDir);
+  const { args, isolation } = planAgentSpawn(agent, workdir, bundleDir, env, agentCommandDir, readOnlyMounts);
   return { command: "bwrap", args, sandboxed: true, reason: "bwrap", isolation };
 }
 
 /** The bwrap argv, built from resolved mount lists. Separated from `wrapAgentCommand` so the mount
  *  list is testable on a host without bwrap. */
-export function bwrapArgs(agent: string, workdir: string, isolation: string[] = [], bundle: string[] = []): string[] {
+export function bwrapArgs(
+  agent: string, workdir: string, isolation: string[] = [], bundle: string[] = [],
+  readOnlyMounts: readonly ReadOnlyMount[] = [],
+): string[] {
   return [
     "--bind", "/", "/", // full host read/write ...
     // ... except everything outside this run and the data roots (blanks and restores, in order).
@@ -469,6 +479,9 @@ export function bwrapArgs(agent: string, workdir: string, isolation: string[] = 
     // ... then the own-bundle masking, which MUST follow every mount above that could restore the
     // bundle.
     ...bundle,
+    // ... then read-only workspaces (e.g. staged train_data), placed AFTER isolation/bundle so
+    // scratch/tmpfs blanks cannot mask them.
+    ...readOnlyMounts.flatMap((m) => ["--ro-bind", m.source, m.target]),
     "--dev-bind", "/dev", "/dev",
     "--proc", "/proc",
     "--chdir", workdir,

@@ -68,8 +68,8 @@ const RESUMABLE_STOPS: ReadonlySet<string> = new Set([PROVIDER_USAGE_LIMIT_STATU
 import { controlsInfrastructureFailure, controlsMetricWorkerFailure, evaluateInBandControls, type InBandControls } from "./inBandControls.js";
 import { REJECTED_ROLLOUT_RETENTION, retainRejectedRollout, stagedRolloutPath } from "./rolloutStaging.js";
 import { createHash, randomUUID } from "node:crypto";
-import { basename } from "node:path";
-import { existsSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { existsSync, rmSync } from "node:fs";
 import { withProblemProtocol } from "../eval/protocolClient.js";
 import { predictProtocol } from "../protocol/problemProtocol.js";
 import { refitTableLines } from "../analysis/predictContract.js";
@@ -108,6 +108,7 @@ export interface IterationParams {
    *  across iterations by runDiscovery: the workbench renders the candidate residual card from it. */
   visionState?: {
     lastAdmitted?: { id: string; rolloutPath: string };
+    lastAdmittedTrain?: { id: string; rolloutPath: string };
   };
   /** Per-dataset mutable holder of the HORIZON-RESOLVED reading of the agent's own last SCORED
    *  attempt, carried across iterations by runDiscovery — the same pattern as `visionState` and for
@@ -217,12 +218,10 @@ function definesCapabilityFit(
  *  `val*Penalty` facets are computed on the SELECTION split — which is the split these paths score.
  */
 export function reEvalSplits(
-  runCode: string,
-  capabilityBundle?: import("../protocol/capabilityProtocol.js").PackedCapabilityBundle | null,
+  _runCode: string,
+  _capabilityBundle?: import("../protocol/capabilityProtocol.js").PackedCapabilityBundle | null,
 ): string[] {
-  return definesFit(runCode) || definesCapabilityFit(capabilityBundle)
-    ? ["val", "train"]
-    : ["val"];
+  return ["val", "train"];
 }
 
 /** The eval `objective` of a candidate evaluation. The problem definition decides: the runner sets
@@ -313,6 +312,7 @@ function buildTree(kb: KB, datasetId: string): TreeNode[] {
     // Goal metrics are shown on every row.
     const goalMetrics = pickGoalMetrics(goalView, m.metrics);
     if (goalMetrics) node.goalMetrics = goalMetrics;
+    if (typeof m.metrics.trainRmse === "number") node.trainRmse = m.metrics.trainRmse;
     if (typeof m.metrics.valRmse === "number") node.valRmse = m.metrics.valRmse;
     if (typeof m.metrics.valDynamicsPenalty === "number") node.dyn = m.metrics.valDynamicsPenalty;
     if (typeof m.metrics.valSpectralPenalty === "number") node.spectral = m.metrics.valSpectralPenalty;
@@ -357,6 +357,7 @@ function relatedSimulations(kb: KB, datasetId: string, queryText: string, k = 5)
  *  regressed. This gives the signal WITHOUT a scalar to optimize: it says "the lowest val RMSE so far was on <dataset>-v<n>", per metric,
  *  so the agent can choose to return to a better ancestor — a decision, not a target. */
 const METRIC_BESTS: { metric: string; label: string; kind: "min" | "max" | "toward1" }[] = [
+  { metric: "trainRmse", label: "lowest train RMSE", kind: "min" },
   { metric: "valRmse", label: "lowest val RMSE", kind: "min" },
   { metric: "terminalStateCorrelation", label: "best terminal state correlation (→1)", kind: "toward1" },
   { metric: "valStructuralAmplification", label: "closest structural amplification (→1)", kind: "toward1" },
@@ -504,8 +505,14 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
         id: a.id, findings: a.findings, diagnostics: a.diagnostics, failureMode: a.failureMode,
       })),
       referenceControls: !p.referenceControls ? undefined : {
-        persistence: { valRmse: p.referenceControls.persistence.valRmse },
-        homogenizer: { valRmse: p.referenceControls.homogenizer.valRmse },
+        persistence: {
+          trainRmse: p.referenceControls.persistence.trainRmse ?? null,
+          valRmse: p.referenceControls.persistence.valRmse,
+        },
+        homogenizer: {
+          trainRmse: p.referenceControls.homogenizer.trainRmse ?? null,
+          valRmse: p.referenceControls.homogenizer.valRmse,
+        },
       },
       language: modelLang,
       iteration: p.datasetIteration ?? p.iteration,
@@ -601,7 +608,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     iteration: p.iteration,
     visionDatasetId: p.datasetId, // the dataset id for the renders' data load
     visionFieldNames: dataset.fieldNames, // feed the renders the channels the eval scored
-    candidateResidualTarget: p.visionState?.lastAdmitted,
+    candidateResidualTarget: p.visionState?.lastAdmittedTrain ?? p.visionState?.lastAdmitted,
     // The horizon-resolved reading of the agent's OWN last scored attempt (search state).
     horizonProfile: p.horizonState?.last,
     // The verdict on the agent's own last ADMITTED increment: did it change the computed
@@ -627,10 +634,12 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     // reference points (never a target).
     referenceControls: !p.referenceControls ? undefined : {
       persistence: {
+        trainRmse: p.referenceControls.persistence.trainRmse ?? null,
         valRmse: p.referenceControls.persistence.valRmse,
         valVariancePenalty: p.referenceControls.persistence.valVariancePenalty,
       },
       homogenizer: {
+        trainRmse: p.referenceControls.homogenizer.trainRmse ?? null,
         valRmse: p.referenceControls.homogenizer.valRmse,
         valVariancePenalty: p.referenceControls.homogenizer.valVariancePenalty,
       },
@@ -722,6 +731,9 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // claims the same id — a shared write path, and a staged npz that cannot be attributed to an
   // iteration. `undefined` => no artifact (no rollout directory).
   const rolloutStage = p.rolloutDir ? stagedRolloutPath(p.rolloutDir, simulationId, attemptId) : undefined;
+  const trainRolloutStage = rolloutStage
+    ? join(dirname(rolloutStage), `train-${basename(rolloutStage)}`)
+    : undefined;
   // Set by the rejection branch: the ring-relative path of the retained artifact, or null. Read by
   // `emitTrace`, which runs after the keep/retain decision.
   let retainedRejected: string | null = null;
@@ -743,6 +755,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       staticFieldNames: dataset.staticFieldNames,
       exposeStaticFields: deliversStaticFields(dataset),
       dumpRollout: rolloutStage,
+      dumpTrainRollout: trainRolloutStage,
       // Store this candidate's viewer frames at float32 if it SOLVES (the bar of the solved stop), so
       // the artifacts worth rendering closely are precisely the ones a claim would be quoted from.
       // Everything else stays fp16; bundles are pulled cross-continent and an unconditional 2x on
@@ -774,6 +787,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       testRmse: null,
       oodRmse: null,
       valPerStepRmse: null,
+      trainPerStepRmse: null,
       testPerStepRmse: null,
       oodPerStepRmse: null,
       valPerStepStateCorrelation: null,
@@ -805,6 +819,12 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       valTargetHomogenization: null,
       valHomogenizedBaselineRmse: null,
       valDynamicsPenalty: null,
+      trainTerminalRmse: null,
+      trainVariancePenalty: null,
+      trainSpectralPenalty: null,
+      trainDynamicsPenalty: null,
+      trainEnergyFraction: null,
+      trainTerminalStateCorrelation: null,
       codeGenuineness: null,
       tempVarRatioMean: null,
       tempVarRatioMin: null,
@@ -1059,6 +1079,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       intent: (result.findings ?? ""),
       diagnostics: (diag ?? ""),
       metrics: [
+        { label: "train RMSE", value: ev.trainRmse ?? null },
         { label: "val RMSE", value: ev.valRmse ?? null },
         { label: "temporal amplitude ratio (1.0 = matches the truth)", value: ev.tempVarRatioMin ?? null },
         { label: "phase tracking (worst initial condition)", value: ev.phaseTrackMinIcObs ?? null },
@@ -1066,10 +1087,11 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
         ...forecastSkillRows(ev.valForecastSkill),
         ...goalMetricRows(goalView, ev.valForecastSkill),
       ],
-      // The PARENT's same three readings, so the write-up can diff against what it was built on
+      // The PARENT's same readings, so the write-up can diff against what it was built on
       // rather than describe this candidate in isolation. Absent on a root — there is nothing to
       // diff against, and an all-"—" column would imply a comparison that was not made.
       parentMetrics: bestSimulation ? [
+        { label: "train RMSE", value: (bestSimulation.metrics.trainRmse as number | undefined) ?? null },
         { label: "val RMSE", value: (bestSimulation.metrics.valRmse as number | undefined) ?? null },
         {
           label: "temporal amplitude ratio (1.0 = matches the truth)",
@@ -1465,6 +1487,9 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
         p.rolloutDir, rolloutStage, p.datasetId, p.rejectedRetention ?? REJECTED_ROLLOUT_RETENTION,
       );
     }
+    if (trainRolloutStage && existsSync(trainRolloutStage)) {
+      rmSync(trainRolloutStage, { force: true });
+    }
     // A validated hypothesis remains useful when its candidate fails the gate. Persist the
     // proposal and any measurable signed deltas without creating a Simulation or lineage edge. The
     // next workbench turn can therefore learn from contradicted hypotheses instead of losing them to
@@ -1688,6 +1713,8 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // block can show what `valRmse` cannot: whether the prediction is tracking or dying. Only the
   // scalars land here — `metrics` is a numeric blob, and the per-channel arrays ride the trace.
   for (const key of [
+    "trainTerminalRmse", "trainVariancePenalty", "trainSpectralPenalty",
+    "trainDynamicsPenalty", "trainEnergyFraction", "trainTerminalStateCorrelation",
     "terminalRmse", "terminalVariancePenalty", "terminalSpectralPenalty", "terminalDynamicsPenalty",
     "terminalDivergedFrac", "terminalSigmaClim",
     "terminalStateCorrelation", "terminalStateCorrelationMin",
@@ -1893,6 +1920,9 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // were deleted above; this state points the NEXT iteration at the exact retained selection rollout.
   if (p.visionState && rolloutStage && existsSync(rolloutStage)) {
     p.visionState.lastAdmitted = { id: simulationId, rolloutPath: rolloutStage };
+  }
+  if (p.visionState && trainRolloutStage && existsSync(trainRolloutStage)) {
+    p.visionState.lastAdmittedTrain = { id: simulationId, rolloutPath: trainRolloutStage };
   }
 
   emitTrace([], analysisId);
@@ -2247,6 +2277,7 @@ export async function runDiscovery(
   const visionStates = new Map<string, {
     last?: { id: string; runCode: string };
     lastAdmitted?: { id: string; rolloutPath: string };
+    lastAdmittedTrain?: { id: string; rolloutPath: string };
   }>();
   const visionStateFor = (id: string) => {
     let s = visionStates.get(id);

@@ -13,6 +13,8 @@ import { FIT_FLAG_SEMANTICS, FIT_SCOPE_RULE } from "./fitExample.js";
 /** The file a Python candidate writes. The Julia profile names `simulation.jl` itself. */
 export const SOLUTION_FILE = "simulation.py";
 
+import type { TrainWorkspace } from "./trainWorkspace.js";
+
 export interface PromptOptions {
   /** Whether the agent has the `autosim` KB tools (read + curation) available. */
   kbTools?: boolean;
@@ -34,6 +36,10 @@ export interface PromptOptions {
   juliaLibs?: JuliaLibraryReport;
   /** Exact scored-rollout replay (distinct from a re-simulation of the candidate). */
   candidateResidualImage?: string;
+  /** Which split `candidateResidualImage` was replayed from (`train` when available, else `val`). */
+  candidateResidualSplit?: "train" | "val";
+  /** Read-only staged training workspace mounted at `./train_data/`, when available. */
+  trainWorkspace?: TrainWorkspace | null;
   /** Content-addressed identities for the automatic artifacts delivered in this exact prompt. */
   automaticObservationIds?: string[];
 }
@@ -134,9 +140,13 @@ has fitted yet there is no stored calibration to consult.`);
  *  there is no target here. Empty when controls are off. */
 export function referenceControlLines(rc: AnalysisContext["referenceControls"]): string[] {
   if (!rc) return [];
-  const cell = (c: { valRmse: number | null; valVariancePenalty: number | null }) =>
-    c.valRmse === null ? "n/a" : `val RMSE=${c.valRmse}` +
-      (c.valVariancePenalty !== null ? ` (variance penalty ${c.valVariancePenalty})` : "");
+  const cell = (c: { trainRmse?: number | null; valRmse: number | null; valVariancePenalty: number | null }) => {
+    const parts: string[] = [];
+    if (c.trainRmse !== undefined && c.trainRmse !== null) parts.push(`train RMSE=${c.trainRmse}`);
+    if (c.valRmse !== null) parts.push(`val RMSE=${c.valRmse}`);
+    if (parts.length === 0) return "n/a";
+    return parts.join(", ") + (c.valVariancePenalty !== null ? ` (val variance penalty ${c.valVariancePenalty})` : "");
+  };
   return [
     "## Trivial-baseline reference points (beat BOTH to be worth anything)",
     `persistence (repeat the last observed frame): ${cell(rc.persistence)}`,

@@ -45,11 +45,24 @@ const build = (over: Record<string, unknown> = {}, opts: Record<string, unknown>
 const flat = (s: string) => s.replace(/\s+/g, " ");
 
 describe("the fit contradiction", () => {
-  it("still forbids what that clause MEANT: shell-loop iteration and dataset poking", () => {
-    // Removing the contradiction must not remove the real instruction hiding inside it.
-    const p = flat(build());
-    expect(p).toMatch(/do NOT (load or )?inspect the dataset files/i);
-    expect(p).toMatch(/do NOT iteratively run\/test in a loop/i);
+  it("keeps held-out data protected while allowing local ./train_data/ inspection", () => {
+    const pWithoutWs = flat(build());
+    expect(pWithoutWs).toMatch(/held out/i);
+    const pWithWs = flat(build({}, {
+      trainWorkspace: {
+        dir: "/tmp/train_data",
+        datasetId: "d",
+        nSamples: 4,
+        fieldNames: ["u"],
+        staticFieldNames: [],
+        scalarNames: [],
+        inputShape: [4, 8, 8, 1],
+        outputShape: [8, 8, 8, 1],
+        rolloutHorizon: 8,
+      },
+    }));
+    expect(pWithWs).toContain("./train_data/eval_train.py");
+    expect(pWithWs).toMatch(/held out/i);
   });
 
   it("says fitting on train is the point and does not contradict it", () => {

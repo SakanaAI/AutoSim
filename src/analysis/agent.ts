@@ -8,7 +8,7 @@ import { verboseLog } from "../util/verbose.js";
 import { DEFAULT_OBSERVE_PROXY, OBSERVE_PROXY_DIR, OBSERVE_PROXY_ENV, startObserveProxy } from "../observation/proxy.js";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, chmodSync, readdirSync, accessSync, constants, realpathSync } from "node:fs";
-import { join, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -21,7 +21,8 @@ import type { JuliaLibraryReport } from "./libraries.js";
 import { renderAgentSkill, writeAgentSkill, skillContentSha256, type SkillBundle, type WrittenSkillFile } from "./skill.js";
 import { extractRollout, parseParentDeclarations } from "./extract.js";
 import { parseAgentUsage } from "./tokens.js";
-import { agentScratchDir, wrapAgentCommand, agentObserveReadsData } from "./agentSandbox.js";
+import { agentScratchDir, bwrapAvailable, wrapAgentCommand, agentObserveReadsData, type ReadOnlyMount } from "./agentSandbox.js";
+import { attachTrainWorkspace, type TrainWorkspace } from "./trainWorkspace.js";
 import { agentTarget, harnessBinary, targetEnv, type AgentTarget } from "../agents/spec.js";
 import { BUDGET_VARIABLE, CALL_TIMEOUT_MARGIN_S, callTimeoutMs, wrapperStopReason } from "../agents/budget.js";
 import { AgentFailureError, agentFailureOf } from "../agents/failure.js";
@@ -103,6 +104,8 @@ interface AgentOptions {
   /** The run bundle directory, restored over the blanked results tree in the sandbox. Falls back to
    *  the KB's directory when unset. */
   bundleDir?: string;
+  /** Stages and returns the read-only training-data workspace for a dataset. */
+  loadTrainWorkspace?: (datasetId: string) => Promise<TrainWorkspace | null>;
 }
 
 // Agent working-log filenames the wrappers write into the workdir (codex/claude). The
@@ -820,6 +823,7 @@ export function spawnProvenancedCommand(opts: {
   sandbox: boolean;
   /** The run bundle directory, so the spawn can blank its per-attempt artifacts and its KB files. */
   bundleDir?: string;
+  readOnlyMounts?: readonly ReadOnlyMount[];
 }): Promise<SpawnResult> {
   const { agent, cwd, prompt, explicitSecretNames, timeoutMs } = opts;
   // The agent spec names a shipped adapter (with the model and effort it is given in its
@@ -830,7 +834,7 @@ export function spawnProvenancedCommand(opts: {
   const wrapped = wrapAgentCommand(target.command, cwd, opts.sandbox, opts.bundleDir,
     // The wrapper's real location must stay reachable when it lives in a blanked tree (an install's
     // own bin directory, or a symlink into one).
-    env, resolvedCommand ? dirname(realpathOr(resolvedCommand)) : undefined);
+    env, resolvedCommand ? dirname(realpathOr(resolvedCommand)) : undefined, opts.readOnlyMounts ?? []);
   const resolved = executionComponents(resolvedCommand, target, env, explicitSecretNames);
   const startedMs = Date.now();
   const startedAt = new Date(startedMs).toISOString();
@@ -1073,6 +1077,15 @@ export class AgentAnalysis implements AnalysisMethod {
       ...(ctx.observations ?? []).map((observation) => observation.id),
       ...exposedObservations.map((observation) => observation.id),
     ]);
+    const trainWorkspace = this.opts.loadTrainWorkspace
+      ? await this.opts.loadTrainWorkspace(realDatasetId)
+      : null;
+    const sandboxEnabled = this.opts.sandbox ?? process.env.AUTOSIM_AGENT_SANDBOX !== "none";
+    const readOnlyMounts = attachTrainWorkspace(workdir, trainWorkspace, sandboxEnabled && bwrapAvailable());
+    const candidateResidualSplit = ctx.candidateResidualTarget
+      && basename(ctx.candidateResidualTarget.rolloutPath).startsWith("train-")
+      ? "train" as const
+      : "val" as const;
     const builtPrompt = buildAgentPromptDetailed(ctx, {
       kbTools: Boolean(this.opts.kbPath),
       observationTools: observationTools,
@@ -1082,6 +1095,8 @@ export class AgentAnalysis implements AnalysisMethod {
       observationProfile,
       observationImage,
       candidateResidualImage,
+      candidateResidualSplit,
+      trainWorkspace,
       automaticObservationIds: exposedObservations.map((observation) => observation.id),
       scoredFieldNames: scoredFieldNames(ctx.visionFieldNames ?? [], this.opts.nScoredFieldsFor?.(ctx.datasetId)),
       availableLibs: this.opts.availableLibs,
@@ -1143,7 +1158,7 @@ export class AgentAnalysis implements AnalysisMethod {
       env.PATH = `${binDir}:${env.PATH ?? ""}`;
     }
 
-    let spawned = await this.spawnAgent(ctx.agent, workdir, prompt, env, explicitSecretNames);
+    let spawned = await this.spawnAgent(ctx.agent, workdir, prompt, env, explicitSecretNames, readOnlyMounts);
     // Fail the RUN, not this turn: a missing provider credential is a configuration error that every
     // remaining iteration would repeat, producing a full run of empty candidates and wasted
     // compute time. Throwing here propagates out of runIteration — the loop
@@ -1360,7 +1375,7 @@ export class AgentAnalysis implements AnalysisMethod {
           clearProviderFiles(workdir);
           currentRoundHarvested = false;
           const repaired = await this.spawnAgent(
-            ctx.agent, workdir, correctionPrompt, env, explicitSecretNames,
+            ctx.agent, workdir, correctionPrompt, env, explicitSecretNames, readOnlyMounts,
           );
           stopOnAgentFailure(repaired);
           rawStdout = `${rawStdout}\n\n--- PREFLIGHT REPAIR ---\n${repaired.stdout}`;
@@ -1577,7 +1592,7 @@ export class AgentAnalysis implements AnalysisMethod {
   }
 
   private async spawnAgent(agent: string, cwd: string, prompt: string, env: NodeJS.ProcessEnv,
-    explicitSecretNames: ReadonlySet<string>): Promise<SpawnResult> {
+    explicitSecretNames: ReadonlySet<string>, readOnlyMounts: readonly ReadOnlyMount[] = []): Promise<SpawnResult> {
     // The adapter may retry internally (its per-attempt cap and salvage); the time-out exceeds the
     // call's budget so the framework does not stop it mid-retry.
     const timeoutMs = this.opts.timeoutMs ?? callTimeoutMs(env);
@@ -1591,6 +1606,7 @@ export class AgentAnalysis implements AnalysisMethod {
         // The bundle IS the directory the KB sits in; `AUTOSIM_INTERNAL_KB` names the call's copy elsewhere.
         bundleDir: this.callBundleDir(),
         sandbox: this.opts.sandbox ?? env.AUTOSIM_AGENT_SANDBOX !== "none",
+        readOnlyMounts,
       });
     } finally {
       await proxy?.stop();

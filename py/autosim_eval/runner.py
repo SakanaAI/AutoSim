@@ -133,7 +133,7 @@ def _default_response(**over: Any) -> dict[str, Any]:
     resp = {
         "ran": False, "shapeOk": False, "finite": False,
         "trainRmse": None, "valRmse": None, "testRmse": None, "oodRmse": None,
-        "valPerStepRmse": None, "testPerStepRmse": None, "oodPerStepRmse": None,
+        "trainPerStepRmse": None, "valPerStepRmse": None, "testPerStepRmse": None, "oodPerStepRmse": None,
         "testFrmseLowPerStep": None, "testFrmseMidPerStep": None, "testFrmseHighPerStep": None,
         "testFrmseLow": None, "testFrmseMid": None, "testFrmseHigh": None,
         "oodFrmseLowPerStep": None, "oodFrmseMidPerStep": None, "oodFrmseHighPerStep": None,
@@ -300,6 +300,7 @@ def _to_response(r: dict[str, Any]) -> dict[str, Any]:
         "testRmse": r.get("test_rmse"),
         "oodRmse": r.get("ood_rmse"),
         # Per-step RMSE profiles (rollout quality across horizons); None when absent.
+        "trainPerStepRmse": r.get("train_per_step_rmse") or None,
         "valPerStepRmse": r.get("per_step_rmse") or None,
         "testPerStepRmse": r.get("test_per_step_rmse") or None,
         "oodPerStepRmse": r.get("ood_per_step_rmse") or None,
@@ -326,6 +327,12 @@ def _to_response(r: dict[str, Any]) -> dict[str, Any]:
         # the bounded-facet change stay comparable. Never a selection or gate input.
         "valSpectralPenaltyUnbounded": r.get("val_spectral_penalty_unbounded"),
         "valDynamicsPenalty": r.get("val_dynamics_penalty"),
+        "trainTerminalRmse": r.get("train_terminal_rmse"),
+        "trainVariancePenalty": r.get("train_variance_penalty"),
+        "trainSpectralPenalty": r.get("train_spectral_penalty"),
+        "trainDynamicsPenalty": r.get("train_dynamics_penalty"),
+        "trainEnergyFraction": r.get("train_energy_fraction"),
+        "trainTerminalStateCorrelation": r.get("train_terminal_state_correlation"),
         # REPORTED-ONLY amplitude + target-difficulty facets (never folded into a scalar objective).
         # energyFraction = pred/true FLUCTUATION energy over the scored window (1 = matches truth,
         # < 1 = under-energized); min is the worst channel. targetHomogenization = the TRUTH's
@@ -966,6 +973,18 @@ def _run_eval(req: dict[str, Any]) -> dict[str, Any]:
                 except Exception as e:  # noqa: BLE001
                     sys.stderr.write(f"[eval] rollout artifact staging failed (non-fatal): "
                                      f"{type(e).__name__}: {e}\n")
+        dump_train_path = req.get("dumpTrainRollout")
+        if dump_train_path and resp.get("shapeOk") and "train" in rolled_by_split:
+            try:
+                from .rollout_artifact import stage_rollout_artifact  # noqa: PLC0415
+                tr_rolled, tr_samples = rolled_by_split["train"]
+                stage_rollout_artifact(
+                    dump_train_path, tr_rolled, tr_samples, req, resp, field_names,
+                    scoring_profile=_scoring_profile_for(req.get("datasetId")),
+                )
+            except Exception as e:  # noqa: BLE001
+                sys.stderr.write(f"[eval] train rollout artifact staging failed (non-fatal): "
+                                 f"{type(e).__name__}: {e}\n")
         return resp
     finally:
         # Deregisters as well as deletes, so the signal/atexit hooks do not carry a dead path.

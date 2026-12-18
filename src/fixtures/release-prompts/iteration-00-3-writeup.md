@@ -20,9 +20,12 @@ The candidate source (4 lines, numbered from 1):
 
 ## How it scored
 
+- train RMSE: 0.5281
 - val RMSE: 0.5868
 - temporal amplitude ratio (1.0 = matches the truth): —
 - phase tracking (worst initial condition): —
+
+Compare training RMSE against validation RMSE when both are reported so later steps see whether the error comes from training underfit or from overfitting to the training split.
 
 ## What to produce
 

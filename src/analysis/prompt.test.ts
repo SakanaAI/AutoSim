@@ -306,7 +306,7 @@ describe("the generation prompt over a maximally levered context", () => {
   it("renders the exact bytes of the full fixture", () => {
     const text = buildAgentPromptDetailed(everything, options).text;
     expect(createHash("sha256").update(text).digest("hex"))
-      .toBe("f6127492470bba26969105b5cca9677ca7903cd95ec40d111562cebd92764897");
+      .toBe("e31f0cadd718327a04c22030195b34d0a17d9aecfa33b0cd77daa51baee41820");
   });
 
   it("suggests no Julia package that is not installed in the eval environment", () => {

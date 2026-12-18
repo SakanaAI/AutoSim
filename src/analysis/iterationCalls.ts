@@ -28,6 +28,7 @@ import {
 } from "../analysisContent/writeup.js";
 import { PLAIN_SUMMARY_HEADING } from "../analysisContent/prompts.js";
 import { STUB_PLAIN_SUMMARY, stubDiscoveriesBody, stubMappingText } from "../analysisContent/caller.js";
+import type { TrainWorkspace } from "./trainWorkspace.js";
 
 /** What every auxiliary call reports back about itself, for the trace and the bundle. */
 export interface AuxCallRecord {
@@ -141,6 +142,8 @@ interface AuxAgentOptions {
   sandbox?: boolean;
   /** Answers these calls in place of the run's agent (`input.agent`); used by tests. */
   agent?: string;
+  /** Optional loader for the read-only training-data workspace mounted at `./train_data/`. */
+  loadTrainWorkspace?: (datasetId: string) => Promise<TrainWorkspace | null>;
 }
 
 const record = (r: AuxCallResult): AuxCallRecord => ({
@@ -175,7 +178,10 @@ export class AgentSelection implements SelectionMethod {
   constructor(private readonly opts: AuxAgentOptions = {}) {}
 
   async select(input: SelectionInput): Promise<SelectionOutput> {
-    const prompt = buildSelectionPrompt(input);
+    const trainWorkspace = this.opts.loadTrainWorkspace
+      ? await this.opts.loadTrainWorkspace(input.datasetId)
+      : null;
+    const prompt = buildSelectionPrompt(input, { trainDataAvailable: Boolean(trainWorkspace) });
     let result: AuxCallResult;
     try {
       result = await runAuxCall({
@@ -184,6 +190,7 @@ export class AgentSelection implements SelectionMethod {
         env: this.opts.env, secretEnv: this.opts.secretEnv, kbPath: this.opts.kbPath,
         bundleDir: this.opts.bundleDir,
         cliEntry: this.opts.cliEntry, timeoutMs: this.opts.timeoutMs, sandbox: this.opts.sandbox,
+        trainWorkspace,
         // A reply with none of the three headings is a spent turn with nothing in it — ask once
         // more. A reply with ONE of them is partial and is kept: the parser is per-field, so a good
         // log and a missing parent is a better outcome than re-rolling the whole turn for it.
@@ -213,7 +220,10 @@ export class AgentSummary implements SummaryMethod {
   constructor(private readonly opts: AuxAgentOptions = {}) {}
 
   async summarize(input: SummaryInput): Promise<SummaryOutput> {
-    const built = buildSummaryPromptDetailed(input);
+    const trainWorkspace = this.opts.loadTrainWorkspace
+      ? await this.opts.loadTrainWorkspace(input.datasetId)
+      : null;
+    const built = buildSummaryPromptDetailed(input, { trainDataAvailable: Boolean(trainWorkspace) });
     const prompt = built.text;
     // Strip the analysis-content sections before checking the write-up so a missing or malformed
     // mapping/discoveries section never discards the write-up summary.
@@ -229,6 +239,7 @@ export class AgentSummary implements SummaryMethod {
         env: this.opts.env, secretEnv: this.opts.secretEnv, kbPath: this.opts.kbPath,
         bundleDir: this.opts.bundleDir,
         cliEntry: this.opts.cliEntry, timeoutMs: this.opts.timeoutMs, sandbox: this.opts.sandbox,
+        trainWorkspace,
         // A reply that is ONE code block is the candidate's own source coming back, not a write-up
         // of it — `cleanSummary` would strip the fence and store the program as its own write-up.
         usable: (reply) => {

@@ -58,6 +58,7 @@ REQUEST_PROVENANCE: dict[str, str] = {
     "rolloutHorizon": "argument (the requested deep horizon)",
     "fitHorizon": "kb: simulations.metrics.admissionHorizon — fit at admission, roll long",
     "dumpRollout": "argument (the deep-stage artifact path)",
+    "dumpTrainRollout": "omitted — restage dumps only the requested selection split via dumpRollout",
     "dumpRolloutFp32Rmse": "run.json: spec.solvedRmse (omitted when unset). SOURCED, not omitted: a "
                            "re-stage of a SOLVING candidate that dropped this would silently come "
                            "back at fp16, whose ~1e-5 quantization floor is above the error such a "

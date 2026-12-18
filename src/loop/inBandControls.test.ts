@@ -20,7 +20,7 @@ class Recording implements EvalClient {
     this.requests.push(req);
     const val = req.simulationId === "__control_homogenizer__" ? 0.12
       : req.simulationId === "__control_persistence__" ? 0.21 : 0.05;
-    return EvalResponse.parse({ ran: true, shapeOk: true, finite: true, valRmse: val, rolloutHorizon: 16 });
+    return EvalResponse.parse({ ran: true, shapeOk: true, finite: true, trainRmse: val * 0.9, valRmse: val, rolloutHorizon: 16 });
   }
   controlRequests() {
     return this.requests.filter((r) => r.simulationId.startsWith("__control_"));
@@ -44,11 +44,14 @@ describe("in-band controls", () => {
     expect(ev.controlRequests()).toHaveLength(2);
   });
 
-  it("scores the controls the same way a candidate is (val only, no fit, no feedback)", async () => {
+  it("scores the controls on val and train without fit or feedback", async () => {
     const ev = new Recording();
+    const res = await evaluateInBandControls(ev, kb.getDataset("d1")!, "", {});
+    expect(res.persistence.trainRmse).toBeCloseTo(0.21 * 0.9);
+    expect(res.homogenizer.trainRmse).toBeCloseTo(0.12 * 0.9);
     await runDiscovery({ kb, evalClient: ev, method: new StubAnalysis() }, spec({}));
     for (const r of ev.controlRequests()) {
-      expect(r.splits).toEqual(["val"]);
+      expect(r.splits).toEqual(["val", "train"]);
       expect(r.fit).toBe(false);
       expect(r.feedback).toBe(false);
       expect(r.datasetId).toBe("d1");

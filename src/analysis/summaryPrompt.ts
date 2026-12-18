@@ -87,12 +87,18 @@ const num = (v: number | null | undefined): string =>
   typeof v === "number" && Number.isFinite(v) ? v.toPrecision(4) : "—";
 
 /** Render the evaluation prompt. Pure. */
-export function buildSummaryPrompt(ctx: SummaryPromptContext): string {
-  return buildSummaryPromptDetailed(ctx).text;
+export function buildSummaryPrompt(
+  ctx: SummaryPromptContext,
+  opts: { trainDataAvailable?: boolean } = {},
+): string {
+  return buildSummaryPromptDetailed(ctx, opts).text;
 }
 
 /** Render the evaluation prompt. Pure. */
-export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSummaryPrompt {
+export function buildSummaryPromptDetailed(
+  ctx: SummaryPromptContext,
+  opts: { trainDataAvailable?: boolean } = {},
+): BuiltSummaryPrompt {
   const lines: string[] = [];
 
   lines.push(ctx.admitted
@@ -161,7 +167,22 @@ export function buildSummaryPromptDetailed(ctx: SummaryPromptContext): BuiltSumm
     lines.push("");
     lines.push(`Evaluator: ${ctx.rejectionMessage}`);
   }
+  lines.push(
+    "",
+    "Compare training RMSE against validation RMSE when both are reported so later steps see " +
+    "whether the error comes from training underfit or from overfitting to the training split.",
+  );
   lines.push("");
+
+  if (opts.trainDataAvailable) {
+    lines.push("## Training data workspace");
+    lines.push("");
+    lines.push(
+      "Read-only training samples are available at `./train_data/` (`metadata.json`, `load_train.py`, " +
+      "`eval_train.py`) if you need to check a training-data scale or property; validation/test splits remain held out.",
+    );
+    lines.push("");
+  }
 
   lines.push("## What to produce");
   lines.push("");

@@ -388,6 +388,13 @@ def main(argv: list[str] | None = None) -> int:
     # Internal: the sandboxed child of a `predict` evaluation, spawned by predict_eval.py.
     pr = sub.add_parser("predict-run", help=argparse.SUPPRESS)
     pr.add_argument("scratch", help="scratch dir with predict_request.npz + run_code.*")
+    st = sub.add_parser("stage-train", help="stage train split data/helpers into an agent workspace")
+    st.add_argument("--dataset", required=True, help="dataset id")
+    st.add_argument("--out-dir", required=True, help="output directory for train_data")
+    st.add_argument("--kb", default=None, help="path to KB sqlite file")
+    st.add_argument("--app-dir", default=None, help="application directory")
+    st.add_argument("--seed", type=int, default=0, help="eval sample seed")
+    st.add_argument("--horizon", type=int, default=None, help="rollout horizon override")
     args = parser.parse_args(argv)
 
     if args.command == "restage":
@@ -450,4 +457,21 @@ def main(argv: list[str] | None = None) -> int:
         from .predict_runner import main as predict_main
 
         return predict_main([args.scratch])
+    if args.command == "stage-train":
+        from .stage_train import stage_train_workspace  # noqa: PLC0415
+
+        try:
+            meta = stage_train_workspace(
+                dataset_id=args.dataset,
+                out_dir=args.out_dir,
+                kb_path=args.kb,
+                app_dir=args.app_dir,
+                seed=args.seed,
+                horizon=args.horizon,
+            )
+        except Exception as exc:  # noqa: BLE001
+            sys.stderr.write(f"autosim-eval stage-train: {type(exc).__name__}: {exc}\n")
+            return 2
+        sys.stdout.write(json.dumps(meta) + "\n")
+        return 0
     return 2

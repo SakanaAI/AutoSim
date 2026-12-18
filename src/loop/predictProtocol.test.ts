@@ -234,6 +234,36 @@ describe("predict prompt and extraction", () => {
     expect(() => ProblemProtocol.parse({ kind: "predict", inputs: ["x"], outputs: ["y"], extraOutputs: { "y sd": "y" } })).toThrow();
   });
 
+  it("renders a predict training workspace section without rollout wording", () => {
+    const p = buildAgentPromptDetailed(ctx("python"), {
+      kbTools: true,
+      trainWorkspace: {
+        dir: "/tmp/train",
+        datasetId: ID,
+        protocol: "predict",
+        nSamples: 64,
+        fieldNames: ["y"],
+        staticFieldNames: [],
+        scalarNames: [],
+        inputShape: [],
+        outputShape: [],
+        rolloutHorizon: 0,
+        entry: "predict",
+        inputNames: ["x"],
+        outputNames: ["y"],
+        inputShapes: { x: [2] },
+        outputShapes: { y: [2] },
+      },
+    }).text;
+    expect(p).toContain("./train_data/");
+    expect(p).toContain("64 examples");
+    expect(p).toContain("x=[2]");
+    expect(p).toContain("y=[2]");
+    expect(p).toContain("load_train_samples()");
+    expect(p).toContain("./train_data/eval_train.py");
+    expect(p).not.toMatch(/rollout|n_steps|initial_window|\bdt\b|time loop|ODE integrator/i);
+  });
+
   it("extracts a candidate by its declared entry function", () => {
     expect(extractRollout("```python\n" + EXACT + "```", "python", "predict")).toContain("def predict");
     expect(extractRollout("```python\n" + EXACT + "```", "python")).toBeNull();

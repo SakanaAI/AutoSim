@@ -2046,6 +2046,13 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
         "scored_field_names": [],
         "train_rmse_per_channel": None, "val_rmse_per_channel": None,
         "test_rmse_per_channel": None, "ood_rmse_per_channel": None,
+        "train_per_step_rmse": [],
+        "train_terminal_rmse": None,
+        "train_variance_penalty": None,
+        "train_dynamics_penalty": None,
+        "train_spectral_penalty": None,
+        "train_energy_fraction": None,
+        "train_terminal_state_correlation": None,
         "val_energy_fraction_per_channel": None,
         "rollout_horizon": 0,
         # Object leak (cheap static-mask cheat detector); null when no mask.
@@ -2319,14 +2326,14 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
         _apply_banded_frmse(out, sel_name, rolled_sel, samp_sel)
 
     key = {"train": "train_rmse", "test": "test_rmse", "ood": "ood_rmse"}
-    profile_key = {"test": "test_per_step_rmse", "ood": "ood_per_step_rmse"}
+    profile_key = {"train": "train_per_step_rmse", "test": "test_per_step_rmse", "ood": "ood_per_step_rmse"}
     channel_key = {"train": "train_rmse_per_channel", "test": "test_rmse_per_channel",
                    "ood": "ood_rmse_per_channel"}
     worst_train = None
     for name, (rolled, samp) in by_split.items():
         if name == sel_name:
             continue
-        _, _, rmse, profile, worst, per_channel = _score_split(rolled, samp, _validity.get(name))
+        s_ok, s_fin, rmse, profile, worst, per_channel = _score_split(rolled, samp, _validity.get(name))
         if name in key:
             out[key[name]] = rmse
         if name in profile_key:
@@ -2337,6 +2344,17 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
             _apply_banded_frmse(out, name, rolled, samp)
         if name == "train":
             worst_train = worst
+            if profile:
+                out["train_terminal_rmse"] = profile[-1]
+            if s_ok and s_fin:
+                out["train_variance_penalty"] = _variance_penalty(rolled, samp)
+                out["train_dynamics_penalty"] = _dynamics_penalty(rolled, samp)
+                out["train_spectral_penalty"] = _spectral_penalty(rolled, samp)
+                _tef_mean, _, _ = _energy_fraction(rolled, samp)
+                out["train_energy_fraction"] = _tef_mean
+                _ttr, _tts = _tail(rolled, samp, _TW)
+                _ttsc, _, _ = _terminal_state_correlation(_ttr, _tts)
+                out["train_terminal_state_correlation"] = _ttsc
 
     # Agent feedback: prefer the train (feedback) split's worst sample, else val.
     src = worst_train if (worst_train and worst_train[1] is not None) else worst_sel

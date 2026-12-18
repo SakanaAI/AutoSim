@@ -91,6 +91,27 @@ describe("a spawn with a bundle masks the bundle artifacts", () => {
     }
   });
 
+  it("mounts readOnlyMounts after isolation and bundle masks", () => {
+    const saved = process.env.AUTOSIM_TEST_SANDBOX_SHADOW;
+    try {
+      process.env.AUTOSIM_TEST_SANDBOX_SHADOW = "on";
+      const plan = planAgentSpawn("codex", "/work", "/tmp/bundle", process.env, undefined, [
+        { source: "/tmp/train-staged", target: "/work/train_data" },
+      ]);
+      const seq = mountOps(plan.args);
+      const roIdx = seq.findIndex(([o, p]) => o === "ro-bind" && p === "/work/train_data");
+      const lastMaskIdx = Math.max(
+        seq.findIndex(([o, p]) => o === "null" && p === "/tmp/bundle/kb.sqlite"),
+        0,
+      );
+      expect(roIdx).toBeGreaterThan(lastMaskIdx);
+      expect(plan.args).toContain("/tmp/train-staged");
+    } finally {
+      if (saved === undefined) delete process.env.AUTOSIM_TEST_SANDBOX_SHADOW;
+      else process.env.AUTOSIM_TEST_SANDBOX_SHADOW = saved;
+    }
+  });
+
   it("CONTROL: without a bundle no bundle path is masked", () => {
     const saved = process.env.AUTOSIM_TEST_SANDBOX_SHADOW;
     try {

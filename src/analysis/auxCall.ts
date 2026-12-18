@@ -44,6 +44,8 @@
 import { callTimeoutMs, wrapperStopReason } from "../agents/budget.js";
 import { AgentFailureError, agentFailureOf } from "../agents/failure.js";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { bwrapAvailable } from "./agentSandbox.js";
+import { attachTrainWorkspace, type TrainWorkspace } from "./trainWorkspace.js";
 import { chmodSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -176,6 +178,8 @@ interface AuxCallOptions {
    *  a FRESH provider session, so nothing from the first attempt is in its context. Omit to disable
    *  the repair round entirely (one attempt, exactly as before). */
   repairPrompt?: string;
+  /** Optional staged training workspace to mount read-only at `./train_data/`. */
+  trainWorkspace?: TrainWorkspace | null;
 }
 
 /** What one framework round of an auxiliary call left: written to `attempts/<id>/agent_call_<call>.json`
@@ -262,6 +266,8 @@ export async function runAuxCall(opts: AuxCallOptions): Promise<AuxCallResult> {
   let binDir: string | undefined;
   try {
     const prompt = opts.prompt;
+    const sandboxEnabled = opts.sandbox ?? process.env.AUTOSIM_AGENT_SANDBOX !== "none";
+    const readOnlyMounts = attachTrainWorkspace(workdir, opts.trainWorkspace, sandboxEnabled && bwrapAvailable());
     const env = buildAgentEnv({ ...opts.env, ...opts.secretEnv });
     const explicitSecretNames = buildSecretInventory(env, opts.secretEnv);
     if (opts.attemptId) env.AUTOSIM_INTERNAL_ATTEMPT_ID = opts.attemptId;
@@ -339,8 +345,9 @@ export async function runAuxCall(opts: AuxCallOptions): Promise<AuxCallResult> {
         env,
         explicitSecretNames,
         timeoutMs: auxTimeoutMs(env, opts.timeoutMs),
-        sandbox: opts.sandbox ?? env.AUTOSIM_AGENT_SANDBOX !== "none",
+        sandbox: sandboxEnabled,
         bundleDir,
+        readOnlyMounts,
       });
       const file = readReply();
       const stdout = clean(spawned.stdout);

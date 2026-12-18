@@ -23,6 +23,7 @@ export interface TreeNode {
   recommendedOperator: string;
   /** True = an identified cheat (failureMode cheat_signature): shown, but NOT a selectable parent. */
   isCheat: boolean;
+  trainRmse?: number;
   valRmse?: number;
   dyn?: number;
   spectral?: number;
@@ -124,8 +125,8 @@ export interface AnalysisContext {
    *  `valRmse` against a constant field and a spatial-mean field — a candidate that does not beat
    *  both is not resolving the dynamics. Never a target; there is no scalar objective here. */
   referenceControls?: {
-    persistence: { valRmse: number | null; valVariancePenalty: number | null };
-    homogenizer: { valRmse: number | null; valVariancePenalty: number | null };
+    persistence: { trainRmse?: number | null; valRmse: number | null; valVariancePenalty: number | null };
+    homogenizer: { trainRmse?: number | null; valRmse: number | null; valVariancePenalty: number | null };
   };
   /** Per-metric BESTS-SO-FAR: for each key metric, the sim id + value that scores best on it
    *  alone. REFERENCE POINTS, never a scalar objective — surfaced so the agent can return to a better

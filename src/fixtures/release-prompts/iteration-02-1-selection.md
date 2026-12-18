@@ -26,8 +26,8 @@ One entry per line, oldest first: why each parent was chosen (`selection`) and w
 
 Each line is `id ← parents [tags] {failure mode} operator-judged=<what the framework's own diagnosis called for> — measurements`. The `operator-judged` field is a recorded reading, not an instruction: weigh it like any other measurement.
 
-- rotation-v1 (root) [agent, release-agent] — valRMSE 0.5868
-- rotation-v2 ← rotation-v1 [agent, release-agent] — valRMSE 0.6550
+- rotation-v1 (root) [agent, release-agent] — trainRMSE 0.5281, valRMSE 0.5868
+- rotation-v2 ← rotation-v1 [agent, release-agent] — trainRMSE 0.5895, valRMSE 0.6550
 
 ### Read before you choose — the `autosim` tools are available to you now
 
@@ -45,8 +45,9 @@ Run them. Reading the code of the two or three candidates you are actually weigh
 
 ⚠️ These are NOT a score to maximise, and there is no scalar objective in this search. They tell you where the current work stands on several independent axes, which is information; treating any one of them as the target is how a search ends up with a program that scores well and simulates nothing. A lower error on a frozen field is not progress.
 
+- best trainRmse: rotation-v1 at 0.5281
 - best valRmse: rotation-v1 at 0.5868
-- trivial baselines (these do NOT simulate anything): repeating the last input frame scores valRMSE 0.5725; a spatially uniform field scores 0.8435. A candidate that does not clearly beat both has not resolved the dynamics, whatever else its numbers say.
+- trivial baselines (these do NOT simulate anything): repeating the last input frame scores trainRMSE 0.5152, valRMSE 0.5725; a spatially uniform field scores trainRMSE 0.7591, valRMSE 0.8435. A candidate that does not clearly beat both has not resolved the dynamics, whatever else its numbers say.
 
 ## What to produce
 

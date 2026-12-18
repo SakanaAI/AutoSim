@@ -435,7 +435,7 @@ describe("conditional split scoring (eval cost optimization)", () => {
     expect(definesFit("function rollout(w,s,dt,n)\n    return curvefit(w)\nend")).toBe(false);
   });
 
-  it("per-iteration scores val only (no fit ⇒ no train, never test); test scored at run-end on the best → KB", async () => {
+  it("per-iteration scores val and train (never test); test scored at run-end on the best → KB", async () => {
     const kb = new KB(":memory:");
     const seen: string[][] = [];
     const client: EvalClient = {
@@ -455,7 +455,7 @@ describe("conditional split scoring (eval cost optimization)", () => {
         });
       },
     };
-    // A candidate with NO fit() → per-iteration splits should be ["val"] only.
+    // Training branch: evaluate both val and train every iteration regardless of fit().
     const noFitWriter: AnalysisMethod = {
       name: "w",
       async run() {
@@ -469,7 +469,7 @@ describe("conditional split scoring (eval cost optimization)", () => {
     await runDiscovery({ kb, evalClient: client, method: noFitWriter }, spec);
     const iterReqs = seen.filter((s) => !s.includes("test"));
     expect(iterReqs.length).toBeGreaterThan(0);
-    expect(iterReqs.every((s) => JSON.stringify(s) === JSON.stringify(["val"]))).toBe(true); // val only, no train/test
+    expect(iterReqs.every((s) => JSON.stringify(s) === JSON.stringify(["val", "train"]))).toBe(true); // val + train, never test
     expect(seen.filter((s) => s.includes("test")).length).toBe(2); // the end-of-run test eval and the terminal pass
     const best = kb.bestSimulation("d");
     expect(best!.metrics.testRmse).toBe(0.5);                 // persisted to KB
@@ -914,17 +914,17 @@ describe("reEvalSplits: the one place the fit-needs-train rule lives", () => {
   const FIT = "def fit(train):\n    pass\ndef rollout(w,s,dt,n):\n    return w";
   const NO_FIT = "def rollout(w,s,dt,n):\n    return w";
 
-  it("asks for train only when the candidate defines fit()", () => {
+  it("always scores both val and train regardless of fit()", () => {
     expect(reEvalSplits(FIT)).toEqual(["val", "train"]);
-    expect(reEvalSplits(NO_FIT)).toEqual(["val"]);
+    expect(reEvalSplits(NO_FIT)).toEqual(["val", "train"]);
   });
 
   const JULIA_FIT = "function fit(train)\n    return \"\"\nend\nfunction rollout(w,s,dt,n)\n    return w\nend";
   const JULIA_NO_FIT = "function rollout(w,s,dt,n)\n    return w\nend";
 
-  it("asks for train for a JULIA fit hook exactly as it does for a python one", () => {
+  it("always scores both val and train for Julia candidates too", () => {
     expect(reEvalSplits(JULIA_FIT)).toEqual(["val", "train"]);
-    expect(reEvalSplits(JULIA_NO_FIT)).toEqual(["val"]);
+    expect(reEvalSplits(JULIA_NO_FIT)).toEqual(["val", "train"]);
   });
 
   it("always puts `val` FIRST and always includes it", () => {
@@ -963,11 +963,12 @@ describe("fit lifecycle telemetry: fitRequested / fitDefined / fitStaged / fitEx
   const echoingClient: EvalClient = {
     async evaluate(req) {
       const staged = req.splits.includes("train") && req.fit === true;
+      const fitDefined = /\b(?:def|function)\s+fit\s*\(/.test(req.runCode);
       return EvalResponse.parse({
         ran: true, shapeOk: true, finite: true, valRmse: 0.01, rolloutHorizon: 4,
         fitRequested: req.fit === true,
-        fitDefined: /\b(?:def|function)\s+fit\s*\(/.test(req.runCode),
-        fitStaged: staged, fitExecuted: staged,
+        fitDefined,
+        fitStaged: staged, fitExecuted: staged && fitDefined,
       });
     },
   };

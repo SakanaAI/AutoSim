@@ -84,10 +84,13 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     lines.push("");
   }
   if (opts.candidateResidualImage) {
+    const splitLabel = opts.candidateResidualSplit === "train"
+      ? "exact retained training-split rollout"
+      : "exact retained selection rollout";
     lines.push(`## STEP ${opts.observationImage ? "2" : "1"} — inspect the exact candidate residual (REQUIRED)`);
     lines.push(
       `Open \`${opts.candidateResidualImage}\` with your image-viewing tool NOW, before proposing code.` +
-        " It replays the evaluator's exact retained selection rollout for the most recently admitted candidate; " +
+        ` It replays the evaluator's ${splitLabel} for the most recently admitted candidate; ` +
         "candidate code was not rerun or refitted. For each displayed physics field it compares truth, simulation, " +
         "and residual at early and terminal steps, followed by per-field relative residual curves. State one concrete " +
         "observation about which field, region, and time fails. RMSE is not a selection instruction; choose a measured " +
@@ -105,6 +108,49 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     lines.push("");
   }
   lines.push(...goalSectionLines(ctx.goal, "modification"));
+
+  if (opts.trainWorkspace) {
+    const ws = opts.trainWorkspace;
+    lines.push("## Training data workspace (inspect, analyze, and test locally)");
+    if (ws.protocol === "predict" || predict) {
+      const inShapeStr = ws.inputShapes && Object.keys(ws.inputShapes).length
+        ? Object.entries(ws.inputShapes).map(([k, s]) => `${k}=[${s.join("x")}]`).join(", ")
+        : (ws.inputNames?.join(", ") ?? "inputs");
+      const outShapeStr = ws.outputShapes && Object.keys(ws.outputShapes).length
+        ? Object.entries(ws.outputShapes).map(([k, s]) => `${k}=[${s.join("x")}]`).join(", ")
+        : (ws.outputNames?.join(", ") ?? "outputs");
+      lines.push(
+        `Read-only training data for \`${ws.datasetId}\` is mounted in your working directory at \`./train_data/\` ` +
+        `(${ws.nSamples} examples, inputs: ${inShapeStr}; outputs: ${outShapeStr}). Only the training split is here; validation and test data are ` +
+        "strictly held out and scored externally (you receive validation metrics as generalization feedback).",
+      );
+      lines.push("- `./train_data/metadata.json` — example count, entry function, input/output shapes, and per-array min/max/mean/std.");
+      lines.push("- `./train_data/train_samples.npz` and `./train_data/load_train.py` — `load_train_samples()` returns the exact `{\"inputs\": ..., \"targets\": ...}` dictionary passed to `fit(train)`.");
+      lines.push("- `./train_data/eval_train.py` — evaluate any candidate script locally before submitting: `python3 ./train_data/eval_train.py simulation.py --samples 16`.");
+      lines.push(
+        "Use `./train_data/` actively: inspect input-target relationships, check scaling or regimes, calibrate constants, " +
+        "and run `eval_train.py` on your candidate to catch shape bugs or NaNs before writing your solution.",
+      );
+    } else {
+      const fields = ws.fieldNames.length ? ws.fieldNames.join(", ") : "unspecified";
+      const statics = ws.staticFieldNames.length ? `; static_fields=[${ws.staticFieldNames.join(", ")}]` : "";
+      const scalars = ws.scalarNames.length ? `; scalars=[${ws.scalarNames.join(", ")}]` : "";
+      lines.push(
+        `Read-only training data for \`${ws.datasetId}\` is mounted in your working directory at \`./train_data/\` ` +
+        `(${ws.nSamples} samples, input shape [${ws.inputShape.join("x")}], output shape [${ws.outputShape.join("x")}], ` +
+        `fields=[${fields}]${statics}${scalars}). Only the training split is here; validation and test data are ` +
+        "strictly held out and scored externally (you receive validation metrics as generalization feedback).",
+      );
+      lines.push("- `./train_data/metadata.json` — split shapes, channel names, `dt`, and per-channel min/max/mean/std.");
+      lines.push("- `./train_data/train_samples.npz` and `./train_data/load_train.py` — `load_train_samples()` returns the exact `{data_in, data_out, scalars, dt}` list.");
+      lines.push("- `./train_data/eval_train.py` — evaluate any candidate script locally before submitting: `python3 ./train_data/eval_train.py simulation.py --samples 4` (or use the `Data-plane interpreter` from `autosim/references/environment.md`).");
+      lines.push(
+        "Use `./train_data/` actively: inspect spatial/temporal scales, check finite differences or conservation, calibrate constants, " +
+        "and run `eval_train.py` on your candidate to catch shape bugs, NaNs, or blow-ups before writing `candidate.json`.",
+      );
+    }
+    lines.push("");
+  }
 
   // The dataset's interface contract (for example the order and meaning of the staged spatial axes),
   // stated verbatim: it describes the data layout every program must respect.
@@ -424,6 +470,9 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     const parts: string[] = [];
     if (m.trainRmse !== undefined) parts.push(`feedback(train)=${m.trainRmse}`);
     if (m.valRmse !== undefined) parts.push(`val(selection)=${m.valRmse}`);
+    if (typeof m.trainRmse === "number" && typeof m.valRmse === "number") {
+      parts.push(`generalization gap(val-train)=${(m.valRmse - m.trainRmse).toPrecision(4)}`);
+    }
     if (parts.length) {
       lines.push(`${predict ? "RMSE over the outputs" : "rollout RMSE"} — ${parts.join(", ")}`);
     }
@@ -669,16 +718,35 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
   if (predict) {
     lines.push("**scientific libraries listed** — prefer a model whose structure explains the data (a law,");
     lines.push("a mechanism, a closed form) over a generic fit or a lookup of the training examples.");
-    lines.push("Do NOT load or inspect the dataset files yourself, and do NOT iteratively");
+    if (opts.trainWorkspace) {
+      lines.push(
+        "Use `./train_data/` (`./train_data/eval_train.py`) to inspect relationships, calibrate " +
+        "parameters, and sanity-check shapes/finiteness on training examples locally (validation and test " +
+        "files stay held out), then emit your final runnable candidate cleanly.",
+      );
+    } else {
+      lines.push(
+        "Validation and test dataset files stay held out; keep any local checks bounded and " +
+        "emit a correct, runnable candidate cleanly.",
+      );
+    }
   } else {
     lines.push("**scientific libraries listed** — reach for a proper solver (implicit / spectral /");
     lines.push("ODE integrator) rather than a hand-rolled explicit step when the physics is stiff or");
-    // The clause forbids loading or inspecting the dataset files and looping run→tweak in the shell.
-    // It does not forbid fitting: the contract of an agent may include `fit(train)`.
-    lines.push(`turbulent. Do NOT load or inspect the dataset files yourself, and do NOT iteratively`);
+    if (opts.trainWorkspace) {
+      lines.push(
+        "turbulent. Use `./train_data/` (`./train_data/eval_train.py`) to inspect scales, calibrate " +
+        "parameters, and sanity-check shapes/stability on training samples locally (validation and test " +
+        "files stay held out), then emit your final runnable candidate cleanly.",
+      );
+    } else {
+      lines.push(
+        "turbulent. Validation and test dataset files stay held out; keep any local checks bounded and " +
+        "emit a correct, runnable simulation cleanly.",
+      );
+    }
   }
-  lines.push("run/test in a loop in your shell — write a correct, runnable simulation");
-  lines.push("(using whatever libraries it needs) immediately. (You may also print it in a");
+  lines.push("(You may also print it in a");
   lines.push("```" + fenceTag + " code block.)");
   if (opts.observationTools) {
     lines.push(

@@ -37,6 +37,8 @@ def rollout(initial_window, scalars, dt, n_steps, static_fields=None):
 /** One control's reading, as much of it as is comparable across a run. Null members mean the control
  *  did not score (it should always run, but a null must never masquerade as a real 0). */
 interface ControlReading {
+  trainRmse?: number | null;
+  trainRmsePerChannel?: Record<string, number> | null;
   valRmse: number | null;
   /** The same validation RMSE per scored channel, keyed by field name, so a candidate's channel can
    *  be read against the control's. Null when the control did not score. */
@@ -75,6 +77,7 @@ export interface InBandControls {
 }
 
 function reading(ev: {
+  trainRmse?: number | null; trainRmsePerChannel?: Record<string, number> | null;
   valRmse: number | null; valRmsePerChannel?: Record<string, number> | null; terminalRmse: number | null;
   valVariancePenalty: number | null; valDynamicsPenalty: number | null;
   valStructuralAmplification: number | null; terminalStateCorrelation: number | null;
@@ -83,6 +86,8 @@ function reading(ev: {
   metricWorkerFailure?: { error: string } | null;
 }): ControlReading {
   return {
+    trainRmse: ev.trainRmse ?? null,
+    trainRmsePerChannel: ev.trainRmsePerChannel ?? null,
     valRmse: ev.valRmse,
     valRmsePerChannel: ev.valRmsePerChannel ?? null,
     terminalRmse: ev.terminalRmse,
@@ -123,7 +128,7 @@ export async function evaluateInBandControls(
         fieldNames: dataset.fieldNames,
         staticFieldNames: dataset.staticFieldNames,
         exposeStaticFields: opts.staticFields === true,
-        splits: ["val"],
+        splits: ["val", "train"],
         fit: false,
         feedback: false,
         objective: "rmse",
@@ -149,7 +154,7 @@ export async function evaluateInBandControls(
         `${verdict.class === "infrastructure" ? `; INFRASTRUCTURE: ${verdict.reason}` : ""}): ` +
         `${message}\n`,
       );
-      return { valRmse: null, valRmsePerChannel: null, terminalRmse: null, valVariancePenalty: null,
+      return { trainRmse: null, trainRmsePerChannel: null, valRmse: null, valRmsePerChannel: null, terminalRmse: null, valVariancePenalty: null,
                valDynamicsPenalty: null, valStructuralAmplification: null,
                terminalStateCorrelation: null, valPerStepRmse: null,
                error: message, infrastructure: verdict.class === "infrastructure" };

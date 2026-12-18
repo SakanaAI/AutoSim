@@ -111,8 +111,8 @@ Base the candidate on exposed observations. Alongside the simulation, write `pro
 This is the FIRST version for this dataset. Write a minimal v0 that establishes a base to develop from — e.g. one that just persists the object / carries the boundary geometry forward, or applies a single dominant term — NOT a complete solver. Later iterations complexify it. A trivially simple or low-accuracy v0 is EXPECTED and fine: it is a stepping stone, not the answer.
 
 ## Trivial-baseline reference points (beat BOTH to be worth anything)
-persistence (repeat the last observed frame): val RMSE=0.572459
-homogenizer (that frame's per-channel spatial mean, constant): val RMSE=0.843481
+persistence (repeat the last observed frame): train RMSE=0.515213, val RMSE=0.572459
+homogenizer (that frame's per-channel spatial mean, constant): train RMSE=0.759133, val RMSE=0.843481
 These are parameter-free controls scored the SAME way your candidate is. If your val RMSE is not clearly below both, you are not resolving spatial structure — a lower number than the homogenizer's is the floor for a real solution, not a success. They are reference points, not a target to tune toward.
 
 ## Optional simulator-capability implementation
@@ -135,8 +135,7 @@ A capability entry point must define the same rollout contract above. The manife
 Base it on the contract, dataset description, and context above.
 **scientific libraries listed** — reach for a proper solver (implicit / spectral /
 ODE integrator) rather than a hand-rolled explicit step when the physics is stiff or
-turbulent. Do NOT load or inspect the dataset files yourself, and do NOT iteratively
-run/test in a loop in your shell — write a correct, runnable simulation
-(using whatever libraries it needs) immediately. (You may also print it in a
+turbulent. Validation and test dataset files stay held out; keep any local checks bounded and emit a correct, runnable simulation cleanly.
+(You may also print it in a
 ```python code block.)
 A workbench iteration is accepted for evaluation only when both the candidate artifact and valid `proposal.json` exist. Keep the proposed edit bounded; missing/malformed output receives one preflight correction attempt; after it, a `proposal.json` that still fails is set aside when the program passes every other check, and a program that still fails ends the iteration without spending the numerical evaluation budget.

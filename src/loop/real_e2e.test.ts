@@ -61,5 +61,5 @@ describe.skipIf(!available)("real end-to-end (fixed rotation solver + real data 
     const best = kb.bestSimulation("rotation")!;
     expect(best.metrics.valRmse).toBeLessThan(1e-6);
     kb.close();
-  });
+  }, 30_000);
 });

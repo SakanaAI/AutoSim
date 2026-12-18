@@ -79,7 +79,7 @@ def load_samples():
             raise ValueError("constant_field_names metadata must be a tensor-order mapping")
         return [str(name) for order in sorted(raw) for name in raw[order]]
 
-    def make(n_out):
+    def make(n_out, split_name="valid"):
         # `max_rollout_steps` MUST be passed. Its library default is 100, and `WellDataset` applies it
         # as `output_steps = min(n_steps_output, max_rollout_steps)` — a SILENT truncation that never
         # raises. Omitting it capped every the_well access at 100 output frames since the_well was
@@ -100,8 +100,23 @@ def load_samples():
         # as a published one — no bespoke access function, no second loader to keep in sync.
         return WellDataset(
             {well_locator},
-            well_split_name="valid", n_steps_input={n_in}, n_steps_output=n_out,
+            well_split_name=split_name, n_steps_input={n_in}, n_steps_output=n_out,
             max_rollout_steps=n_out,{well_extra}
+        )
+
+    _loc = dict({well_locator})
+    _root = _loc.get("path") or (
+        os.path.join(_loc["well_base_path"], _loc["well_dataset_name"])
+        if "well_base_path" in _loc and "well_dataset_name" in _loc
+        else ""
+    )
+
+    def _has_split_files(split_name):
+        if not _root:
+            return False
+        _sd = os.path.join(_root, "data", split_name)
+        return os.path.isdir(_sd) and any(
+            _fn.endswith((".hdf5", ".h5")) for _fn in os.listdir(_sd)
         )
     def build(source, indices):
         if _expose_static and _static_names:
@@ -155,43 +170,7 @@ def load_samples():
     # The OOD split deliberately keeps its baked horizon: "OOD" is DEFINED as a longer roll
     # than the TRAINING horizon, so it must not track the override.
     _h = int(os.environ.get("AUTOSIM_INTERNAL_RP_HORIZON", "{horizon}"))
-    ds = make(_h)
-    n = len(ds)
-    if n == 0:  # loud feasibility guard: trajectories too short to reach this horizon
-        raise ValueError("the_well dataset {name} has no windows at rollout horizon "
-                         + str(_h) + " (n_steps_input={n_in}) — trajectory too short")
     _seed = int(os.environ.get("AUTOSIM_INTERNAL_EVAL_SEED", "0"))
-    rng = np.random.default_rng(_seed)
-    need = {n_train} + {n_val} + {n_test}
-    if n < need:  # windows collapse near the feasibility ceiling (measured: 720 @16 but only 9 @95)
-        import sys as _sys
-        _sys.stderr.write("[access] WARNING: only " + str(n) + " windows at rollout horizon "
-                          + str(_h) + " for a " + str(need) + "-window train/val/test draw — the "
-                          "splits are STARVED (val may receive <1 sample). Lower the horizon.\\n")
-
-    # ── DEGENERATE-WINDOW FILTER ────────────────────────────────────────────────────
-    # EXCLUDE windows whose TRUTH does not move: max over fields of the per-pixel temporal std,
-    # space-meaned, == 0. Such a window is a constant field, and it poisons two things at once:
-    #   · the OBJECTIVE — a constant-output candidate scores RMSE ~ 0 on it, so the HOMOGENIZER
-    #     cheat is not merely undetected but OPTIMAL. Measured: ~10% of one dataset's valid split.
-    #   · the FACET — tvr = std(pred)/(std(truth)+1e-12) = 0/1e-12 = 0, so the truth-ratio family
-    #     reads "maximally frozen" on GROUND TRUTH.
-    #
-    # ⚠️ KEYED ON THE MEASUREMENT, NEVER ON PARAMETER METADATA — this is load-bearing and was
-    # established by refutation, not by preference. All four dead windows of one dataset first probed
-    # shared constant_scalars [0.014, 0.054], which made a parameter filter look principled and
-    # four-for-four correct. It is WRONG: windows 63908 and 69233 share [0.018, 0.051] and are
-    # respectively the most dynamic window sampled and fully degenerate. Degeneracy depends on the
-    # IC and on the window's position in time, not on (F,k). A parameter filter would have been
-    # wrong in BOTH directions. Do not "optimise" this into a metadata lookup.
-    #
-    # GENERAL-BY-DEFAULT: no dataset allow-list and no "previously clean" skip. A dataset measured
-    # clean today is not clean by construction, and the check costs one reduction over a window we
-    # are decoding anyway. A dataset without dead windows simply excludes nothing.
-    #
-    # COST: rejection sampling over a shuffled order, NOT a scan of all n. We decode until `need`
-    # live windows are found, so the cost is ~need/(1-rate) decodes (measured: ~1.1x), not n
-    # (111,840 windows @H=64 on that dataset — a full scan would dominate seed time).
     import sys as _sys
 
     def _is_degenerate(rec):
@@ -219,7 +198,8 @@ def load_samples():
         # model that fits the baked {horizon} steps may diverge over {ood_h}). Baked, not
         # overridden: see the AUTOSIM_INTERNAL_RP_HORIZON note above.
         if "ood" in _want:
-            ood_ds = make({ood_h})
+            _ood_split = "test" if _has_split_files("test") else "valid"
+            ood_ds = make({ood_h}, _ood_split)
             m = len(ood_ds)
             # Same degenerate-window filter as the train/val/test draw — a constant-truth window is
             # no more scoreable at the OOD horizon than at the training one.
@@ -264,6 +244,108 @@ def load_samples():
         base = 0 if fi == 0 else int(o[fi])
         w = max(int(source.n_windows_per_trajectory[fi]), 1)
         return (fi, (int(i) - base) // w)
+
+    if _has_split_files("train"):
+        _has_test = _has_split_files("test")
+
+        def _draw_dedicated_split(well_split, label, req_count, split_seed):
+            _s_ds = make(_h, well_split)
+            _sn = len(_s_ds)
+            if _sn == 0:
+                raise ValueError(
+                    "the_well dataset {name} split '" + well_split + "' has no windows at rollout horizon "
+                    + str(_h) + " (n_steps_input={n_in}) — trajectory too short"
+                )
+            _s_rng = np.random.default_rng(split_seed)
+            if _GROUP_AWARE:
+                _s_by_rec = {{}}
+                for _i in range(_sn):
+                    _s_by_rec.setdefault(_group_of(_s_ds, _i), []).append(_i)
+                _s_recs = sorted(_s_by_rec)
+                _s_perm = _s_rng.permutation(len(_s_recs))
+                _s_order = []
+                for _j in _s_perm:
+                    _r = _s_recs[int(_j)]
+                    _r_idx = _s_by_rec[_r]
+                    _r_sub = _s_rng.permutation(len(_r_idx))
+                    _s_order.extend(_r_idx[int(_jj)] for _jj in _r_sub)
+            else:
+                _s_order = [int(_i) for _i in _s_rng.permutation(_sn)]
+            _got, _exc = _take(_s_ds, _s_order, min(req_count, _sn))
+            if _exc:
+                _sys.stderr.write("[access] degenerate-window filter (" + label + "): EXCLUDED "
+                                  + str(_exc) + " constant-truth window(s) of "
+                                  + str(_exc + len(_got)) + " decoded for {name} @H="
+                                  + str(_h) + "; kept " + str(len(_got)) + ".\\n")
+            if len(_got) < min(req_count, _sn):
+                _sys.stderr.write("[access] WARNING: only " + str(len(_got)) + " NON-DEGENERATE windows "
+                                  "available for " + label + " (" + str(min(req_count, _sn))
+                                  + " requested) on {name}.\\n")
+            return _got
+
+        splits = {{}}
+        if "train" in _want:
+            splits["train"] = _draw_dedicated_split("train", "train", {n_train}, _seed)
+        if _has_test:
+            if "val" in _want:
+                splits["val"] = _draw_dedicated_split("valid", "val", {n_val}, _seed + 100003)
+            if "test" in _want:
+                splits["test"] = _draw_dedicated_split("test", "test", {n_test}, _seed + 200003)
+        elif "val" in _want or "test" in _want:
+            _v_ds = make(_h, "valid")
+            _vn = len(_v_ds)
+            if _vn == 0:
+                raise ValueError(
+                    "the_well dataset {name} split 'valid' has no windows at rollout horizon "
+                    + str(_h) + " (n_steps_input={n_in}) — trajectory too short"
+                )
+            _v_rng = np.random.default_rng(_seed + 100003)
+            _v_need = {n_val} + {n_test}
+            if _GROUP_AWARE:
+                _by_rec = {{}}
+                for _i in range(_vn):
+                    _by_rec.setdefault(_group_of(_v_ds, _i), []).append(_i)
+                _recs = sorted(_by_rec)
+                if len(_recs) < 2:
+                    raise ValueError(
+                        "{name} declares a recording-aware split but 'valid' holds only "
+                        + str(len(_recs)) + " recording(s); val/test cannot be made disjoint."
+                    )
+                _perm = _v_rng.permutation(len(_recs))
+                _shuffled = [_recs[int(j)] for j in _perm]
+                _cut = max(1, min(len(_shuffled) - 1, int(round(len(_shuffled) * {n_val} / max(_v_need, 1)))))
+                _v_chunks = [_shuffled[:_cut], _shuffled[_cut:]]
+                for _label, _chunk, _k in zip(("val", "test"), _v_chunks, ({n_val}, {n_test})):
+                    _pool = [i for r in _chunk for i in _by_rec[r]]
+                    _sub = _v_rng.permutation(len(_pool))
+                    _got, _exc = _take(_v_ds, [_pool[int(j)] for j in _sub], min(_k, len(_pool)))
+                    if _label in _want:
+                        splits[_label] = _got
+            else:
+                _v_order = _v_rng.permutation(_vn)
+                _v_live, _v_exc = _take(_v_ds, _v_order, min(_v_need, _vn))
+                if _v_exc:
+                    _sys.stderr.write("[access] degenerate-window filter (val/test): EXCLUDED "
+                                      + str(_v_exc) + " constant-truth window(s) of "
+                                      + str(_v_exc + len(_v_live)) + " decoded for {name} @H="
+                                      + str(_h) + ".\\n")
+                if "val" in _want:
+                    splits["val"] = _v_live[:{n_val}]
+                if "test" in _want:
+                    splits["test"] = _v_live[{n_val}:{n_val} + {n_test}]
+        return _finish_ood(splits)
+
+    ds = make(_h)
+    n = len(ds)
+    if n == 0:  # loud feasibility guard: trajectories too short to reach this horizon
+        raise ValueError("the_well dataset {name} has no windows at rollout horizon "
+                         + str(_h) + " (n_steps_input={n_in}) — trajectory too short")
+    rng = np.random.default_rng(_seed)
+    need = {n_train} + {n_val} + {n_test}
+    if n < need:  # windows collapse near the feasibility ceiling (measured: 720 @16 but only 9 @95)
+        _sys.stderr.write("[access] WARNING: only " + str(n) + " windows at rollout horizon "
+                          + str(_h) + " for a " + str(need) + "-window train/val/test draw — the "
+                          "splits are STARVED (val may receive <1 sample). Lower the horizon.\\n")
 
     if _GROUP_AWARE:
         _by_rec = {{}}

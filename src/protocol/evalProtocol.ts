@@ -74,6 +74,7 @@ export const EvalRequest = z.object({
    *  selection eval; the loop promotes-or-unlinks after the gate (admission is TS-side). Absent =>
    *  no artifact. Must be unique per eval (the parallel executor). */
   dumpRollout: z.string().optional(),
+  dumpTrainRollout: z.string().optional(),
   /** The val RMSE at or below which the staged frames are stored at float32 instead of float16.
    *  Set by the loop to the run's own `solvedRmse`, so the artifacts that get full precision are
    *  exactly the ones a result would be quoted from. Absent => fp16 always. fp16 quantizes at ~1e-5
@@ -169,6 +170,7 @@ export const EvalResponse = z.object({
   /** Per-step rollout RMSE profiles (length = horizon) for the val/test/ood splits —
    *  rollout quality at each step (t+1 … T), not just the horizon-averaged scalar above.
    *  Advisory/logging only; the gate and selection still key on the scalar val metric. */
+  trainPerStepRmse: z.array(z.number()).nullable().default(null),
   valPerStepRmse: z.array(z.number()).nullable().default(null),
   testPerStepRmse: z.array(z.number()).nullable().default(null),
   oodPerStepRmse: z.array(z.number()).nullable().default(null),
@@ -201,6 +203,12 @@ export const EvalResponse = z.object({
    *  comparable. Never a selection or gate input. */
   valSpectralPenaltyUnbounded: z.number().nullable().default(null),
   valDynamicsPenalty: z.number().nullable().default(null),
+  trainTerminalRmse: z.number().nullable().default(null),
+  trainVariancePenalty: z.number().nullable().default(null),
+  trainSpectralPenalty: z.number().nullable().default(null),
+  trainDynamicsPenalty: z.number().nullable().default(null),
+  trainEnergyFraction: z.number().nullable().default(null),
+  trainTerminalStateCorrelation: z.number().nullable().default(null),
   /** REPORTED-ONLY amplitude facet: predicted / true FLUCTUATION energy over the scored window.
    *  1 = matches the truth's amplitude, < 1 = under-energized (the blurred/damped failure `valRmse`
    *  does not expose), > 1 = over-energized. `Mean` is the mean over channels of the per-channel

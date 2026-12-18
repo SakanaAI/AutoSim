@@ -26,6 +26,7 @@ import { renderAgentSkill, type SkillBundle } from "../../analysis/skill.js";
 import type { EvalClient } from "../../eval/client.js";
 import type { AnalysisMethod } from "../../analysis/method.js";
 import { runDiscovery, summarizeIterations } from "../../loop/discovery.js";
+import { createTrainWorkspaceLoader, type TrainWorkspace } from "../../analysis/trainWorkspace.js";
 import type { IterationLog, LoopCarry, RunCursor } from "../../loop/types.js";
 import { INFRASTRUCTURE_FAILURE_EXIT_CODE, INFRASTRUCTURE_FAILURE_STATUS } from "../../loop/infraFailure.js";
 import { STALLED_SEARCH_EXIT_CODE, STALLED_SEARCH_STATUS } from "../../loop/stallGuard.js";
@@ -161,6 +162,7 @@ export function buildMethod(
   o: {
     secretEnv?: NodeJS.ProcessEnv;
     environment?: AgentEnvironment;
+    loadTrainWorkspace?: (datasetId: string) => Promise<TrainWorkspace | null>;
   } = {},
 ): AnalysisMethod {
   // Give the agent the libraries actually importable in the data-plane env.
@@ -179,6 +181,7 @@ export function buildMethod(
       agentSkill: env.skill,
       secretEnv: o.secretEnv,
       bundleDir: dirname(resolve(kbPath)),
+      loadTrainWorkspace: o.loadTrainWorkspace,
     });
   }
   return new StubAnalysis();
@@ -195,13 +198,17 @@ export function buildMethod(
  *  call can `simulation show` a node before choosing it. They can never curate: the framework stays
  *  the single KB writer and their output is parsed control-plane-side. */
 export function buildIterationCalls(
-  kind: AnalysisKind, kbPath: string, o: { secretEnv?: NodeJS.ProcessEnv } = {},
+  kind: AnalysisKind, kbPath: string, o: {
+    secretEnv?: NodeJS.ProcessEnv;
+    loadTrainWorkspace?: (datasetId: string) => Promise<TrainWorkspace | null>;
+  } = {},
 ): { selector?: SelectionMethod; summarizer?: SummaryMethod } {
   if (kind === "stub") return { selector: new StubSelection(), summarizer: new StubSummary() };
   const auxOpts = {
     kbPath,
     secretEnv: o.secretEnv,
     bundleDir: dirname(resolve(kbPath)),
+    loadTrainWorkspace: o.loadTrainWorkspace,
   };
   return { selector: new AgentSelection(auxOpts), summarizer: new AgentSummary(auxOpts) };
 }
@@ -584,6 +591,7 @@ async function runSteps(rawOpts: RunCmdOpts, step: RunStep): Promise<void> {
   let kb: KB | undefined;
   let splitCache: ScratchLease | null = null;
   let evalScratch: ScratchLease | null = null;
+  let trainLoader: ReturnType<typeof createTrainWorkspaceLoader> | null = null;
   // Read after the `finally` below, never inside the try: the exit code must be raised only once the
   // bundle is finalized and the scratch leases are given back. See INFRASTRUCTURE_FAILURE_EXIT_CODE.
   let infraFailure = false;
@@ -738,6 +746,13 @@ async function runSteps(rawOpts: RunCmdOpts, step: RunStep): Promise<void> {
       kb, kbPath: opts.kb, spec, analysis: opts.analysis, secretEnv,
       write: opts.quiet ? () => {} : writeProgress,
     });
+    if (opts.eval === "subprocess" && opts.analysis === "agent") {
+      trainLoader = createTrainWorkspaceLoader({
+        kbPath: opts.kb,
+        appDir: appDirs.length ? appDirs : opts.app,
+        horizon: spec.windowHorizon,
+      });
+    }
     const result = await runDiscovery(
       {
         kb,
@@ -745,8 +760,12 @@ async function runSteps(rawOpts: RunCmdOpts, step: RunStep): Promise<void> {
         method: buildMethod(opts.analysis, opts.kb, spec, {
           secretEnv,
           environment,
+          loadTrainWorkspace: trainLoader?.load,
         }),
-        ...buildIterationCalls(opts.analysis, opts.kb, { secretEnv }),
+        ...buildIterationCalls(opts.analysis, opts.kb, {
+          secretEnv,
+          loadTrainWorkspace: trainLoader?.load,
+        }),
       },
       spec,
       {
@@ -854,6 +873,7 @@ async function runSteps(rawOpts: RunCmdOpts, step: RunStep): Promise<void> {
     // directory behind.)
     splitCache?.release();
     evalScratch?.release();
+    trainLoader?.cleanup();
   }
   // An environment abort leaves the process with a DISTINCT non-zero code, so a job scheduler
   // records a failure ("the measurement was prevented"); exit 0 would read as success. It is an exit
