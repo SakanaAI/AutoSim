@@ -5,6 +5,42 @@ import { state, on, version } from "./state.js";
 
 let notes = [];
 let bar = null;
+let toast = null;
+let toastTimer = null;
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fall back to textarea copy */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;left:-9999px;top:0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function showCopiedToast(count) {
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.className = "annot-toast";
+    document.body.appendChild(toast);
+  }
+  toast.textContent = `Copied ${count} note${count === 1 ? "" : "s"} to clipboard. Paste it into Sakana Code, Claude, Codex or another coding agent.`;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { if (toast) toast.hidden = true; }, 3200);
+}
 
 // Notes stay in this browser's local storage, one list per run directory.
 const storeKey = () => `autosim-viewer-notes:${state.run?.dirs?.runDir || state.runKey}`;
@@ -52,6 +88,14 @@ function openPopover(x, y, ref) {
     if (text) {
       notes.push({ ref, text, primary: version(state.primary)?.short || "", compare: state.compare.map((id) => version(id)?.short), at: new Date().toISOString() });
       save();
+      copyText(markdown()).then((ok) => {
+        if (!ok || !bar) return;
+        const msg = bar.querySelector("[data-msg]");
+        if (msg) {
+          msg.textContent = "Copied.";
+          setTimeout(() => { if (msg.textContent === "Copied.") msg.textContent = ""; }, 2000);
+        }
+      });
     }
     pop.hidden = true;
   };
@@ -75,30 +119,41 @@ function openModal() {
   $("#notes-md").value = markdown();
   $("#notes-copied").textContent = "";
   $("#modal-back").hidden = false;
+  if (notes.length) {
+    copyText($("#notes-md").value).then((ok) => {
+      if (ok) $("#notes-copied").textContent = "Copied.";
+    });
+  }
 }
 
 function setMode(onMode) {
+  const wasAnnotating = state.annotating;
   state.annotating = onMode;
   document.body.classList.toggle("annotating", onMode);
   $("#annotate-btn").classList.toggle("on", onMode);
   if (onMode && !bar) {
     bar = document.createElement("div");
     bar.style.cssText = "position:fixed;left:50%;bottom:14px;transform:translateX(-50%);background:#fff;border:1px solid #8a5a00;padding:6px 12px;z-index:65;font-size:.8125rem;display:flex;gap:10px;align-items:center";
-    bar.innerHTML = `<span>Annotation mode: click any outlined part of the page to attach a note.</span><button class="btn" data-b="copy">Copy notes for agent (<span data-n>${notes.length}</span>)</button><button class="btn ghost" data-b="done">Done</button>`;
+    bar.innerHTML = `<span>Annotation mode: click any outlined part of the page to attach a note.</span><button class="btn" data-b="copy">Copy notes for agent (<span data-n>${notes.length}</span>)</button><button class="btn ghost" data-b="done">Done</button><span class="muted" data-msg></span>`;
     bar.querySelector('[data-b="copy"]').onclick = openModal;
     bar.querySelector('[data-b="done"]').onclick = () => setMode(false);
     document.body.appendChild(bar);
   }
   if (bar) bar.hidden = !onMode;
-  if (!onMode) $("#popover").hidden = true;
+  if (!onMode) {
+    $("#popover").hidden = true;
+    if (wasAnnotating && notes.length) {
+      copyText(markdown()).then((ok) => { if (ok) showCopiedToast(notes.length); });
+    }
+  }
 }
 
 export function initAnnotate() {
   $("#annotate-btn").addEventListener("click", () => setMode(!state.annotating));
   $("#modal-close").addEventListener("click", () => { $("#modal-back").hidden = true; });
   $("#notes-copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText($("#notes-md").value); $("#notes-copied").textContent = "Copied."; }
-    catch { $("#notes-md").select(); document.execCommand("copy"); $("#notes-copied").textContent = "Copied."; }
+    const ok = await copyText($("#notes-md").value);
+    if (ok) $("#notes-copied").textContent = "Copied.";
   });
   $("#notes-clear").addEventListener("click", () => { notes = []; save(); renderNoteList(); $("#notes-md").value = markdown(); });
   let pending = false;
@@ -106,9 +161,11 @@ export function initAnnotate() {
     .observe(document.body, { childList: true, subtree: true });
   document.addEventListener("click", (e) => {
     if (!state.annotating) return;
-    if (e.target.closest("#popover, .modal, #annotate-btn, .mockbar") || (bar && bar.contains(e.target))) return;
-    const line = e.target.closest(".code-line");
-    const el = e.target.closest("[data-annot]");
+    const target = e.target instanceof Element ? e.target : e.target?.parentElement;
+    if (!target) return;
+    if (target.closest("#popover, .modal, #annotate-btn, .mockbar") || (bar && bar.contains(target))) return;
+    const line = target.closest(".code-line");
+    const el = target.closest("[data-annot]");
     if (!line && !el) return;
     e.preventDefault();
     e.stopPropagation();

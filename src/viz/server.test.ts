@@ -93,6 +93,19 @@ describe("viewer server", () => {
     expect((await get(s.port, "/missing.js")).status).toBe(404);
   });
 
+  it("serves tree annotation fixes, auto-copy on completion, and updated agent paste guidance", async () => {
+    const s = await serve([makeRun(root, "first")], stubExport(), cache);
+    const index = await get(s.port, "/");
+    expect(index.body).toContain("Paste it into Sakana Code, Claude, Codex or another coding agent.");
+    const tree = await get(s.port, "/js/tree.js");
+    expect(tree.body).toContain('state.annotating && e.target instanceof Element && e.target.closest("[data-annot]")');
+    expect(tree.body.split("pointermove")[0]).not.toContain("setPointerCapture");
+    expect(tree.body).toContain("svg.setPointerCapture?.(e.pointerId)");
+    const annotate = await get(s.port, "/js/annotate.js");
+    expect(annotate.body).toContain("copyText(markdown())");
+    expect(annotate.body).toContain("showCopiedToast(notes.length)");
+  });
+
   it("binds 127.0.0.1 only and refuses requests addressed to another host", async () => {
     const s = await serve([makeRun(root, "first")], stubExport(), cache);
     expect((await get(s.port, "/", { host: `localhost:${s.port}` })).status).toBe(200);

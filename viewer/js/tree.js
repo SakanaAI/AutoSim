@@ -190,13 +190,17 @@ function bindTree() {
   let drag = null;
   svg.addEventListener("pointerdown", (e) => {
     if (!view || e.button !== 0) return;
+    if (state.annotating && e.target instanceof Element && e.target.closest("[data-annot]")) return;
     drag = { x: e.clientX, y: e.clientY, view: { ...view }, moved: false, target: e.target.closest(".tree-node") };
-    svg.setPointerCapture(e.pointerId);
   });
   svg.addEventListener("pointermove", (e) => {
     if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) > DRAG_PX) { drag.moved = true; svg.classList.add("dragging"); }
+      if (!drag.moved && Math.hypot(dx, dy) > DRAG_PX) {
+        drag.moved = true;
+        svg.classList.add("dragging");
+        svg.setPointerCapture?.(e.pointerId);
+      }
       if (drag.moved) {
         const s = svgPoint(svg, e).s;
         view = { ...drag.view, x: drag.view.x - dx * s, y: drag.view.y - dy * s };
@@ -210,6 +214,7 @@ function bindTree() {
   });
   svg.addEventListener("pointerup", (e) => {
     svg.classList.remove("dragging");
+    if (svg.hasPointerCapture?.(e.pointerId)) svg.releasePointerCapture(e.pointerId);
     const d = drag; drag = null;
     if (!d || d.moved || state.annotating) return;
     const node = d.target;
@@ -219,7 +224,11 @@ function bindTree() {
     emit("tree-used");
     if (e.shiftKey) toggleCompare(id); else setPrimary(id);
   });
-  svg.addEventListener("pointercancel", () => { drag = null; svg.classList.remove("dragging"); });
+  svg.addEventListener("pointercancel", (e) => {
+    if (svg.hasPointerCapture?.(e.pointerId)) svg.releasePointerCapture(e.pointerId);
+    drag = null;
+    svg.classList.remove("dragging");
+  });
   // Zoom in proportion to the wheel distance: a trackpad sends many small deltas, a mouse wheel a
   // few large ones (capped per event), and a trackpad pinch arrives as ctrl+wheel with small deltas.
   svg.addEventListener("wheel", (e) => {

@@ -383,6 +383,9 @@ table.sbs tbody.gap td { padding: 0; background: var(--surface); border-top: 1px
 body.annotating [data-annot] { outline: 1px dashed #c9a24a; outline-offset: 2px; cursor: copy; }
 body.annotating [data-annot]:hover { outline: 2px solid #8a5a00; background: rgba(251, 246, 234, 0.6); }
 .has-note { box-shadow: inset 3px 0 0 #c9a24a; background-image: linear-gradient(90deg, rgba(201, 162, 74, 0.10), transparent 40%); }
+.tree-node.has-note .body { stroke: #8a5a00; stroke-width: 2.5; }
+.tree-node.has-note .hit { fill: rgba(201, 162, 74, 0.22); stroke: #c9a24a; stroke-width: 1.5; }
+.annot-toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: #fff; border: 1px solid #8a5a00; color: var(--ink); padding: 6px 12px; z-index: 66; font-size: .8125rem; }
 .note-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; max-height: 220px; overflow-y: auto; }
 .note-item { display: grid; grid-template-columns: 1fr auto; gap: 8px; border: 1px solid var(--rule-light); padding: 5px 8px; font-size: 0.8125rem; }
 .note-item .ref { color: var(--ink-muted); font-size: 0.75rem; }
