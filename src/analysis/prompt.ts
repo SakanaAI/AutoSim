@@ -81,6 +81,13 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
           "State one concrete visual observation about spatial structure or evolution, then make the simulator " +
           "account for it. Do not infer amplitude relationships from unmatched row color scales."),
     );
+    if (opts.observationVideo) {
+      lines.push(
+        `Also watch \`${opts.observationVideo}\` using your video tool (for example \`video_understanding\` via ` +
+        "`get_metadata` and `video_view` at the source fps and resolution>=768) to observe how the original training " +
+        "data evolves continuously over time.",
+      );
+    }
     lines.push("");
   }
   if (opts.candidateResidualImage) {
@@ -92,9 +99,25 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
       `Open \`${opts.candidateResidualImage}\` with your image-viewing tool NOW, before proposing code.` +
         ` It replays the evaluator's ${splitLabel} for the most recently admitted candidate; ` +
         "candidate code was not rerun or refitted. For each displayed physics field it compares truth, simulation, " +
-        "and residual at early and terminal steps, followed by per-field relative residual curves. State one concrete " +
-        "observation about which field, region, and time fails. RMSE is not a selection instruction; choose a measured " +
+        "and residual at early and terminal steps" +
+        (opts.minimalMetrics ? "." : ", followed by per-field relative residual curves.") +
+        " State one concrete observation about which field, region, and time fails. RMSE is not a selection instruction; choose a measured " +
         "physical failure to address.",
+    );
+    if (opts.candidateRolloutVideo) {
+      lines.push(
+        `Also watch \`${opts.candidateRolloutVideo}\` using your video tool (for example \`video_understanding\` at ` +
+        "the source fps and resolution>=768) to inspect the previous simulation side by side with the original data across every rollout step.",
+      );
+    }
+    lines.push("");
+  } else if (opts.candidateRolloutVideo) {
+    lines.push(`## STEP ${opts.observationImage ? "2" : "1"} — watch the candidate comparison video (REQUIRED)`);
+    lines.push(
+      `Watch \`${opts.candidateRolloutVideo}\` with your video tool NOW, before proposing code (for example ` +
+      "`video_understanding` via `get_metadata` and `video_view` at the source fps and resolution>=768). " +
+      "It shows the original data beside the last admitted simulation and |error| over time. State one concrete " +
+      "physical discrepancy you observed in the video and target it in this iteration.",
     );
     lines.push("");
   }
@@ -354,6 +377,15 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
       );
     }
     lines.push("");
+    const sanitizeMeasurements = (meas: Record<string, unknown>) => {
+      if (!opts.minimalMetrics) return meas;
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(meas)) {
+        if (["datasetSemantics", "constraints", "correlations"].includes(k)) continue;
+        out[k] = v;
+      }
+      return out;
+    };
     const observationRecord = (observation: NonNullable<AnalysisContext["observations"]>[number]) => ({
       id: observation.id,
       simulationId: observation.simulationId,
@@ -362,7 +394,7 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
       scope: observation.scope,
       summary: observation.summary,
       applicability: observation.applicability,
-      measurements: observation.measurements,
+      measurements: sanitizeMeasurements(observation.measurements),
       provenance: observation.provenance,
     });
     if ((ctx.observations?.length ?? 0) > 0) {
@@ -443,17 +475,20 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     }
     lines.push("");
   }
+  const minimal = opts.minimalMetrics === true;
   for (const l of referenceControlLines(ctx.referenceControls)) lines.push(l);
   for (const l of metricBestsLines(ctx.metricBests)) lines.push(l);
   // The horizon-RESOLVED reading of the agent's own last scored attempt, placed immediately before
   // the parent block so the curve is read beside the code that produced it. Absent (zero lines) on
   // iteration 1, with feedback off, and whenever the scorer emitted no per-step curve — so every
   // pre-existing prompt is byte-identical.
-  for (const l of horizonProfileLines(ctx.horizonProfile?.profile ?? null, {
-    simulationId: ctx.horizonProfile?.simulationId,
-    band: ctx.horizonProfile?.band ?? null,
-  })) {
-    lines.push(l);
+  if (!minimal) {
+    for (const l of horizonProfileLines(ctx.horizonProfile?.profile ?? null, {
+      simulationId: ctx.horizonProfile?.simulationId,
+      band: ctx.horizonProfile?.band ?? null,
+    })) {
+      lines.push(l);
+    }
   }
   // …and, immediately before the parent block for the same reason, whether the last increment INTO
   // that parent block changed anything at all. Zero lines whenever the last admitted increment moved
@@ -476,42 +511,47 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
     if (parts.length) {
       lines.push(`${predict ? "RMSE over the outputs" : "rollout RMSE"} — ${parts.join(", ")}`);
     }
-    // The SAME val RMSE decomposed over the scored channels, keyed by field name: the pooled scalar
-    // cannot distinguish a uniformly-mediocre candidate from one that is excellent on the structured
-    // channel and catastrophic on the quiet one, and a fix aimed at the wrong channel is the
-    // predictable result. Reported, never a target — selection still ranks on the pooled val RMSE.
-    for (const l of perChannelLines(m)) lines.push(l);
-    // Amplitude + target-difficulty context. RMSE alone hides an amplitude deficit (a parent can
-    // carry half the truth's fluctuation energy and still look unremarkable), and a target that
-    // homogenizes over the window makes late-window RMSE easy. Both are VAL-split numbers, so the
-    // split allow-list above is satisfied. REPORTED — never folded into a scalar objective.
-    const context: string[] = [];
-    if (m.valEnergyFraction !== undefined) {
-      context.push(`energy fraction (pred/true fluctuation energy; 1=matches, <1=under-energized)=${m.valEnergyFraction}`);
+    if (!minimal) {
+      // The SAME val RMSE decomposed over the scored channels, keyed by field name: the pooled scalar
+      // cannot distinguish a uniformly-mediocre candidate from one that is excellent on the structured
+      // channel and catastrophic on the quiet one, and a fix aimed at the wrong channel is the
+      // predictable result. Reported, never a target — selection still ranks on the pooled val RMSE.
+      for (const l of perChannelLines(m)) lines.push(l);
+      // Amplitude + target-difficulty context. RMSE alone hides an amplitude deficit (a parent can
+      // carry half the truth's fluctuation energy and still look unremarkable), and a target that
+      // homogenizes over the window makes late-window RMSE easy. Both are VAL-split numbers, so the
+      // split allow-list above is satisfied. REPORTED — never folded into a scalar objective.
+      const context: string[] = [];
+      if (m.valEnergyFraction !== undefined) {
+        context.push(`energy fraction (pred/true fluctuation energy; 1=matches, <1=under-energized)=${m.valEnergyFraction}`);
+      }
+      if (m.valEnergyFractionMin !== undefined) context.push(`worst channel=${m.valEnergyFractionMin}`);
+      if (m.valTargetHomogenization !== undefined) {
+        context.push(`target homogenization (truth terminal/initial spatial std)=${m.valTargetHomogenization}`);
+      }
+      if (m.valHomogenizedBaselineRmse !== undefined) {
+        context.push(`spatial-mean baseline val RMSE=${m.valHomogenizedBaselineRmse}`);
+      }
+      if (context.length) lines.push(`amplitude/target context — ${context.join(", ")}`);
+      // Application metrics, validation only. Zero lines on every other dataset.
+      for (const l of forecastSkillLines(m)) lines.push(l);
+      for (const l of goalMetricLines(ctx.goal, m)) lines.push(l);
+      // A `predict` problem with refit splits: the parent's fitted parameters per declared subset.
+      if (predict?.refitSplits?.length) {
+        for (const l of refitTableLines(ctx.bestSimulation, predict.refitSplits,
+          "Fits of this program on the declared training subsets (`fit` once per subset, `parameters()`):")) lines.push(l);
+      }
+      for (const l of depthLines(m)) lines.push(l);
+      // Physics-aware diagnostics (feedback on) — tell the agent WHAT is wrong.
+      // Prefer diagnostics from the parent's creating Analysis record (`parentDiagnostics`), because
+      // call 3 replaces `simulations.notes` with a narrative summary without a `diagnostics:` suffix.
+      const parentDiag = ctx.parentDiagnostics?.trim() || ctx.bestSimulation.notes?.split("diagnostics:")[1]?.trim();
+      if (parentDiag) {
+        lines.push(`diagnostics — ${parentDiag}`);
+      }
     }
-    if (m.valEnergyFractionMin !== undefined) context.push(`worst channel=${m.valEnergyFractionMin}`);
-    if (m.valTargetHomogenization !== undefined) {
-      context.push(`target homogenization (truth terminal/initial spatial std)=${m.valTargetHomogenization}`);
-    }
-    if (m.valHomogenizedBaselineRmse !== undefined) {
-      context.push(`spatial-mean baseline val RMSE=${m.valHomogenizedBaselineRmse}`);
-    }
-    if (context.length) lines.push(`amplitude/target context — ${context.join(", ")}`);
-    // Application metrics, validation only. Zero lines on every other dataset.
-    for (const l of forecastSkillLines(m)) lines.push(l);
-    for (const l of goalMetricLines(ctx.goal, m)) lines.push(l);
-    // A `predict` problem with refit splits: the parent's fitted parameters per declared subset.
-    if (predict?.refitSplits?.length) {
-      for (const l of refitTableLines(ctx.bestSimulation, predict.refitSplits,
-        "Fits of this program on the declared training subsets (`fit` once per subset, `parameters()`):")) lines.push(l);
-    }
-    for (const l of depthLines(m)) lines.push(l);
-    // Physics-aware diagnostics (feedback on) — tell the agent WHAT is wrong.
-    // Prefer diagnostics from the parent's creating Analysis record (`parentDiagnostics`), because
-    // call 3 replaces `simulations.notes` with a narrative summary without a `diagnostics:` suffix.
-    const parentDiag = ctx.parentDiagnostics?.trim() || ctx.bestSimulation.notes?.split("diagnostics:")[1]?.trim();
-    if (parentDiag) {
-      lines.push(`diagnostics — ${parentDiag}`);
+    if (opts.includeParentNotes && ctx.bestSimulation.notes?.trim()) {
+      lines.push(`analysis summary — ${ctx.bestSimulation.notes.replace(/\s+/g, " ").trim()}`);
     }
     // Vision feedback: the error-map Read is front-loaded as STEP 1 (top of the prompt) and targets
     // the agent's OWN LAST ATTEMPT — which may differ from this admitted parent — so it's not repeated here.
@@ -613,11 +653,12 @@ export function buildAgentPromptDetailed(ctx: AnalysisContext, opts: PromptOptio
       // Direction judgment: the failure mode. `unknown` = not diagnosed.
       // `recommendedOperator` is NOT rendered here — it is read by the SELECTION call as plain tree
       // data instead of being injected into this prompt as a directive.
-      const showMode = a.failureMode && a.failureMode !== "unknown";
+      const showMode = !minimal && a.failureMode && a.failureMode !== "unknown";
       const judged = showMode ? ` [${a.failureMode}]` : "";
-      if (!a.findings && !a.diagnostics && !judged) continue;
+      const diagText = minimal ? "" : a.diagnostics;
+      if (!a.findings && !diagText && !judged) continue;
       analysisLines.push(`- ${a.id}${judged}: ${a.findings}`);
-      if (a.diagnostics) analysisLines.push(`    ${a.diagnostics}`);
+      if (diagText) analysisLines.push(`    ${diagText}`);
     }
     lines.push(...analysisLines);
     lines.push("");

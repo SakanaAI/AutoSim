@@ -188,6 +188,10 @@ function withRunOptions(cmd: Command): Command {
   .option("--solved-rmse <n>", "stop a dataset early once every scored channel of its reported version has a val RMSE at or below N (default 1e-4, absolute, in the units of the data; 0 never stops)", parseFloat)
   .option("--previous-kb <path>", "continue a completed run: the kb.sqlite of that run, or its run directory, copied as this run's starting KB")
   .option("--seed <path>", "seed JSON written by py/seed_kb.py, used in place of the seed generated from --app")
+  .option("--analysis-media <mode>", "media rendered for the agent's analysis calls: none (default) or video")
+  .option("--analysis-media-fps <n>", "frame rate (fps) for analysis video renders (default 4)", toInt)
+  .option("--analysis-media-cases <n>", "validation initial conditions included in each comparison video (default 2)", toInt)
+  .option("--metrics-feedback <mode>", "validation metrics surfaced to the agent: full (default) or minimal (val/train RMSE only)")
   .option("--no-analysis-content", "skip generating analysis-content/ (math-to-code mappings, parameter tracking, run summary and plain-language summary) to save tokens")
   .option("--quiet", "suppress the progress lines and the heartbeat on stderr (failure causes are still printed)")
   .option("--verbose", "also print diagnostic lines on stderr: the provider command line of each agent call, horizon clamps of the held-out pass")
@@ -223,6 +227,14 @@ function runOptsFrom(opts: Record<string, unknown>): RunCmdOpts {
     throw new Error(`--analysis must be stub|agent, got '${analysis}'`);
   }
   if (!opts.datasets) throw new Error(missingDatasetsMessage(opts.app as string[] | undefined));
+  const analysisMedia = opts.analysisMedia as string | undefined;
+  if (analysisMedia !== undefined && analysisMedia !== "none" && analysisMedia !== "video") {
+    throw new Error(`--analysis-media must be none|video, got '${analysisMedia}'`);
+  }
+  const metricsFeedback = opts.metricsFeedback as string | undefined;
+  if (metricsFeedback !== undefined && metricsFeedback !== "full" && metricsFeedback !== "minimal") {
+    throw new Error(`--metrics-feedback must be full|minimal, got '${metricsFeedback}'`);
+  }
   // Every option above must be forwarded here, or it is dropped to its schema default.
   return {
     kb: opts.kb as string,
@@ -235,6 +247,10 @@ function runOptsFrom(opts: Record<string, unknown>): RunCmdOpts {
     windowHorizon: opts.windowHorizon as number | undefined,
     seed: opts.seed as string | undefined,
     app: opts.app as string[] | undefined,
+    ...(analysisMedia !== undefined ? { analysisMedia: analysisMedia as "none" | "video" } : {}),
+    ...(opts.analysisMediaFps !== undefined ? { analysisMediaFps: opts.analysisMediaFps as number } : {}),
+    ...(opts.analysisMediaCases !== undefined ? { analysisMediaCases: opts.analysisMediaCases as number } : {}),
+    ...(metricsFeedback !== undefined ? { metricsFeedback: metricsFeedback as "full" | "minimal" } : {}),
     analysisContent: opts.analysisContent !== false,
     eval: evalKind as "stub" | "subprocess",
     analysis: analysis as "stub" | "agent",

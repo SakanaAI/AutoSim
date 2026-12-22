@@ -25,11 +25,14 @@ import {
   writeupDiscoveriesLines, writeupMappingLines, type WriteupMappingTask,
 } from "../analysisContent/prompts.js";
 import type { WriteupDiscoveriesTask } from "../analysisContent/writeup.js";
+import { analysisMediaLines, type AnalysisMediaInput } from "./analysisMedia.js";
 import { AUX_REPLY_FILE } from "./auxCall.js";
 
 /** Hard cap on the admitted-candidate summary, in characters. The user's specification: the point
  *  is a paragraph a person will actually read next to thirty siblings, not a second document. */
 export const SUMMARY_MAX_CHARS = 600;
+/** Expanded summary cap when video analysis media is supplied so visual diagnoses fit without truncation. */
+export const SUMMARY_MEDIA_MAX_CHARS = 1200;
 
 export interface SummaryPromptContext {
   /** The dataset id. */
@@ -76,6 +79,10 @@ export interface SummaryPromptContext {
    *  `### DISCOVERIES OF THE RUN` section of the reply, followed by the plain summary of the search
    *  as a `### PLAIN SUMMARY OF THE SEARCH` section. */
   discoveries?: WriteupDiscoveriesTask;
+  /** Rendered comparison videos (`Data` vs `Simulation` vs `|error|`) staged in the workdir. */
+  analysisMedia?: AnalysisMediaInput;
+  /** When `"minimal"`, withhold specialized fluid-dynamics metrics and rely on video + RMSE. */
+  metricsFeedback?: "full" | "minimal";
 }
 
 /** The write-up prompt. */
@@ -148,18 +155,31 @@ export function buildSummaryPromptDetailed(
     lines.push(`Minimum criteria: **NOT met** (reached tier \`${ctx.tier}\`).`);
     lines.push("");
   }
-  const hasParentMetrics = (ctx.parentMetrics?.length ?? 0) > 0;
+  const minimalMetrics = ctx.metricsFeedback === "minimal";
+  const visibleMetrics = minimalMetrics
+    ? ctx.metrics.filter((m) => {
+        const key = m.label.trim().toLowerCase();
+        return key === "val rmse" || key === "train rmse";
+      })
+    : ctx.metrics;
+  const visibleParentMetrics = minimalMetrics
+    ? ctx.parentMetrics?.filter((m) => {
+        const key = m.label.trim().toLowerCase();
+        return key === "val rmse" || key === "train rmse";
+      })
+    : ctx.parentMetrics;
+  const hasParentMetrics = (visibleParentMetrics?.length ?? 0) > 0;
   if (hasParentMetrics) {
     lines.push(`| measurement | this candidate | parent \`${ctx.parentId}\` |`);
     lines.push("|---|---|---|");
-    const parentByLabel = new Map((ctx.parentMetrics ?? []).map((m) => [m.label, m.value]));
-    for (const m of ctx.metrics) {
+    const parentByLabel = new Map((visibleParentMetrics ?? []).map((m) => [m.label, m.value]));
+    for (const m of visibleMetrics) {
       lines.push(`| ${m.label} | ${num(m.value)} | ${num(parentByLabel.get(m.label))} |`);
     }
   } else {
-    for (const m of ctx.metrics) lines.push(`- ${m.label}: ${num(m.value)}`);
+    for (const m of visibleMetrics) lines.push(`- ${m.label}: ${num(m.value)}`);
   }
-  if (ctx.diagnostics) {
+  if (ctx.diagnostics && !minimalMetrics) {
     lines.push("");
     lines.push(ctx.diagnostics);
   }
@@ -173,6 +193,9 @@ export function buildSummaryPromptDetailed(
     "whether the error comes from training underfit or from overfitting to the training split.",
   );
   lines.push("");
+  if (ctx.analysisMedia?.files.length) {
+    lines.push(...analysisMediaLines(ctx.analysisMedia, { minimalMetrics: ctx.metricsFeedback === "minimal" }));
+  }
 
   if (opts.trainDataAvailable) {
     lines.push("## Training data workspace");
@@ -195,9 +218,11 @@ export function buildSummaryPromptDetailed(
     "and nothing else, and a program in the reply would be stored as if it were the write-up.",
   );
   lines.push("");
+  const summaryMaxChars = ctx.analysisMedia?.files.length ? SUMMARY_MEDIA_MAX_CHARS : SUMMARY_MAX_CHARS;
+  const rejectMaxChars = ctx.analysisMedia?.files.length ? 600 : 400;
   if (ctx.admitted) {
     lines.push(
-      `Its contents: a markdown summary of this simulation, **at most ${SUMMARY_MAX_CHARS} characters**. ` +
+      `Its contents: a markdown summary of this simulation, **at most ${summaryMaxChars} characters**. ` +
       (extraSections.length
         ? `No preamble, no heading and no code fence around the summary; follow it with ${sectionList} below (the character limit covers the summary alone).`
         : "The summary and nothing else — no preamble, no heading, no code fence around the whole thing."),
@@ -217,12 +242,17 @@ export function buildSummaryPromptDetailed(
       "walkthrough, and no LaTeX for the parts that are just code.",
     );
     lines.push(
-      "3. **WHY it scored what it scored.** Not the number — the reason. Which property of this " +
-      "program produced this error: what it resolves, what it misses, " +
-      (ctx.entryFunction ? "in which outputs or which examples " : "where in the field or the rollout ") +
-      "the error is concentrated, and what the measurements above say is the limiting " +
-      "problem for THIS program specifically. This is the part a reader cannot reconstruct from " +
-      "the code alone, so spend the characters here.",
+      ctx.analysisMedia?.files.length
+        ? "3. **WHAT THE VIDEO SHOWS AND WHY it behaved this way.** Lead with concrete observations from " +
+          "watching the original-data vs simulation video(s): where and when the simulated dynamics diverge " +
+          "from the data (motion speed, vortex shedding phase/frequency, dissipation, boundary artifacts, " +
+          "obstacle handling, instabilities), what physical mechanism is wrong or missing, and what to change next."
+        : "3. **WHY it scored what it scored.** Not the number — the reason. Which property of this " +
+          "program produced this error: what it resolves, what it misses, " +
+          (ctx.entryFunction ? "in which outputs or which examples " : "where in the field or the rollout ") +
+          "the error is concentrated, and what the measurements above say is the limiting " +
+          "problem for THIS program specifically. This is the part a reader cannot reconstruct from " +
+          "the code alone, so spend the characters here.",
     );
     if (hasParentMetrics) {
       lines.push(
@@ -242,7 +272,7 @@ export function buildSummaryPromptDetailed(
   } else {
     lines.push(
       "This candidate was not kept, so there is no record of it anywhere except what you write now. " +
-      `Its contents: ONE short entry for the problem's development log — **at most 400 characters** ` +
+      `Its contents: ONE short entry for the problem's development log — **at most ${rejectMaxChars} characters** ` +
       (extraSections.length
         ? `— so the next iteration does not repeat it, followed by ${sectionList} below (the character limit covers the log entry alone).`
         : "— so the next iteration does not repeat it. The entry and nothing else."),

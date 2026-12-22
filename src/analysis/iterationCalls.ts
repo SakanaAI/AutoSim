@@ -17,8 +17,9 @@ import {
 } from "./selectionPrompt.js";
 import {
   buildSummaryPrompt, buildSummaryPromptDetailed, buildSummaryRepairPrompt, cleanSummary,
-  replyIsProgramNotProse, type SummaryPromptContext,
+  replyIsProgramNotProse, SUMMARY_MAX_CHARS, SUMMARY_MEDIA_MAX_CHARS, type SummaryPromptContext,
 } from "./summaryPrompt.js";
+import type { ImageFeedback } from "./imageFeedback.js";
 import type { TokenUsage } from "./tokens.js";
 import type { CallUsage } from "./callUsage.js";
 import { ProviderUsageLimitError } from "./usageLimit.js";
@@ -73,6 +74,7 @@ export interface AuxCallRecord {
   durationMs: number;
   /** Set when the call did not produce usable output. Never fatal. */
   failure: string | null;
+  mediaFeedback?: ImageFeedback;
 }
 
 // ── call 1: SELECTION ────────────────────────────────────────────────────────────────────────────
@@ -144,6 +146,8 @@ interface AuxAgentOptions {
   agent?: string;
   /** Optional loader for the read-only training-data workspace mounted at `./train_data/`. */
   loadTrainWorkspace?: (datasetId: string) => Promise<TrainWorkspace | null>;
+  /** Strip specialized fluid-dynamics/spectral/dynamics metrics from the per-call filtered KB copy. */
+  minimalMetrics?: boolean;
 }
 
 const record = (r: AuxCallResult): AuxCallRecord => ({
@@ -163,6 +167,7 @@ const record = (r: AuxCallResult): AuxCallRecord => ({
   usage: r.usage,
   durationMs: r.durationMs,
   failure: r.failure,
+  ...(r.mediaFeedback ? { mediaFeedback: r.mediaFeedback } : {}),
 });
 
 /** An auxiliary record for a call that never happened (the implementation threw, or was skipped). */
@@ -191,6 +196,7 @@ export class AgentSelection implements SelectionMethod {
         bundleDir: this.opts.bundleDir,
         cliEntry: this.opts.cliEntry, timeoutMs: this.opts.timeoutMs, sandbox: this.opts.sandbox,
         trainWorkspace,
+        minimalMetrics: this.opts.minimalMetrics,
         // A reply with none of the three headings is a spent turn with nothing in it — ask once
         // more. A reply with ONE of them is partial and is kept: the parser is per-field, so a good
         // log and a missing parent is a better outcome than re-rolling the whole turn for it.
@@ -231,6 +237,9 @@ export class AgentSummary implements SummaryMethod {
     const withDiscoveries = input.discoveries !== undefined;
     const withContent = withMapping || withDiscoveries;
     const writeupOf = (text: string): string => (withContent ? splitContentSections(text).rest : text);
+    const hasMedia = Boolean(input.analysisMedia?.files.length);
+    const admitCap = hasMedia ? SUMMARY_MEDIA_MAX_CHARS : SUMMARY_MAX_CHARS;
+    const rejectCap = hasMedia ? 600 : 400;
     let result: AuxCallResult;
     try {
       result = await runAuxCall({
@@ -240,6 +249,8 @@ export class AgentSummary implements SummaryMethod {
         bundleDir: this.opts.bundleDir,
         cliEntry: this.opts.cliEntry, timeoutMs: this.opts.timeoutMs, sandbox: this.opts.sandbox,
         trainWorkspace,
+        analysisMedia: input.analysisMedia,
+        minimalMetrics: this.opts.minimalMetrics ?? input.metricsFeedback === "minimal",
         // A reply that is ONE code block is the candidate's own source coming back, not a write-up
         // of it — `cleanSummary` would strip the fence and store the program as its own write-up.
         usable: (reply) => {
@@ -267,7 +278,7 @@ export class AgentSummary implements SummaryMethod {
     }
     // The reject entry is held to a tighter cap than the admitted summary: it lands in a log that
     // every later prompt renders, so it competes for the same budget thirty times over.
-    const cap = input.admitted ? undefined : 400;
+    const cap = input.admitted ? admitCap : rejectCap;
     const summary = cleanSummary(body, cap);
     return {
       summary: summary.length > 0 ? summary : null,

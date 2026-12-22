@@ -57,6 +57,8 @@ import {
 } from "./agent.js";
 import type { ProviderAttemptArtifact, ProviderRound, WrapperAttemptCounts } from "./method.js";
 import { agentScratchDir } from "./agentSandbox.js";
+import { MEDIA_ENV, stageAnalysisMedia, type AnalysisMediaInput } from "./analysisMedia.js";
+import { collectImageFeedback, type ImageFeedback } from "./imageFeedback.js";
 import { shimScript, TOOL_CALLS_LOG } from "./shimGuard.js";
 import { parseAgentUsage, type TokenUsage } from "./tokens.js";
 import { appendCallUsage, callUsage, type CallUsage } from "./callUsage.js";
@@ -180,6 +182,10 @@ interface AuxCallOptions {
   repairPrompt?: string;
   /** Optional staged training workspace to mount read-only at `./train_data/`. */
   trainWorkspace?: TrainWorkspace | null;
+  /** Rendered comparison videos to stage into `<workdir>/media/` and export via `AUTOSIM_INTERNAL_AGENT_MEDIA`. */
+  analysisMedia?: AnalysisMediaInput;
+  /** Strip specialized fluid-dynamics/spectral/dynamics metrics from the per-call filtered KB copy. */
+  minimalMetrics?: boolean;
 }
 
 /** What one framework round of an auxiliary call left: written to `attempts/<id>/agent_call_<call>.json`
@@ -250,6 +256,7 @@ export interface AuxCallResult {
    *  An auxiliary call NEVER aborts the iteration — the caller degrades instead. */
   failure: string | null;
   durationMs: number;
+  mediaFeedback?: ImageFeedback;
 }
 
 const CLI_ENTRY = fileURLToPath(new URL("../cli/index.js", import.meta.url));
@@ -284,7 +291,7 @@ export async function runAuxCall(opts: AuxCallOptions): Promise<AuxCallResult> {
     let kbCopyFailure: string | null = null;
     if (opts.kbPath) {
       binDir = mkdtempSync(join(agentScratchDir(), "autosim-bin-"));
-      const copy = makeAgentKbView(opts.kbPath, binDir, opts.label);
+      const copy = makeAgentKbView(opts.kbPath, binDir, opts.label, { minimalMetrics: opts.minimalMetrics });
       kbCopyFailure = copy.failure;
       const shim = join(binDir, "autosim");
       // READ-ONLY by construction. The framework is the single KB writer, and these calls' whole
@@ -306,6 +313,12 @@ export async function runAuxCall(opts: AuxCallOptions): Promise<AuxCallResult> {
     // What this turn is, and what artifact ends it. The wrapper knows how to drive its own provider;
     // only the framework knows what it wants back. A wrapper that reads neither behaves exactly as
     // it did before — it just spends its full budget looking for a rollout that is not coming.
+    let stagedMediaNames: string[] = [];
+    if (opts.analysisMedia?.files.length) {
+      const staged = stageAnalysisMedia(workdir, opts.analysisMedia.files);
+      stagedMediaNames = staged.names;
+      env[MEDIA_ENV] = staged.listPath;
+    }
     env.AUTOSIM_INTERNAL_AGENT_CALL = opts.label;
     env.AUTOSIM_INTERNAL_AGENT_REPLY_FILE = AUX_REPLY_FILE;
     const limits = callLimits(env);
@@ -360,7 +373,11 @@ export async function runAuxCall(opts: AuxCallOptions): Promise<AuxCallResult> {
     // round's wrapper restarts at `retry-001` and would overwrite them.
     const rounds: AuxProviderRound[] = [];
     const callRounds: AuxCallRoundLog[] = [];
+    let mediaFeedback: ImageFeedback | undefined;
     const harvestRound = (a: Attempt): void => {
+      if (stagedMediaNames.length > 0) {
+        mediaFeedback = collectImageFeedback(workdir, stagedMediaNames, stagedMediaNames, clean, AUX_RECORD_CAP);
+      }
       const attempts = harvestProviderRound(workdir, opts.attemptId, clean, capAuxRecord, env, explicitSecretNames);
       rounds.push({ round: rounds.length + 1, attempts });
       const p = a.spawned.provenance;
@@ -487,6 +504,7 @@ export async function runAuxCall(opts: AuxCallOptions): Promise<AuxCallResult> {
       usage,
       failure,
       durationMs: Date.now() - started,
+      ...(mediaFeedback ? { mediaFeedback } : {}),
     };
   } finally {
     if (existsSync(workdir)) rmSync(workdir, { recursive: true, force: true });

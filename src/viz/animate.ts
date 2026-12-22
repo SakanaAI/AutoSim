@@ -30,6 +30,10 @@ interface AnimateRequest {
    *  Authoritative over the dataset rule default, so the simulation is fed exactly the channels the
    *  eval scored it on. The python loader RAISES on a channel-count mismatch. Omitted => rule default. */
   fieldNames?: string[];
+  /** Cap how many trajectories a replay renders (default: all samples in the artifact). */
+  maxSamples?: number;
+  /** Omit the RMSE-over-time panel so visual inspection relies on spatial/temporal fields. */
+  hideRmseCurve?: boolean;
   /** Agent command that produced the simulation — the title reads "<agent> · <dataset> · t=<step>". */
   agent?: string;
   /** The candidate's language. A RE-ROLL has to EXECUTE `runCode`, so the renderer needs
@@ -77,6 +81,50 @@ export function cachedAnimations(vizDir: string, simulationId: string): string[]
     .filter((f) => f.startsWith(`${simulationId}.`) && /\.(mp4|gif)$/.test(f))
     .sort()
     .map((f) => join(vizDir, f));
+}
+
+export interface DataVideoRequest {
+  datasetId: string;
+  accessCode?: string;
+  outPath: string;
+  fps?: number;
+  fieldNames?: string[];
+}
+
+export interface DataVideoResult {
+  ok: boolean;
+  path: string;
+  format: string;
+  steps: number;
+  message: string;
+}
+
+export function renderDataVideo(req: DataVideoRequest, timeoutMs = VIZ_TIMEOUT_MS): Promise<DataVideoResult> {
+  return new Promise((resolveP, rejectP) => {
+    const child = spawn(python(), ["-m", "autosim_render", "data-video"], { cwd: pyDir(), stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      rejectP(new Error(`autosim_render data-video timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    child.stdout.on("data", (d) => (stdout += d.toString()));
+    child.stderr.on("data", (d) => (stderr += d.toString()));
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      rejectP(new Error(`autosim_render data-video spawn failed: ${err.message}`));
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      try {
+        resolveP(JSON.parse(stdout.trim()) as DataVideoResult);
+      } catch {
+        rejectP(new Error(`autosim_render data-video ${code !== 0 ? `exited ${code}` : "bad output"}:\n${(stderr || stdout).trim()}`));
+      }
+    });
+    child.stdin.write(JSON.stringify(req));
+    child.stdin.end();
+  });
 }
 
 export function renderAnimation(req: AnimateRequest, timeoutMs = VIZ_TIMEOUT_MS): Promise<AnimateResult> {

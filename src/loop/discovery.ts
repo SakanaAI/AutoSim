@@ -67,6 +67,7 @@ export const FAILED_AGENT_CALLS_EXIT_CODE = 25;
 const RESUMABLE_STOPS: ReadonlySet<string> = new Set([PROVIDER_USAGE_LIMIT_STATUS, FAILED_AGENT_CALLS_STATUS, AGENT_FAILURE_STATUS]);
 import { controlsInfrastructureFailure, controlsMetricWorkerFailure, evaluateInBandControls, type InBandControls } from "./inBandControls.js";
 import { REJECTED_ROLLOUT_RETENTION, retainRejectedRollout, stagedRolloutPath } from "./rolloutStaging.js";
+import { renderAnimation } from "../viz/animate.js";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { existsSync, rmSync } from "node:fs";
@@ -168,6 +169,14 @@ export interface IterationParams {
   writeupMapping?: WriteupMappingPort;
   /** True on the last iteration of a dataset's budget, so the write-up call updates `discoveries.md`. */
   lastOfDataset?: boolean;
+  /** Video or static media mode for agent analysis (`"none"` by default). */
+  analysisMedia?: "none" | "video";
+  /** Target frame rate (fps) for analysis video media. */
+  analysisMediaFps?: number;
+  /** Number of validation initial conditions rendered into the analysis video. */
+  analysisMediaCases?: number;
+  /** Which validation metrics are surfaced back to the agent (`"full"` by default, or `"minimal"`). */
+  metricsFeedback?: "full" | "minimal";
 }
 
 /** A candidate defines a `fit()` → its train RMSE is meaningful (post-fit, in-sample) and worth
@@ -295,9 +304,10 @@ function adoptionSpentParents(kb: KB, datasetId: string): Set<string> {
 /** A concise view of the whole ACTIVE tree for the selection call. Each node carries its lineage,
  *  the direction judgment of its analysis and its structure facets; `isCheat` (analysis
  *  failureMode = cheat_signature) marks nodes held out of the selectable pool. */
-function buildTree(kb: KB, datasetId: string): TreeNode[] {
+function buildTree(kb: KB, datasetId: string, o?: { includeSummary?: boolean; minimalMetrics?: boolean }): TreeNode[] {
   const active = kb.listSimulations({ datasetId });
   const goalView = goalPromptView(activeGoal(datasetId));
+  const minimal = o?.minimalMetrics === true;
   return active.map((m) => {
     const a = m.createdByAnalysisId ? kb.getAnalysis(m.createdByAnalysisId) : null;
     const failureMode = a?.failureMode ?? "unknown";
@@ -309,22 +319,30 @@ function buildTree(kb: KB, datasetId: string): TreeNode[] {
       recommendedOperator: a?.recommendedOperator ?? "unknown",
       isCheat: failureMode === "cheat_signature",
     };
-    // Goal metrics are shown on every row.
+    // Goal metrics and training RMSE are shown on every row.
     const goalMetrics = pickGoalMetrics(goalView, m.metrics);
     if (goalMetrics) node.goalMetrics = goalMetrics;
     if (typeof m.metrics.trainRmse === "number") node.trainRmse = m.metrics.trainRmse;
+    if (o?.includeSummary && m.notes?.trim()) {
+      node.summary = m.notes.trim();
+    }
     if (typeof m.metrics.valRmse === "number") node.valRmse = m.metrics.valRmse;
-    if (typeof m.metrics.valDynamicsPenalty === "number") node.dyn = m.metrics.valDynamicsPenalty;
-    if (typeof m.metrics.valSpectralPenalty === "number") node.spectral = m.metrics.valSpectralPenalty;
-    // DEPTH + COLLAPSE. Surfaced with the other per-node facets because the archive view is where
-    // a parent is chosen, and "low RMSE" and "still tracking the truth at depth" are different
-    // facts: a low-RMSE node can be numerically indistinguishable from a constant field at depth.
-    if (typeof m.metrics.terminalVariancePenalty === "number") node.termVar = m.metrics.terminalVariancePenalty;
-    if (typeof m.metrics.terminalStateCorrelationMin === "number") node.stateCorr = m.metrics.terminalStateCorrelationMin;
-    if (typeof m.metrics.valStructuralAmplification === "number") node.amp = m.metrics.valStructuralAmplification;
-    // Application metrics (a dataset's metric hook), validation only. Absent on other datasets.
-    const skill = pickForecastSkill(m.metrics);
-    if (skill) node.forecastSkill = skill;
+    if (!minimal) {
+      // Goal metrics are shown on every row.
+      const goalMetrics = pickGoalMetrics(goalView, m.metrics);
+      if (goalMetrics) node.goalMetrics = goalMetrics;
+      if (typeof m.metrics.valDynamicsPenalty === "number") node.dyn = m.metrics.valDynamicsPenalty;
+      if (typeof m.metrics.valSpectralPenalty === "number") node.spectral = m.metrics.valSpectralPenalty;
+      // DEPTH + COLLAPSE. Surfaced with the other per-node facets because the archive view is where
+      // a parent is chosen, and "low RMSE" and "still tracking the truth at depth" are different
+      // facts: a low-RMSE node can be numerically indistinguishable from a constant field at depth.
+      if (typeof m.metrics.terminalVariancePenalty === "number") node.termVar = m.metrics.terminalVariancePenalty;
+      if (typeof m.metrics.terminalStateCorrelationMin === "number") node.stateCorr = m.metrics.terminalStateCorrelationMin;
+      if (typeof m.metrics.valStructuralAmplification === "number") node.amp = m.metrics.valStructuralAmplification;
+      // Application metrics (a dataset's metric hook), validation only. Absent on other datasets.
+      const skill = pickForecastSkill(m.metrics);
+      if (skill) node.forecastSkill = skill;
+    }
     return node;
   });
 }
@@ -372,11 +390,14 @@ export interface MetricBest {
   value: number;
 }
 
-function metricBests(kb: KB, datasetId: string): MetricBest[] {
+function metricBests(kb: KB, datasetId: string, o?: { minimalMetrics?: boolean }): MetricBest[] {
   const active = kb.listSimulations({ datasetId });
   const out: MetricBest[] = [];
+  const specs = o?.minimalMetrics
+    ? METRIC_BESTS.filter((m) => m.metric === "valRmse")
+    : [...METRIC_BESTS, ...forecastSkillBests()];
   // Application display files add their own best-so-far lines; a key no simulation carries adds none.
-  for (const { metric, label, kind } of [...METRIC_BESTS, ...forecastSkillBests()]) {
+  for (const { metric, label, kind } of specs) {
     let best: { id: string; value: number; score: number } | null = null;
     for (const m of active) {
       const v = m.metrics[metric];
@@ -401,12 +422,14 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
   // The run's simulation language. `runDiscovery` passes the spec's value; a caller that omits it gets
   // the run default, the value `RunSpec.modelLang` falls back to.
   const modelLang = p.modelLang ?? DEFAULT_SIMULATION_LANG;
+  const minimal = p.metricsFeedback === "minimal";
+  const videoMedia = p.analysisMedia === "video" && !isPredictDataset(dataset);
 
   // 1. CONTEXT. The parent the modification call builds on is chosen by the selection call at the top
   // of the iteration (call 1), from the whole active tree of the dataset. Every admitted version stays
   // active, so the search can return to an ancestor a later branch abandoned. Cheat-flagged nodes
   // (analysis failureMode = cheat_signature) are shown but held out of the selectable pool.
-  const tree = buildTree(kb, p.datasetId);
+  const tree = buildTree(kb, p.datasetId, { includeSummary: videoMedia, minimalMetrics: minimal });
   const related = relatedSimulations(kb, p.datasetId, dataset.description ?? dataset.id);
   const crossSimulations = crossDatasetSimulations(kb, p.datasetId, 3);
 
@@ -429,7 +452,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
 
   // 2-3. ANALYSIS (produces one candidate simulation)
   // Per-metric bests-so-far: reference points, never a scalar objective.
-  const perMetricBests = metricBests(kb, p.datasetId);
+  const perMetricBests = metricBests(kb, p.datasetId, { minimalMetrics: minimal });
   // The capability SHELF, scoped to this dataset; each entry reports the dataset it originated on.
   //
   // The RUN's language also scopes it. A capability whose
@@ -502,7 +525,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
         : {}),
       metricBests: perMetricBests,
       analyses: analyses.map((a) => ({
-        id: a.id, findings: a.findings, diagnostics: a.diagnostics, failureMode: a.failureMode,
+        id: a.id, findings: a.findings, diagnostics: minimal ? "" : a.diagnostics, failureMode: a.failureMode,
       })),
       referenceControls: !p.referenceControls ? undefined : {
         persistence: {
@@ -518,6 +541,8 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       iteration: p.datasetIteration ?? p.iteration,
       fieldNames: dataset.fieldNames,
       ...(goalView ? { goal: goalView } : {}),
+      ...(p.metricsFeedback !== undefined ? { metricsFeedback: p.metricsFeedback } : {}),
+      ...(p.analysisMedia !== undefined ? { analysisMedia: p.analysisMedia } : {}),
     });
     selectionCall = out.call;
     // With a goal the problem statement is fixed for the run: the rewritten description is kept in
@@ -593,9 +618,9 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     // choice was made by the selection call, which saw the whole tree with its metrics as reference
     // points, and a single winner here would impose a scalar objective on the turn that writes code.
     bestSimulation: bestSimulation ? bestSimulation : bestSimulation,
-    parentDiagnostics: bestSimulation?.createdByAnalysisId
+    parentDiagnostics: minimal ? null : (bestSimulation?.createdByAnalysisId
       ? kb.getAnalysis(bestSimulation.createdByAnalysisId)?.diagnostics?.trim() || null
-      : null,
+      : null),
     relatedSimulations: related,
     crossDatasetSimulations: crossSimulations,
     deadEnds: dataset.deadEnds,
@@ -610,7 +635,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     visionFieldNames: dataset.fieldNames, // feed the renders the channels the eval scored
     candidateResidualTarget: p.visionState?.lastAdmittedTrain ?? p.visionState?.lastAdmitted,
     // The horizon-resolved reading of the agent's OWN last scored attempt (search state).
-    horizonProfile: p.horizonState?.last,
+    horizonProfile: minimal ? undefined : p.horizonState?.last,
     // The verdict on the agent's own last ADMITTED increment: did it change the computed
     // trajectory at all? Same class as the horizon reading above — search/measurement state about
     // this run's own work rather than discovered KB content — so it is withheld with the rest of the
@@ -628,7 +653,7 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     // Which lineages have already spent the library-adoption increment.
     adoptionSpentParents: adoptionSpentParents(kb, p.datasetId),
     calibrations: calibrations, // Track C: in-context reusable fit() code to adapt
-    analyses, // in-context diagnoses of why prior sims erred
+    analyses: minimal ? analyses.map((a) => ({ ...a, diagnostics: "" })) : analyses, // in-context diagnoses of why prior sims erred
     observations: storedObservations,
     // In-band trivial controls (P1d): persistence + homogenizer, scored the same way. Surfaced as
     // reference points (never a target).
@@ -636,17 +661,20 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       persistence: {
         trainRmse: p.referenceControls.persistence.trainRmse ?? null,
         valRmse: p.referenceControls.persistence.valRmse,
-        valVariancePenalty: p.referenceControls.persistence.valVariancePenalty,
+        valVariancePenalty: minimal ? null : p.referenceControls.persistence.valVariancePenalty,
       },
       homogenizer: {
         trainRmse: p.referenceControls.homogenizer.trainRmse ?? null,
         valRmse: p.referenceControls.homogenizer.valRmse,
-        valVariancePenalty: p.referenceControls.homogenizer.valVariancePenalty,
+        valVariancePenalty: minimal ? null : p.referenceControls.homogenizer.valVariancePenalty,
       },
     },
     // Per-metric bests-so-far.
     metricBests: perMetricBests,
     ...(dataset.promptContract ? { promptContract: dataset.promptContract } : {}),
+    ...(p.analysisMedia !== undefined ? { analysisMedia: p.analysisMedia } : {}),
+    ...(p.analysisMediaFps !== undefined ? { analysisMediaFps: p.analysisMediaFps } : {}),
+    ...(p.metricsFeedback !== undefined ? { metricsFeedback: p.metricsFeedback } : {}),
   });
   const agentMs = Date.now() - agentT0;
   p.onPhase?.({
@@ -1065,6 +1093,44 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       }, { final: p.lastOfDataset === true });
       if (task) discoveriesTask = task;
     }
+    let summaryMedia: import("../analysis/analysisMedia.js").AnalysisMediaInput | undefined;
+    if (videoMedia && p.rolloutDir) {
+      const stagedReplayPath = trainRolloutStage && existsSync(trainRolloutStage)
+        ? trainRolloutStage
+        : (admitted
+            ? (rolloutStage && existsSync(rolloutStage) ? rolloutStage : null)
+            : (retainedRejected ? join(p.rolloutDir, retainedRejected) : null));
+      if (stagedReplayPath && existsSync(stagedReplayPath)) {
+        const fps = p.analysisMediaFps ?? 4;
+        const maxSamples = p.analysisMediaCases ?? 2;
+        const labelId = admitted && storedSimulationId ? storedSimulationId : simulationId;
+        const outPath = join(dirname(p.rolloutDir), "analysis_media", attemptId, "candidate_comparison.mp4");
+        try {
+          const rendered = await renderAnimation({
+            datasetId: p.datasetId,
+            runCode: result.candidate.runCode,
+            simulationId: labelId,
+            replayArtifact: stagedReplayPath,
+            outPath,
+            fps,
+            maxSamples,
+            fieldNames: dataset.fieldNames,
+            hideRmseCurve: minimal,
+          });
+          const files = (rendered.paths?.length ? rendered.paths : (rendered.path ? [rendered.path] : []))
+            .filter((filePath) => existsSync(filePath));
+          if (rendered.ok && files.length > 0) {
+            summaryMedia = {
+              kind: "video",
+              fps,
+              files,
+            };
+          }
+        } catch {
+          // Best-effort: a video rendering failure must not cost the write-up.
+        }
+      }
+    }
     const out = await deps.summarizer.summarize({
       agent: p.agent,
       attemptId,
@@ -1077,33 +1143,47 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       language: result.candidate.language ?? modelLang,
       parentId: bestSimulation ? bestSimulation.id : null,
       intent: (result.findings ?? ""),
-      diagnostics: (diag ?? ""),
-      metrics: [
-        { label: "train RMSE", value: ev.trainRmse ?? null },
-        { label: "val RMSE", value: ev.valRmse ?? null },
-        { label: "temporal amplitude ratio (1.0 = matches the truth)", value: ev.tempVarRatioMin ?? null },
-        { label: "phase tracking (worst initial condition)", value: ev.phaseTrackMinIcObs ?? null },
-        // Application metrics (validation); no rows on other datasets.
-        ...forecastSkillRows(ev.valForecastSkill),
-        ...goalMetricRows(goalView, ev.valForecastSkill),
-      ],
+      diagnostics: minimal ? "" : (diag ?? ""),
+      metrics: minimal
+        ? [
+            { label: "val RMSE", value: ev.valRmse ?? null },
+            ...(ev.trainRmse !== null && ev.trainRmse !== undefined ? [{ label: "train RMSE", value: ev.trainRmse }] : []),
+          ]
+        : [
+            { label: "train RMSE", value: ev.trainRmse ?? null },
+            { label: "val RMSE", value: ev.valRmse ?? null },
+            { label: "temporal amplitude ratio (1.0 = matches the truth)", value: ev.tempVarRatioMin ?? null },
+            { label: "phase tracking (worst initial condition)", value: ev.phaseTrackMinIcObs ?? null },
+            // Application metrics (validation); no rows on other datasets.
+            ...forecastSkillRows(ev.valForecastSkill),
+            ...goalMetricRows(goalView, ev.valForecastSkill),
+          ],
       // The PARENT's same readings, so the write-up can diff against what it was built on
       // rather than describe this candidate in isolation. Absent on a root — there is nothing to
       // diff against, and an all-"—" column would imply a comparison that was not made.
-      parentMetrics: bestSimulation ? [
-        { label: "train RMSE", value: (bestSimulation.metrics.trainRmse as number | undefined) ?? null },
-        { label: "val RMSE", value: (bestSimulation.metrics.valRmse as number | undefined) ?? null },
-        {
-          label: "temporal amplitude ratio (1.0 = matches the truth)",
-          value: (bestSimulation.metrics.tempVarRatioMin as number | undefined) ?? null,
-        },
-        {
-          label: "phase tracking (worst initial condition)",
-          value: (bestSimulation.metrics.phaseTrackMinIcObs as number | undefined) ?? null,
-        },
-        ...forecastSkillRows(bestSimulation.metrics),
-        ...goalMetricRows(goalView, bestSimulation.metrics),
-      ] : undefined,
+      parentMetrics: bestSimulation
+        ? (minimal
+          ? [
+              { label: "val RMSE", value: (bestSimulation.metrics.valRmse as number | undefined) ?? null },
+              ...(typeof bestSimulation.metrics.trainRmse === "number"
+                ? [{ label: "train RMSE", value: bestSimulation.metrics.trainRmse }]
+                : []),
+            ]
+          : [
+              { label: "train RMSE", value: (bestSimulation.metrics.trainRmse as number | undefined) ?? null },
+              { label: "val RMSE", value: (bestSimulation.metrics.valRmse as number | undefined) ?? null },
+              {
+                label: "temporal amplitude ratio (1.0 = matches the truth)",
+                value: (bestSimulation.metrics.tempVarRatioMin as number | undefined) ?? null,
+              },
+              {
+                label: "phase tracking (worst initial condition)",
+                value: (bestSimulation.metrics.phaseTrackMinIcObs as number | undefined) ?? null,
+              },
+              ...forecastSkillRows(bestSimulation.metrics),
+              ...goalMetricRows(goalView, bestSimulation.metrics),
+            ])
+        : undefined,
       rejectionMessage: admitted ? undefined : (ev.message ?? ""),
       // Only on the reject branch — see `SummaryPromptContext.datasetNotes`. Re-read from the KB so
       // it reflects what was actually stored this iteration.
@@ -1111,6 +1191,8 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
       ...(goalView ? { goal: goalView } : {}),
       ...(mappingTask ? { mapping: mappingTask } : {}),
       ...(discoveriesTask ? { discoveries: discoveriesTask } : {}),
+      ...(summaryMedia ? { analysisMedia: summaryMedia } : {}),
+      ...(p.metricsFeedback !== undefined ? { metricsFeedback: p.metricsFeedback } : {}),
     });
     summaryMs = Date.now() - t0;
     summaryCall = out.call;
@@ -1487,9 +1569,6 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
         p.rolloutDir, rolloutStage, p.datasetId, p.rejectedRetention ?? REJECTED_ROLLOUT_RETENTION,
       );
     }
-    if (trainRolloutStage && existsSync(trainRolloutStage)) {
-      rmSync(trainRolloutStage, { force: true });
-    }
     // A validated hypothesis remains useful when its candidate fails the gate. Persist the
     // proposal and any measurable signed deltas without creating a Simulation or lineage edge. The
     // next workbench turn can therefore learn from contradicted hypotheses instead of losing them to
@@ -1584,13 +1663,20 @@ export async function runIteration(deps: LoopDeps, p: IterationParams): Promise<
     // bundle, while workbench proposal/delta records above remain queryable in the KB.
     const rmse = ev.valRmse === null ? "no val_rmse" : `val_rmse=${ev.valRmse}`;
     const reason = ev.message ? `; ${ev.message}` : "";
-    const why = diag ? `; ${diag}` : ""; // failure report: the physics diagnosis, when the candidate ran
+    const why = !minimal && diag ? `; ${diag}` : ""; // failure report: the physics diagnosis, when the candidate ran
     kb.appendDeadEnd(p.datasetId, `rejected ${simulationId} by ${p.agent}: satisfied ${tierLabel(mc.tier)}, needed ${tierLabel(ADMISSION_TIER)}; ${rmse}${reason}${why}`);
     // CALL 3 on the reject path. The entry becomes one `tried` row of the dataset's journal — there
     // is no Simulation row for a rejected candidate, and the schema is right about that: an attempt
     // that failed the minimum criteria is not a simulation. Journal rows are never rewritten, so the
     // record that this was tried cannot be erased by a later call.
-    const rejectEntry = await runSummaryCall(false, null);
+    let rejectEntry: string | null = null;
+    try {
+      rejectEntry = await runSummaryCall(false, null);
+    } finally {
+      if (trainRolloutStage && existsSync(trainRolloutStage)) {
+        rmSync(trainRolloutStage, { force: true });
+      }
+    }
     if (rejectEntry) {
       const written = kb.addJournalEntry({
         datasetId: p.datasetId, iteration: p.iteration, datasetIteration: p.datasetIteration ?? p.iteration,
@@ -2488,6 +2574,10 @@ export async function runDiscovery(
         // A `predict` dataset switches off the features that read trajectories (`loop/predictProtocol.ts`).
         ...protocolIterationOverrides(kb.getDataset(datasetId)),
         ...(predictControl ? { predictControlValRmse: predictControl.valRmse } : {}),
+        ...(run.analysisMedia !== undefined ? { analysisMedia: run.analysisMedia } : {}),
+        ...(run.analysisMediaFps !== undefined ? { analysisMediaFps: run.analysisMediaFps } : {}),
+        ...(run.analysisMediaCases !== undefined ? { analysisMediaCases: run.analysisMediaCases } : {}),
+        ...(run.metricsFeedback !== undefined ? { metricsFeedback: run.metricsFeedback } : {}),
       });
       } catch (error) {
         if (!(error instanceof ProviderUsageLimitError) && !(error instanceof AgentFailureError)) throw error;

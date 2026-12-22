@@ -40,6 +40,14 @@ export interface PromptOptions {
   candidateResidualSplit?: "train" | "val";
   /** Read-only staged training workspace mounted at `./train_data/`, when available. */
   trainWorkspace?: TrainWorkspace | null;
+  /** Train-only animation of original dataset dynamics staged in the workdir. */
+  observationVideo?: string;
+  /** Exact scored-rollout comparison video of the last admitted candidate staged in the workdir. */
+  candidateRolloutVideo?: string;
+  /** Withhold specialized fluid-dynamics/spectral/variance/correlation diagnostics from the prompt. */
+  minimalMetrics?: boolean;
+  /** Include the parent simulation's write-up summary above its source code. */
+  includeParentNotes?: boolean;
   /** Content-addressed identities for the automatic artifacts delivered in this exact prompt. */
   automaticObservationIds?: string[];
 }

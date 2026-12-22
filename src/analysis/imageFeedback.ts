@@ -44,7 +44,7 @@ function attemptLogs(workdir: string): string[] {
 /** Lines that mention a staged image AND look like a read/view/open of it. Still a heuristic — a
  *  provider is free to name its tools anything — so it is reported BESIDE the raw mention count,
  *  never instead of it. */
-const READ_LIKE = /\b(view_image|read_image|image_read|view|read|open|cat|display|show|load|attach|imshow)\b/i;
+const READ_LIKE = /\b(view_image|read_image|image_read|video_understanding|video_view|get_metadata|sediment|view|read|open|cat|display|show|load|attach|imshow)\b/i;
 
 export interface ImageFeedback {
   /** Image files the framework wrote into this attempt's workdir. Framework-owned fact, exact. */

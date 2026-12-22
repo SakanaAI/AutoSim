@@ -41,6 +41,8 @@ export interface TreeNode {
   forecastSkill?: Record<string, number>;
   /** Goal metrics on validation (`src/goal/`), flat metric keys. Absent without a goal. */
   goalMetrics?: Record<string, number>;
+  /** Short write-up summary from the evaluation call (surfaced when video analysis is enabled). */
+  summary?: string;
 }
 
 export interface AnalysisContext {

@@ -36,6 +36,14 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 
 /** A flat metric key the agent never sees (the same rule as `agentSafeSim`). */
 const HELD_OUT_METRIC = /^(test|ood)/i;
+/** The minimal metric allow-list used when `--metrics-feedback minimal` is active. */
+const MINIMAL_ALLOWED_METRICS = new Set([
+  "valRmse",
+  "trainRmse",
+  "scoredHorizon",
+  "admissionHorizon",
+  "admissionValRmse",
+]);
 
 const parse = (text: unknown): Record<string, unknown> => {
   try {
@@ -45,11 +53,21 @@ const parse = (text: unknown): Record<string, unknown> => {
 };
 
 /** The agent-visible projection of one stored simulation row's `metrics` and `metricValues`. */
-function agentVisibleRow(metrics: Record<string, unknown>, metricValues: Record<string, unknown>):
-  { metrics: Record<string, unknown>; metricValues: Record<string, unknown> } {
+function agentVisibleRow(
+  metrics: Record<string, unknown>,
+  metricValues: Record<string, unknown>,
+  minimalMetrics = false,
+): { metrics: Record<string, unknown>; metricValues: Record<string, unknown> } {
   const kept: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(metrics)) if (!HELD_OUT_METRIC.test(k)) kept[k] = v;
-  return { metrics: kept, metricValues: agentVisibleMetricValues(metricValues) };
+  for (const [k, v] of Object.entries(metrics)) {
+    if (HELD_OUT_METRIC.test(k)) continue;
+    if (minimalMetrics && !MINIMAL_ALLOWED_METRICS.has(k)) continue;
+    kept[k] = v;
+  }
+  return {
+    metrics: kept,
+    metricValues: minimalMetrics ? {} : agentVisibleMetricValues(metricValues),
+  };
 }
 
 export interface AgentKbView {
@@ -65,7 +83,11 @@ export interface AgentKbView {
  *  including the WAL. When a simulation row carries held-out values they are then removed with
  *  `secure_delete` on, and a final `VACUUM` rebuilds the file so no freed page still holds them; a
  *  KB without them is left as the snapshot wrote it. */
-export function createAgentKbView(kbPath: string, dir: string): AgentKbView {
+export function createAgentKbView(
+  kbPath: string,
+  dir: string,
+  opts: { minimalMetrics?: boolean } = {},
+): AgentKbView {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, "kb.sqlite");
   const src = new DatabaseSync(kbPath, { readOnly: true });
@@ -87,7 +109,7 @@ export function createAgentKbView(kbPath: string, dir: string): AgentKbView {
       notesBefore.set(r.id, String(r.notes ?? ""));
       const metrics = parse(r.metrics);
       const metricValues = parse(r.metricValues);
-      const visible = agentVisibleRow(metrics, metricValues);
+      const visible = agentVisibleRow(metrics, metricValues, opts.minimalMetrics === true);
       if (Object.keys(visible.metrics).length === Object.keys(metrics).length
         && Object.keys(visible.metricValues).length === Object.keys(metricValues).length) continue;
       update.run(JSON.stringify(visible.metrics), JSON.stringify(visible.metricValues), r.id);

@@ -96,6 +96,16 @@ const RunSpecObject = z.object({
    *  narrative) during the run via the write-up call. On by default; `--no-analysis-content`
    *  disables it to save tokens (can still be generated later with `autosim analyze`). */
   analysisContent: z.boolean().default(true),
+
+  /** Stage rendered original-vs-simulation rollout videos for visual inspection (`none` | `video`). */
+  analysisMedia: z.enum(["none", "video"]).default("none"),
+  /** Frame rate used when rendering rollout comparison and observation videos. */
+  analysisMediaFps: z.number().positive().default(4),
+  /** Maximum number of validation trajectories rendered into videos per evaluation call. */
+  analysisMediaCases: z.number().int().positive().default(2),
+  /** Metric detail surfaced to agent prompts (`full` | `minimal`). `minimal` withholds specialized
+   *  fluid-dynamics/spectral/variance/correlation diagnostics while still recording them in the KB. */
+  metricsFeedback: z.enum(["full", "minimal"]).default("full"),
 });
 export const RunSpec = RunSpecObject;
 export type RunSpec = z.infer<typeof RunSpec>;

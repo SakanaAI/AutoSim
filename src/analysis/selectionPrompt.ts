@@ -63,35 +63,48 @@ export interface SelectionPromptContext {
   fieldNames?: string[];
   /** The run's scientific goal. Absent without one. */
   goal?: GoalPromptView;
+  /** When `"minimal"`, withhold specialized fluid-dynamics/spectral/variance/correlation metrics. */
+  metricsFeedback?: "full" | "minimal";
+  /** When `"video"`, surface each node's video-based write-up summary in the tree. */
+  analysisMedia?: "none" | "video";
 }
 
 const num = (v: number | null | undefined): string =>
   typeof v === "number" && Number.isFinite(v) ? v.toPrecision(4) : "—";
 
-function renderTree(tree: readonly TreeNode[], goal?: GoalPromptView): string[] {
+function renderTree(
+  tree: readonly TreeNode[],
+  goal?: GoalPromptView,
+  opts: { minimalMetrics?: boolean; showSummary?: boolean } = {},
+): string[] {
   const lines: string[] = [];
   for (const node of tree) {
     const facets: string[] = [];
     if (node.trainRmse !== undefined && node.trainRmse !== null) facets.push(`trainRMSE ${num(node.trainRmse)}`);
     if (node.valRmse !== undefined && node.valRmse !== null) facets.push(`valRMSE ${num(node.valRmse)}`);
-    if (node.dyn !== undefined && node.dyn !== null) facets.push(`dyn ${num(node.dyn)}`);
-    if (node.spectral !== undefined && node.spectral !== null) facets.push(`spectral ${num(node.spectral)}`);
-    if (node.stateCorr !== undefined && node.stateCorr !== null) facets.push(`corr ${num(node.stateCorr)}`);
-    // Application metrics, validation only; no facet on other datasets.
-    const skill = forecastSkillFacet(node.forecastSkill);
-    if (skill) facets.push(skill);
-    const goalFacet = goalMetricFacet(goal, node.goalMetrics);
-    if (goalFacet) facets.push(goalFacet);
+    if (!opts.minimalMetrics) {
+      if (node.dyn !== undefined && node.dyn !== null) facets.push(`dyn ${num(node.dyn)}`);
+      if (node.spectral !== undefined && node.spectral !== null) facets.push(`spectral ${num(node.spectral)}`);
+      if (node.stateCorr !== undefined && node.stateCorr !== null) facets.push(`corr ${num(node.stateCorr)}`);
+      // Application metrics, validation only; no facet on other datasets.
+      const skill = forecastSkillFacet(node.forecastSkill);
+      if (skill) facets.push(skill);
+      const goalFacet = goalMetricFacet(goal, node.goalMetrics);
+      if (goalFacet) facets.push(goalFacet);
+    }
     const parents = node.parents.length > 0 ? ` ← ${node.parents.join(", ")}` : " (root)";
     const tags = node.tags.length > 0 ? ` [${node.tags.join(", ")}]` : "";
-    const mode = node.failureMode && node.failureMode !== "unknown" ? ` {${node.failureMode}}` : "";
+    const mode = !opts.minimalMetrics && node.failureMode && node.failureMode !== "unknown" ? ` {${node.failureMode}}` : "";
     // The framework's own change-level judgement for this node, shown as DATA: a field on the row
     // for the reviewer to weigh. The generation prompt does not carry it as guidance.
-    const op = node.recommendedOperator && node.recommendedOperator !== "unknown"
+    const op = !opts.minimalMetrics && node.recommendedOperator && node.recommendedOperator !== "unknown"
       ? ` operator-judged=${node.recommendedOperator}` : "";
     const flags = node.isCheat ? "NOT SELECTABLE (flagged as a shortcut)" : "";
     lines.push(`- ${node.id}${parents}${tags}${mode}${op}` +
       `${facets.length ? ` — ${facets.join(", ")}` : ""}${flags ? ` — ${flags}` : ""}`);
+    if (opts.showSummary && node.summary?.trim()) {
+      lines.push(`    summary: ${node.summary.replace(/\s+/g, " ").trim()}`);
+    }
   }
   return lines;
 }
@@ -165,12 +178,14 @@ export function buildSelectionPrompt(
     for (const d of ctx.deadEnds) lines.push(`- ${d}`);
     lines.push("");
   }
+  const minimal = ctx.metricsFeedback === "minimal";
+  const showVideoSummaries = ctx.analysisMedia === "video";
   if (ctx.analyses.length > 0) {
     lines.push("## Recent diagnoses");
     for (const a of ctx.analyses) {
-      const mode = a.failureMode && a.failureMode !== "unknown" ? ` [${a.failureMode}]` : "";
+      const mode = !minimal && a.failureMode && a.failureMode !== "unknown" ? ` [${a.failureMode}]` : "";
       lines.push(`- ${a.id}${mode}: ${a.findings}`);
-      if (a.diagnostics) lines.push(`    ${a.diagnostics}`);
+      if (!minimal && a.diagnostics) lines.push(`    ${a.diagnostics}`);
     }
     lines.push("");
   }
@@ -185,17 +200,19 @@ export function buildSelectionPrompt(
     );
   } else {
     lines.push(
-      "Each line is `id ← parents [tags] {failure mode} operator-judged=<what the framework's own " +
-      "diagnosis called for> — measurements`. The `operator-judged` field is a recorded reading, not " +
-      "an instruction: weigh it like any other measurement.",
+      minimal
+        ? "Each line is `id ← parents [tags] — measurements`."
+        : "Each line is `id ← parents [tags] {failure mode} operator-judged=<what the framework's own " +
+          "diagnosis called for> — measurements`. The `operator-judged` field is a recorded reading, not " +
+          "an instruction: weigh it like any other measurement.",
     );
-    const skillLegend = forecastSkillLegend(ctx.tree.map((n) => n.forecastSkill));
+    const skillLegend = minimal ? null : forecastSkillLegend(ctx.tree.map((n) => n.forecastSkill));
     if (skillLegend) {
       lines.push("");
       lines.push(skillLegend);
     }
     lines.push("");
-    lines.push(...renderTree(ctx.tree, ctx.goal));
+    lines.push(...renderTree(ctx.tree, ctx.goal, { minimalMetrics: minimal, showSummary: showVideoSummaries }));
   }
   lines.push("");
   lines.push("### Read before you choose — the `autosim` tools are available to you now");

@@ -67,7 +67,9 @@ import { computeObservationProfile } from "./observe.js";
 import { DYNAMICS_GATE_DEFAULT_TAU } from "../../selection/dynamicsGate.js";
 import { deliversStaticFields } from "../../loop/staticFields.js";
 import { analysisContentHooks } from "../../analysisContent/hook.js";
+import { renderDataVideo } from "../../viz/animate.js";
 import { viewHooks } from "../../viz/views.js";
+import { isPredictDataset } from "../../loop/predictProtocol.js";
 
 export type EvalKind = "stub" | "subprocess";
 export type AnalysisKind = "stub" | "agent";
@@ -84,6 +86,10 @@ export interface InlineSpec {
   solvedRmse?: number;
   windowHorizon?: number;
   analysisContent?: boolean;
+  analysisMedia?: "none" | "video";
+  analysisMediaFps?: number;
+  analysisMediaCases?: number;
+  metricsFeedback?: "full" | "minimal";
 }
 
 export interface RunCmdOpts extends InlineSpec {
@@ -116,6 +122,10 @@ export function buildRunSpec(o: InlineSpec): RunSpec {
     solvedRmse: o.solvedRmse,
     windowHorizon: o.windowHorizon,
     ...(o.analysisContent !== undefined ? { analysisContent: o.analysisContent } : {}),
+    ...(o.analysisMedia !== undefined ? { analysisMedia: o.analysisMedia } : {}),
+    ...(o.analysisMediaFps !== undefined ? { analysisMediaFps: o.analysisMediaFps } : {}),
+    ...(o.analysisMediaCases !== undefined ? { analysisMediaCases: o.analysisMediaCases } : {}),
+    ...(o.metricsFeedback !== undefined ? { metricsFeedback: o.metricsFeedback } : {}),
   });
 }
 
@@ -182,6 +192,28 @@ export function buildMethod(
       secretEnv: o.secretEnv,
       bundleDir: dirname(resolve(kbPath)),
       loadTrainWorkspace: o.loadTrainWorkspace,
+      ...(spec.analysisMedia !== undefined ? { analysisMedia: spec.analysisMedia } : {}),
+      ...(spec.analysisMediaFps !== undefined ? { analysisMediaFps: spec.analysisMediaFps } : {}),
+      ...(spec.metricsFeedback !== undefined ? { metricsFeedback: spec.metricsFeedback } : {}),
+      ...(spec.analysisMedia === "video" ? {
+        loadObservationVideo: async (datasetId: string, outPath: string, fps: number): Promise<string | null> => {
+          const readKb = new KB(kbPath);
+          try {
+            const ds = readKb.getDataset(datasetId);
+            if (!ds || isPredictDataset(ds)) return null;
+            const res = await renderDataVideo({
+              datasetId,
+              accessCode: ds.accessCode,
+              outPath,
+              fps,
+              fieldNames: ds.fieldNames,
+            });
+            return res.ok ? (res.path ?? null) : null;
+          } finally {
+            readKb.close();
+          }
+        },
+      } : {}),
     });
   }
   return new StubAnalysis();
@@ -201,6 +233,7 @@ export function buildIterationCalls(
   kind: AnalysisKind, kbPath: string, o: {
     secretEnv?: NodeJS.ProcessEnv;
     loadTrainWorkspace?: (datasetId: string) => Promise<TrainWorkspace | null>;
+    minimalMetrics?: boolean;
   } = {},
 ): { selector?: SelectionMethod; summarizer?: SummaryMethod } {
   if (kind === "stub") return { selector: new StubSelection(), summarizer: new StubSummary() };
@@ -209,6 +242,7 @@ export function buildIterationCalls(
     secretEnv: o.secretEnv,
     bundleDir: dirname(resolve(kbPath)),
     loadTrainWorkspace: o.loadTrainWorkspace,
+    ...(o.minimalMetrics !== undefined ? { minimalMetrics: o.minimalMetrics } : {}),
   };
   return { selector: new AgentSelection(auxOpts), summarizer: new AgentSummary(auxOpts) };
 }
@@ -765,6 +799,7 @@ async function runSteps(rawOpts: RunCmdOpts, step: RunStep): Promise<void> {
         ...buildIterationCalls(opts.analysis, opts.kb, {
           secretEnv,
           loadTrainWorkspace: trainLoader?.load,
+          ...(spec.metricsFeedback === "minimal" ? { minimalMetrics: true } : {}),
         }),
       },
       spec,

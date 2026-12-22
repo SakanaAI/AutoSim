@@ -7,7 +7,7 @@ import { timeOutAgent, trackAgent } from "./agentProcess.js";
 import { verboseLog } from "../util/verbose.js";
 import { DEFAULT_OBSERVE_PROXY, OBSERVE_PROXY_DIR, OBSERVE_PROXY_ENV, startObserveProxy } from "../observation/proxy.js";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, chmodSync, readdirSync, accessSync, constants, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, chmodSync, readdirSync, accessSync, constants, realpathSync, renameSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
@@ -28,6 +28,7 @@ import { BUDGET_VARIABLE, CALL_TIMEOUT_MARGIN_S, callTimeoutMs, wrapperStopReaso
 import { AgentFailureError, agentFailureOf } from "../agents/failure.js";
 import { shimScript, TOOL_CALLS_LOG } from "./shimGuard.js";
 import { renderCandidatePanel } from "../viz/errorPanel.js";
+import { renderAnimation } from "../viz/animate.js";
 import { collectImageFeedback } from "./imageFeedback.js";
 import { createAgentKbView, mergeAgentKbNotes, type AgentKbView } from "./agentKbView.js";
 import { parseAgentToolLog, parseRolloutTokens } from "../loop/agentToolLog.js";
@@ -106,6 +107,14 @@ interface AgentOptions {
   bundleDir?: string;
   /** Stages and returns the read-only training-data workspace for a dataset. */
   loadTrainWorkspace?: (datasetId: string) => Promise<TrainWorkspace | null>;
+  /** Video analysis mode (`none` | `video`). */
+  analysisMedia?: "none" | "video";
+  /** Frame rate used for observation and rollout comparison videos. */
+  analysisMediaFps?: number;
+  /** Metric detail surfaced to the agent (`full` | `minimal`). */
+  metricsFeedback?: "full" | "minimal";
+  /** Trusted control-plane provider for train-only dataset observation videos. */
+  loadObservationVideo?: (datasetId: string, outPath: string, fps: number) => Promise<string | null>;
 }
 
 // Agent working-log filenames the wrappers write into the workdir (codex/claude). The
@@ -711,14 +720,19 @@ export function harvestProviderRound(workdir: string, expectedAttemptId: string 
  *  written) the run log gets a line naming the call kind and the cause, and the cause is returned
  *  for the attempt record (`ExecutionProvenance.kbCopyFailure`); the KB stays hidden and the call's
  *  `autosim` reads fail, so nothing is exposed. */
-export function makeAgentKbView(kbPath: string, binDir: string, call: string):
+export function makeAgentKbView(
+  kbPath: string,
+  binDir: string,
+  call: string,
+  opts: { minimalMetrics?: boolean } = {},
+):
   { view: AgentKbView; failure: null } | { view: null; failure: string } {
   let failure: string;
   if (!existsSync(kbPath)) {
     failure = `no KB file at ${kbPath}`;
   } else {
     try {
-      const view = createAgentKbView(kbPath, join(binDir, "kb"));
+      const view = createAgentKbView(kbPath, join(binDir, "kb"), { minimalMetrics: opts.minimalMetrics });
       if (view.filtered > 0) {
         process.stderr.write(`[kb-view] ${call}: the KB holds held-out values; the call's copy omits them ` +
           `(${view.filtered} simulation row(s) filtered)\n`);
@@ -894,12 +908,45 @@ export function spawnProvenancedCommand(opts: {
   });
 }
 
+/** Strip fluid-dynamics, spectral, temporal-variation, and correlation diagnostics from an
+ *  automatic observation profile when `--metrics-feedback minimal` is active. Basic shape,
+ *  field names/ranges/scales, dt, and scalar counts remain so the program contract is clear. */
+export function sanitizeObservationProfileForMinimal(profile: ObservationResponse): ObservationResponse {
+  const m = (profile.measurements ?? {}) as Record<string, unknown>;
+  const rawFields = Array.isArray(m.fields) ? m.fields : [];
+  const fields = rawFields.map((entry) => {
+    if (!entry || typeof entry !== "object") return entry;
+    const f = entry as Record<string, unknown>;
+    return {
+      ...(f.index !== undefined ? { index: f.index } : {}),
+      ...(f.name !== undefined ? { name: f.name } : {}),
+      ...(f.role !== undefined ? { role: f.role } : {}),
+      ...(f.range !== undefined ? { range: f.range } : {}),
+      ...(f.scale !== undefined ? { scale: f.scale } : {}),
+    };
+  });
+  const kept: Record<string, unknown> = {};
+  for (const key of ["dimensions", "dt", "scalars", "visual"]) {
+    if (m[key] !== undefined) kept[key] = m[key];
+  }
+  kept.fields = fields;
+  const dims = (m.dimensions ?? {}) as { spatialShape?: unknown; fieldCount?: unknown };
+  const shapeText = Array.isArray(dims.spatialShape) ? `[${dims.spatialShape.join(", ")}]` : "unknown shape";
+  const countText = typeof dims.fieldCount === "number" ? `${dims.fieldCount} fields` : `${fields.length} fields`;
+  return {
+    ...profile,
+    summary: `Minimal profile: ${countText} on grid ${shapeText} (specialized diagnostics withheld).`,
+    measurements: kept,
+  };
+}
+
 export class AgentAnalysis implements AnalysisMethod {
   readonly name = "agent";
   /** The call the observation proxy serves (set per run, read by `spawnAgent`). */
   private observeProxyTarget: { datasetId: string; kbPath: string } | undefined;
   private readonly observationProfiles = new Map<string, Promise<ObservationResponse>>();
   private readonly observationVisuals = new Map<string, Buffer>();
+  private readonly observationVideos = new Map<string, { name: string; bytes: Buffer }>();
   constructor(private readonly opts: AgentOptions = {}) {}
 
   get workbench(): boolean {
@@ -938,7 +985,12 @@ export class AgentAnalysis implements AnalysisMethod {
     let observationArtifact: ObservationArtifact | undefined;
     let candidateResidualImage: string | undefined;
     let residualArtifact: ResidualArtifact | undefined;
+    let observationVideo: string | undefined;
+    let candidateRolloutVideo: string | undefined;
     const exposedObservations: Observation[] = [];
+    const minimalMetrics = this.opts.metricsFeedback === "minimal";
+    const videoMedia = this.opts.analysisMedia === "video";
+    const videoFps = this.opts.analysisMediaFps ?? 4;
     if (observationTools) {
       if (!this.opts.loadObservationProfile) {
         rmSync(workdir, { recursive: true, force: true });
@@ -1016,33 +1068,42 @@ export class AgentAnalysis implements AnalysisMethod {
         const rendered = await this.renderCandidateResidual(ctx, workdir);
         candidateResidualImage = rendered?.image;
         residualArtifact = rendered?.artifact;
+        if (videoMedia) {
+          candidateRolloutVideo = await this.renderCandidateRolloutVideo(ctx, workdir, videoFps, minimalMetrics);
+        }
+      }
+      if (videoMedia && this.opts.loadObservationVideo) {
+        observationVideo = await this.stageObservationVideo(realDatasetId, workdir, videoFps);
       }
       }
     }
 
     if (observationProfile && (observationArtifact || ctx.predict)) {
+      const storedProfile = minimalMetrics
+        ? sanitizeObservationProfileForMinimal(observationProfile)
+        : observationProfile;
       const id = `${ctx.datasetId}-o-${digest(
-        `${observationProfile.toolName}\0${observationProfile.toolVersion}\0${
-          observationArtifact?.sha256 ?? digest(JSON.stringify(observationProfile.measurements))}`,
+        `${storedProfile.toolName}\0${storedProfile.toolVersion}\0${
+          observationArtifact?.sha256 ?? digest(JSON.stringify(storedProfile.measurements))}`,
       ).slice(0, 16)}`;
       exposedObservations.push({
         id,
         datasetId: realDatasetId,
         simulationId: null,
-        toolName: observationProfile.toolName,
-        toolVersion: observationProfile.toolVersion,
+        toolName: storedProfile.toolName,
+        toolVersion: storedProfile.toolVersion,
         scope: "train",
         parameters: {},
-        measurements: observationProfile.measurements,
-        summary: observationProfile.summary,
-        applicability: observationProfile.applicability,
+        measurements: storedProfile.measurements,
+        summary: storedProfile.summary,
+        applicability: storedProfile.applicability,
         artifactRefs: observationArtifact ? [{
           path: `attempts/${attemptId}/observations/${observationArtifact.name}`,
           sha256: observationArtifact.sha256,
           mediaType: observationArtifact.mediaType,
           bytes: observationArtifact.bytes,
         }] : [],
-        provenance: { ...observationProfile.provenance, attemptId },
+        provenance: { ...storedProfile.provenance, attemptId },
         status: "complete",
         createdAt: new Date().toISOString(),
       });
@@ -1089,17 +1150,24 @@ export class AgentAnalysis implements AnalysisMethod {
       && basename(ctx.candidateResidualTarget.rolloutPath).startsWith("train-")
       ? "train" as const
       : "val" as const;
+    const promptObservationProfile = observationProfile && minimalMetrics
+      ? sanitizeObservationProfileForMinimal(observationProfile)
+      : observationProfile;
     const builtPrompt = buildAgentPromptDetailed(ctx, {
       kbTools: Boolean(this.opts.kbPath),
       observationTools: observationTools,
       // Inside the agent sandbox the data roots are hidden, so the agent's own observe calls cannot
       // read the dataset; the prompt then lists no observe command (the framework profile stays).
       ...(observationTools && !observeProxy && !agentObserveReadsData(this.opts.sandbox) ? { agentObserve: false } : {}),
-      observationProfile,
+      observationProfile: promptObservationProfile,
       observationImage,
       candidateResidualImage,
       candidateResidualSplit,
       trainWorkspace,
+      observationVideo,
+      candidateRolloutVideo,
+      minimalMetrics,
+      includeParentNotes: videoMedia,
       automaticObservationIds: exposedObservations.map((observation) => observation.id),
       scoredFieldNames: scoredFieldNames(ctx.visionFieldNames ?? [], this.opts.nScoredFieldsFor?.(ctx.datasetId)),
       availableLibs: this.opts.availableLibs,
@@ -1131,7 +1199,7 @@ export class AgentAnalysis implements AnalysisMethod {
     let kbCopyFailure: string | null = null;
     if (this.opts.kbPath) {
       binDir = mkdtempSync(join(agentScratchDir(), "autosim-bin-"));
-      const copy = makeAgentKbView(this.opts.kbPath, binDir, "generation");
+      const copy = makeAgentKbView(this.opts.kbPath, binDir, "generation", { minimalMetrics });
       kbView = copy.view ?? undefined;
       kbCopyFailure = copy.failure;
       const shim = join(binDir, "autosim");
@@ -1429,7 +1497,7 @@ export class AgentAnalysis implements AnalysisMethod {
     // lists currently coincide. `instructed` is recorded separately anyway, because
     // "staged and never named in the prompt" and "named and ignored" are different findings, and a
     // future artifact staged without an instruction must not pool silently into the second.
-    const stagedImages = [observationImage, candidateResidualImage]
+    const stagedImages = [observationImage, candidateResidualImage, observationVideo, candidateRolloutVideo]
       .filter((name): name is string => typeof name === "string" && name.length > 0);
     const imageFeedback = stagedImages.length
       ? collectImageFeedback(workdir, stagedImages, stagedImages, redact, RETAINED_TEXT_CAP)
@@ -1585,6 +1653,61 @@ export class AgentAnalysis implements AnalysisMethod {
     } catch (e) {
       rmSync(outPath, { force: true });
       console.error(`[observe] candidate residual render failed (degrading to text): ${(e as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /** Stage train-only dataset observation video (cached across iterations). Best-effort. */
+  private async stageObservationVideo(datasetId: string, workdir: string, fps: number): Promise<string | undefined> {
+    try {
+      const cached = this.observationVideos.get(datasetId);
+      if (cached) {
+        writeFileSync(join(workdir, cached.name), cached.bytes);
+        return cached.name;
+      }
+      const target = join(workdir, "dataset_observation.mp4");
+      const produced = await this.opts.loadObservationVideo!(datasetId, target, fps);
+      if (!produced || !existsSync(produced)) return undefined;
+      const name = basename(produced);
+      this.observationVideos.set(datasetId, { name, bytes: readFileSync(produced) });
+      return name;
+    } catch (e) {
+      console.error(`[observe] dataset video render failed (continuing without video): ${(e as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /** Replay the last admitted candidate's scored rollout as a comparison video. Best-effort. */
+  private async renderCandidateRolloutVideo(
+    ctx: AnalysisContext,
+    workdir: string,
+    fps: number,
+    hideRmseCurve: boolean,
+  ): Promise<string | undefined> {
+    const target = ctx.candidateResidualTarget;
+    if (!target || !existsSync(target.rolloutPath)) return undefined;
+    const requested = join(workdir, "candidate_rollout.mp4");
+    try {
+      const res = await renderAnimation({
+        datasetId: ctx.datasetId,
+        runCode: "",
+        simulationId: target.id,
+        replayArtifact: target.rolloutPath,
+        outPath: requested,
+        fps,
+        maxSamples: 1,
+        fieldNames: ctx.visionFieldNames,
+        hideRmseCurve,
+      });
+      const first = res.paths?.[0] ?? res.path;
+      if (!res.ok || !first || !existsSync(first)) return undefined;
+      const ext = first.endsWith(".gif") ? ".gif" : ".mp4";
+      const finalName = `candidate_rollout${ext}`;
+      const finalPath = join(workdir, finalName);
+      if (first !== finalPath) renameSync(first, finalPath);
+      return finalName;
+    } catch (e) {
+      console.error(`[observe] candidate rollout video failed (continuing without video): ${(e as Error).message}`);
       return undefined;
     }
   }
