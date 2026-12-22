@@ -22,7 +22,7 @@ Running `autosim run --kb <dir>/kb.sqlite` creates a run bundle in `<dir>`. Alwa
 
 | Path | Purpose |
 |---|---|
-| `run.json` | Immutable run contract: parsed spec, package commit/dirty status (`git`), bundle repo state (`bundleGit`), seed and dataset access hashes, application provenance, library probes, agent resolution, and isolation details. For viewers: `defaultMetrics` (the metric shown first per dataset, [applications.md](applications.md#default-metric-for-viewers)) and, in a continuation, `continuation` (where the current definition starts and what changed, [run-options.md](run-options.md#continuing-a-run)) |
+| `run.json` | Immutable run contract: parsed spec (including `analysisMedia`, `analysisMediaFps`, `analysisMediaCases`, and `metricsFeedback`), package commit/dirty status (`git`), bundle repo state (`bundleGit`), seed and dataset access hashes, application provenance, library probes, agent resolution, and isolation details. For viewers: `defaultMetrics` (the metric shown first per dataset, [applications.md](applications.md#default-metric-for-viewers)) and, in a continuation, `continuation` (where the current definition starts and what changed, [run-options.md](run-options.md#continuing-a-run)) |
 | `attempts/<uuid>/` | Authoritative per-attempt record (both admitted and rejected attempts; details below) |
 | `trace.jsonl` | One JSON line per attempt, rebuilt from committed `attempts/<uuid>/event.json` files (includes `reportedVersion` and `context.computed`/`surfaced`) |
 | `call_usage.jsonl` | One JSON line per agent call: kind (`generation`, `selection`, `summary`, `content`), agent, provider model, effort, input/cached/output tokens, turns, tool calls, timing, and any `limitRefusal` |
@@ -43,7 +43,7 @@ Each generation attempt receives a UUID before the agent starts, independent of 
 - `prompt.md`, `prompt_selection.md`, `prompt_summary.md`: exact prompt bytes sent to each call.
 - `candidate.py` (or `candidate.jl`): candidate source (empty if no runnable program was produced).
 - `reply_selection.md`, `reply_summary.md`: raw replies from the selection and write-up calls.
-- `observations/dataset_observation.png`, `observations/candidate_residual.png`: workbench images shown to the modification call.
+- `observations/dataset_observation.png`, `observations/candidate_residual.png`: workbench images shown to the modification call (plus `dataset_observation.mp4`, `candidate_rollout.mp4`, and write-up `media/` clips when opt-in `--analysis-media video` is set).
 - `event.json`: committed trace event (including full `eval.fitParameters` and `eval.fitReturn`).
 - `transcript.log` (when adapter wrote stdout), `provider/retry-NNN.{log,rollout.jsonl}` (last framework round), and `provider_generation/round-<R>.retry-<NNN>.{log,rollout.jsonl}` (every round, including preflight repair).
 - Selection and write-up logs: `agent_log_<call>.log`, `agent_rollout_<call>.jsonl`, `provider_<call>/round-<R>.retry-<NNN>.{log,rollout.jsonl}`, and (on failure) `agent_call_<call>.json`.

@@ -215,6 +215,10 @@ export class RunBundle {
   private readonly startMs = Date.now();
   private focusId: string | undefined; // the run's LAST dataset, for the authoritative headline number
   private iterationBudget = 0; // the spec's per-dataset iteration budget
+  private analysisMedia: "none" | "video" = "none";
+  private analysisMediaFps = 4;
+  private analysisMediaCases = 2;
+  private metricsFeedback: "full" | "minimal" = "full";
   // Every solved-stop firing, in order, with the criterion that ACTUALLY decided it. Published in
   // metrics.json: a dataset that stopped early must say on what bar and under which rule, and a
   // `pooled-fallback` entry is the visible admission that the record carried no per-channel readouts.
@@ -454,6 +458,10 @@ export class RunBundle {
     // finishes on.
     this.focusId = spec.datasets.at(-1)?.id;
     this.iterationBudget = spec.iterations;
+    this.analysisMedia = spec.analysisMedia ?? "none";
+    this.analysisMediaFps = spec.analysisMediaFps ?? 4;
+    this.analysisMediaCases = spec.analysisMediaCases ?? 2;
+    this.metricsFeedback = spec.metricsFeedback ?? "full";
   }
 
   appendTrace(ev: TraceEvent): void {
@@ -896,6 +904,12 @@ export class RunBundle {
       lines.push("## Run", "");
       lines.push(`- iterations: ${result.iterations.length} (admitted ${result.admitted}, rejected ${result.rejected})`);
       lines.push(`- executing rate: ${ranCount}/${n} (${(executingRate * 100).toFixed(0)}% produced comparable output)`);
+      if (this.analysisMedia === "video") {
+        lines.push(`- analysis-media: video (${this.analysisMediaFps} fps, ${this.analysisMediaCases} cases)`);
+      }
+      if (this.metricsFeedback === "minimal") {
+        lines.push(`- metrics-feedback: minimal`);
+      }
       // Tokens per call kind, over every call of the run (`call_usage.jsonl`).
       for (const [kind, t] of Object.entries(usageByCall?.tokensByCall ?? {})) {
         if (t.callsWithTokens === 0) continue;

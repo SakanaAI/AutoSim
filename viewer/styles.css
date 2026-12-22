@@ -72,6 +72,9 @@ b, strong { font-weight: 500; }
 .workspace { display: flex; gap: 22px; margin: 12px 28px 0; align-items: stretch; }
 .left { flex: 0 0 var(--left-w); min-width: 260px; display: flex; flex-direction: column; border: 1px solid var(--rule-light); border-radius: 4px; position: sticky; top: 8px; height: max(560px, calc(100vh - 300px)); max-height: 860px; }
 .left-head { display: flex; justify-content: space-between; align-items: center; padding: 0 8px 0 12px; }
+.left-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; font-size: 0.75rem; color: var(--ink-muted); padding: 4px 12px 2px; border-top: 1px solid var(--rule-light); }
+.meta-badge { display: inline-flex; align-items: center; padding: 0 6px; border: 1px solid var(--rule); border-radius: 3px; font-size: 0.6875rem; color: var(--ink-muted); background: var(--surface); }
+.meta-badge.on { border-color: var(--accent); color: var(--accent); background: #eef3f9; font-weight: 400; }
 .left-hint { font-size: 0.75rem; color: var(--ink-muted); padding: 2px 12px 0; }
 .left-toolbar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 10px; }
 .tb-group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }

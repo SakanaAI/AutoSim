@@ -1,6 +1,6 @@
 // Full-width sections below the workspace: Run summary, Global parameters, Dataset & split.
 
-import { $, esc, fmt, markdown, rdbu, scaleFn, duration, inlineCode } from "./util.js";
+import { $, esc, fmt, markdown, rdbu, scaleFn, duration, inlineCode, videoModeLabel } from "./util.js";
 import { state, on, versions, version, metricMeta, selected, colorFor, qualityScale } from "./state.js";
 
 let paramView = "pcp";
@@ -10,10 +10,14 @@ let paramView = "pcp";
 export function renderDiscoveries() {
   const el = $("#discoveries");
   const run = state.run;
-  if (!versions().length) { el.innerHTML = `<p class="muted">No run summary yet: no version was evaluated.</p>`; return; }
+  const info = run?.info || {};
+  const metaBits = [`Video mode: ${videoModeLabel(info)}`];
+  if (info.metricsFeedback === "minimal") metaBits.push("metrics feedback: minimal");
+  const metaLine = `<p class="muted" style="font-size:.8125rem;margin-bottom:8px">${esc(metaBits.join(" · "))}</p>`;
+  if (!versions().length) { el.innerHTML = `${metaLine}<p class="muted">No run summary yet: no version was evaluated.</p>`; return; }
   const text = (run.discoveries || "").replace(/^\s*#{1,6}\s*What the run found\s*\n+/i, "");
   const rej = run.rejected.length ? `<h4>Rejected attempts</h4><table class="kv"><tr><th>Iteration</th><th>Parent</th><th>Reason</th></tr>${run.rejected.map((r) => `<tr><td>${r.iteration + 1}</td><td>${esc(version(r.parent)?.short || "—")}</td><td class="muted" title="${esc(r.detail)}">${esc(r.reason)}</td></tr>`).join("")}</table>` : "";
-  el.innerHTML = `<div class="prose disc">${markdown(text) || '<p class="muted">The run wrote no summary.</p>'}${rej}</div>`;
+  el.innerHTML = `${metaLine}<div class="prose disc">${markdown(text) || '<p class="muted">The run wrote no summary.</p>'}${rej}</div>`;
 }
 
 // ----------------------------------------------------------------------------------- parameters
@@ -140,7 +144,13 @@ export function renderDataset() {
   const info = run.info || {};
   // Read-only goal of the run; each part takes notes in annotation mode.
   const goal = g.question ? `<div class="goal" data-annot="goal:question"><h4>Question</h4><p>${esc(g.question)}</p></div>${g.hypothesis ? `<div class="goal" data-annot="goal:hypothesis"><h4>Hypothesis</h4><p>${esc(g.hypothesis)}</p></div>` : ""}${g.criteria?.length ? `<div class="goal" data-annot="goal:criteria"><h4>Criteria</h4><ul>${g.criteria.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}` : "";
-  const runText = [info.agent ? `agent ${info.agent}` : "", info.iterations != null ? `${info.iterations} iteration${info.iterations === 1 ? "" : "s"}` : "", info.durationS ? duration(info.durationS) : ""].filter(Boolean).join(" · ");
+  const runText = [
+    info.agent ? `agent ${info.agent}` : "",
+    info.iterations != null ? `${info.iterations} iteration${info.iterations === 1 ? "" : "s"}` : "",
+    info.durationS ? duration(info.durationS) : "",
+    `video mode: ${videoModeLabel(info)}`,
+    info.metricsFeedback === "minimal" ? "metrics: minimal" : "",
+  ].filter(Boolean).join(" · ");
   el.innerHTML = `<div class="prose" style="max-width:1000px">
       <table class="kv" style="margin-bottom:8px">
         <tr data-annot="dataset:task"><th>Task</th><td>${inlineCode(run.description)}</td></tr>

@@ -1371,6 +1371,7 @@ def build_dataset(run_dir: Path, key: str, out_dir: Path, ctx: dict, dataset: di
     spec_run = run_json.get("spec") if isinstance(run_json.get("spec"), dict) else {}
     agent = str(spec_run.get("agent") or ",".join(spec_run.get("agents") or []))
     duration = finite(metrics_json.get("durationMs"))
+    analysis_media = "video" if spec_run.get("analysisMedia") == "video" else "none"
     info = {
         "runId": run_json.get("runId"),
         "startedAt": run_json.get("startedAt"),
@@ -1384,7 +1385,17 @@ def build_dataset(run_dir: Path, key: str, out_dir: Path, ctx: dict, dataset: di
         "lines": summary_run_lines(read_text(run_dir / "summary.md")),
         "source": run_dir.name,
         "git": (run_json.get("git") or {}).get("sha") if isinstance(run_json.get("git"), dict) else None,
+        "analysisMedia": analysis_media,
     }
+    if analysis_media == "video":
+        media_fps = finite(spec_run.get("analysisMediaFps"))
+        if media_fps is not None:
+            info["analysisMediaFps"] = int(media_fps) if float(media_fps).is_integer() else media_fps
+        media_cases = spec_run.get("analysisMediaCases")
+        if isinstance(media_cases, int) and not isinstance(media_cases, bool) and media_cases > 0:
+            info["analysisMediaCases"] = media_cases
+    if spec_run.get("metricsFeedback") == "minimal":
+        info["metricsFeedback"] = "minimal"
     continuation = run_json.get("continuation") if isinstance(run_json.get("continuation"), dict) else None
 
     bundle = {

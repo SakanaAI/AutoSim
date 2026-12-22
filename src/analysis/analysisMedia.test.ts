@@ -11,6 +11,7 @@ import {
   stageAnalysisMedia,
 } from "./analysisMedia.js";
 import { collectImageFeedback } from "./imageFeedback.js";
+import { buildRunSpec } from "../cli/commands/run.js";
 import { buildAgentPromptDetailed } from "./prompt.js";
 import { buildSummaryPrompt } from "./summaryPrompt.js";
 
@@ -155,5 +156,27 @@ describe("analysisMedia", () => {
     expect(fb.instructed).toEqual(staged);
     expect(fb.logAvailable).toBe(true);
     expect(fb.readLikeMentions["media/candidate_comparison.mp4"]).toBeGreaterThanOrEqual(1);
+  });
+
+  it("defaults buildRunSpec to video mode off and enables it only when requested", () => {
+    const def = buildRunSpec({ datasets: "rotation", agent: "codex", iterations: 1 });
+    expect(def.analysisMedia).toBe("none");
+    expect(def.analysisMediaFps).toBe(4);
+    expect(def.analysisMediaCases).toBe(2);
+    expect(def.metricsFeedback).toBe("full");
+
+    const vid = buildRunSpec({
+      datasets: "rotation",
+      agent: "codex",
+      iterations: 1,
+      analysisMedia: "video",
+      analysisMediaFps: 8,
+      analysisMediaCases: 1,
+      metricsFeedback: "minimal",
+    });
+    expect(vid.analysisMedia).toBe("video");
+    expect(vid.analysisMediaFps).toBe(8);
+    expect(vid.analysisMediaCases).toBe(1);
+    expect(vid.metricsFeedback).toBe("minimal");
   });
 });

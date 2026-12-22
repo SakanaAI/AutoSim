@@ -54,6 +54,15 @@ export function thousands(n) {
   return Number.isFinite(n) ? n.toLocaleString("en-US") : "—";
 }
 
+/** Concise label describing whether `--analysis-media video` was used for the run. */
+export function videoModeLabel(info) {
+  if (info?.analysisMedia !== "video") return "off";
+  const parts = [];
+  if (Number.isFinite(info.analysisMediaFps)) parts.push(`${info.analysisMediaFps} fps`);
+  if (Number.isFinite(info.analysisMediaCases)) parts.push(`${info.analysisMediaCases} case${info.analysisMediaCases === 1 ? "" : "s"}`);
+  return parts.length ? `on (${parts.join(", ")})` : "on";
+}
+
 // ------------------------------------------------------------------------------------------ math
 
 // Display math that wraps inside its column. The source is split at top-level separators

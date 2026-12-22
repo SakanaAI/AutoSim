@@ -22,11 +22,11 @@ file, or a directory that holds run directories.
 | Area | Content |
 |---|---|
 | Header | The run picker (with several runs), **?** (the walkthrough), **Annotate**, and the status control. Under it the problem title and a plain summary of what the search looks for and what it found so far. |
-| Left panel, **Model versions** | **Tree**: the program versions with their parents, coloured by the selected metric, with a star on the reported version and rejected attempts as hollow crosses. **Graph**: the selected metric against iteration. Click a version to inspect it; Shift+click or **+ Compare** adds it to the comparison. |
+| Left panel, **Model versions** | **Tree**: the program versions with their parents, coloured by the selected metric, with a star on the reported version and rejected attempts as hollow crosses. **Graph**: the selected metric against iteration. Above the hint strip, the compact run bar shows the agent and whether opt-in `--analysis-media video` (`Video mode: on (...)` or `off`) and `minimal metrics` were used. Click a version to inspect it; Shift+click or **+ Compare** adds it to the comparison. |
 | **Results** tab | The data, predictions and errors for the selected versions (`rollout`: 2D fields, 1D profiles, series, or clips; `predict`: `predict1d` parity/residual/input-to-output scatter plots, or `predict2d` input/observed/predicted/error grids; the error of a 2D field is coloured on one scale for the rows shown, given by the colour bar, and each row states the range of its own error), the views written by the application's view functions ([Views](views.md)), the metric over the forecast (when per-step), and the metrics of the validation, training and held-out test splits. |
 | **Explanation** tab | What the version models and how it changed from its parent, one card per equation term, the model parameters and a symbol glossary, from the run's analysis content ([Analysis content](analysis-content.md)). |
 | **Code** tab | The math-to-code blocks (each term with its equation and its code lines), a side-by-side diff against another version (by default the parent), and the full program. **Copy path** copies the path of the program file. |
-| Bottom | The run summary, the global parameters across versions, and the dataset and its split with the problem description given to the agent. |
+| Bottom | The run summary (including whether video mode was on or off), the global parameters across versions, and the dataset and its split with the problem description given to the agent. |
 
 The URL keeps the run, the selected and compared versions, the tab and the metric, so a reload or
 a bookmark opens the same view.
@@ -37,7 +37,7 @@ The status control in the header reads the run's `status.json` ([Run progress an
 `status.json`](run-status.md)): running (with the iteration and the step), waiting for the next
 step (a run in steps), complete, usage limit, error, or stopped. Click it for the run status
 drawer: the iteration stepper (selection, modification, evaluation, write-up), the time spent in
-agent calls and in evaluation, the tokens, the latest output lines, the run information, the
+agent calls and in evaluation, the tokens, the latest output lines, the run information (including agent, video mode, and metrics feedback mode), the
 run's `summary.md` and the rejected attempts. When the run stopped on an error, the drawer shows
 the message, the fix, and the step in which it failed. A status that claims the run is running but
 has not changed for several refresh intervals is marked: the process may have ended without

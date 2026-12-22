@@ -145,7 +145,7 @@ datasets and the dead ends, and writes one candidate; after evaluation and the g
 call describes the attempt. The loop then stores the simulation, its calibration, analysis and
 lineage; every admitted simulation stays active.
 `autosim run --kb <dir>/kb.sqlite` writes the run bundle beside the KB (`src/loop/bundle.ts`):
-`run.json`, `attempts/`, `trace.jsonl`, `metrics.json` and `summary.md`. The prompts are listed in
+`run.json`, `attempts/`, `trace.jsonl`, `metrics.json` and `summary.md`. Opt-in video mode (`--analysis-media video`, off by default due to higher token usage, optionally paired with `--metrics-feedback minimal`) stages observation/rollout MP4s for video-capable agents and is recorded in `run.json`, `summary.md`, and the viewer. The prompts are listed in
 `docs/prompts.md`; the run in steps (`autosim init`, `autosim iter`) in `docs/steps.md`.
 
 ## Applications

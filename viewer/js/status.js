@@ -2,7 +2,7 @@
 // (autosim-run-status/1): state, iteration, step, agent and evaluation time, tokens, the error with
 // its fix, the latest output lines, and the run information.
 
-import { $, esc, duration, thousands } from "./util.js";
+import { $, esc, duration, thousands, videoModeLabel } from "./util.js";
 import { state, on, version, bestId } from "./state.js";
 
 // The four steps of an iteration, in order, for the stepper. The other steps of a run (preparing,
@@ -155,6 +155,8 @@ function runInfoTable(live = false) {
     ["Started", i.startedAt ? new Date(i.startedAt).toLocaleString() : ""],
     ["Source", i.source],
     ["Program language", i.language],
+    ["Video mode", videoModeLabel(i)],
+    ...(i.metricsFeedback === "minimal" ? [["Metrics feedback", "minimal (RMSE only)"]] : []),
     ...(live ? [] : [
       ["Iterations", `${i.iterations ?? "—"} (${i.admitted ?? "—"} admitted, ${i.rejected ?? 0} rejected)`],
       ["Duration", duration(i.durationS)],

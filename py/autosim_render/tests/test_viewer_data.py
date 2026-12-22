@@ -256,6 +256,7 @@ def test_texts_title_and_run_facts(exported):
         "runId": "r-1", "startedAt": "2026-01-01T00:00:00Z", "agent": "walker.cjs", "language": "python",
         "durationS": 90.0, "tokens": {"input": 105, "output": 21}, "iterations": 3, "admitted": 2, "rejected": 1,
         "lines": ["agent: walker", "iterations: 3"], "source": "ants-run", "git": "abc123",
+        "analysisMedia": "none",
     }
     # No seed description and no prompt: the dataset id is the title.
     assert exported.wave["title"] == "wave2d" and exported.wave["datasetDescription"] == ""
@@ -498,3 +499,35 @@ def test_build_predict1d_profile_and_predict2d(tmp_path):
     assert r2["samples"][0]["outputs"][0]["truth"].startswith("data:image/png;base64,")
     ver_json = json.loads((out2d / "rollout" / "d-v1.json").read_text())
     assert len(ver_json["samples"]) == 2 and ver_json["samples"][0]["rmse"][0] == pytest.approx(0.05, abs=1e-4)
+
+
+def test_video_mode_fields_exported_in_run_info(tmp_path):
+    run = make_run(tmp_path / "runs")
+    meta = json.loads((run / "run.json").read_text())
+    meta["spec"].update({
+        "analysisMedia": "video",
+        "analysisMediaFps": 8,
+        "analysisMediaCases": 2,
+        "metricsFeedback": "minimal",
+    })
+    (run / "run.json").write_text(json.dumps(meta))
+    resp = vd.export({"runs": [str(run)], "out": str(tmp_path / "viewer")})
+    assert resp["ok"]
+    ants = json.loads((tmp_path / "viewer" / "ants-run-ants_path" / "run.json").read_text())
+    assert ants["info"]["analysisMedia"] == "video"
+    assert ants["info"]["analysisMediaFps"] == 8
+    assert ants["info"]["analysisMediaCases"] == 2
+    assert ants["info"]["metricsFeedback"] == "minimal"
+
+    meta["spec"].pop("analysisMedia")
+    meta["spec"].pop("analysisMediaFps")
+    meta["spec"].pop("analysisMediaCases")
+    meta["spec"].pop("metricsFeedback")
+    (run / "run.json").write_text(json.dumps(meta))
+    resp2 = vd.export({"runs": [str(run)], "out": str(tmp_path / "viewer2")})
+    assert resp2["ok"]
+    ants2 = json.loads((tmp_path / "viewer2" / "ants-run-ants_path" / "run.json").read_text())
+    assert ants2["info"]["analysisMedia"] == "none"
+    assert "analysisMediaFps" not in ants2["info"]
+    assert "analysisMediaCases" not in ants2["info"]
+    assert "metricsFeedback" not in ants2["info"]

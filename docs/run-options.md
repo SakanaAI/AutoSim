@@ -15,6 +15,10 @@ Complete reference for `autosim run` flags, fixed release behaviors, automatic s
 | `--solved-rmse <value>` | `1e-4` | Early stop per dataset once every scored channel of its reported version has validation RMSE <= `<value>` (absolute, in data units; `0` disables early stop) |
 | `--previous-kb <path>` | none | Continue a finished run by copying its `kb.sqlite` (or run directory) as the starting KB for a new `--kb`, under the current application files ([continuing a run](#continuing-a-run)) |
 | `--seed <path>` | generated from `--app` | Pre-built seed JSON defining datasets (`src/protocol/seed.ts`), for integrations without `--app` |
+| `--analysis-media <mode>` | `none` (off) | Opt-in rollout videos for agent analysis (`none` \| `video`). Off by default; `video` requires a video-capable model and increases token usage per iteration ([video analysis mode](#video-analysis-mode-opt-in)) |
+| `--analysis-media-fps <n>` | `4` | Frame rate (fps) for analysis video renders when `--analysis-media video` is set |
+| `--analysis-media-cases <n>` | `2` | Maximum validation initial conditions rendered into each comparison video when `--analysis-media video` is set |
+| `--metrics-feedback <mode>` | `full` | Validation diagnostics surfaced to the agent: `full` (all validation metrics) or `minimal` (`valRmse` and `trainRmse` only, commonly paired with `--analysis-media video`; full metrics stay in `kb.sqlite` and `trace.jsonl`) |
 | `--no-analysis-content` | off (content on by default) | Skip generating `analysis-content/` (math-to-code mappings, parameter tracking, run summary and plain-language summary) during the run to save tokens ([analysis-content.md](analysis-content.md)) |
 | `--quiet` | off | Suppress the progress lines and the heartbeat on stderr; failure causes are still printed ([run progress](run-status.md)) |
 | `--verbose` | off | Print diagnostic lines on stderr, including provider command lines (`[provider-argv]`) and held-out horizon notes (`[terminal]`) |
@@ -38,6 +42,14 @@ These defaults have no CLI toggle in the public release (details in [design](des
 - Declared static fields are passed to `rollout()`, and scored channels follow `ProblemSpec.n_scored_fields` (default: all channels).
 - Every scored rollout of admitted candidates is retained for replay.
 - Extra credential variable names belong in `agent.yaml` under `secret_env` ([coding agents](coding-agents.md)).
+
+## Video analysis mode (opt-in)
+
+`--analysis-media` defaults to `none` (off) so standard runs stay text-and-image only and avoid extra video-inspection tokens. Pass `--analysis-media video` only when using a model that supports video inspection tools (for example Codex video models) and when visual inspection of 2D/spatiotemporal rollouts is worth the higher token cost per iteration:
+
+- **What changes when enabled:** AutoSim renders `dataset_observation.mp4` and `candidate_rollout.mp4` (on modification calls) and side-by-side `Data` / `Simulation` / `|error|` clips in `media/` (on write-up calls), up to `--analysis-media-cases` (default `2`) validation trajectories at `--analysis-media-fps` (default `4`). Requires `ffmpeg` (included via `autosim setup --extras media`, checked with `autosim doctor`).
+- **Token cost:** Video inspection triggers additional tool turns and visual token ingestion on top of standard prompts. Keep `--iterations` short (for example 3 to 10 iterations) when enabling `--analysis-media video`, and combine with `--metrics-feedback minimal` if you want the agent to rely on RMSE and video comparisons alone instead of domain-specific dynamics/spectral diagnostics.
+- **Provenance:** `run.json` (`spec.analysisMedia`), `summary.md` (`## Run`), and the `autosim viz` interface (left panel, Run summary, and Status drawer) record whether video mode was active.
 
 ## Continuing a run
 

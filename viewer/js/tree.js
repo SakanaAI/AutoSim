@@ -1,6 +1,6 @@
 // Left panel: the version tree (default) and the metric-over-iterations graph, with the hover strip.
 
-import { $, esc, fmt, rdbu, inkOn, firstSentence, niceTicks, scaleFn } from "./util.js";
+import { $, esc, fmt, rdbu, inkOn, firstSentence, niceTicks, scaleFn, videoModeLabel } from "./util.js";
 import { state, on, emit, versions, version, metricMeta, selected, colorFor, setPrimary, toggleCompare, qualityScale, bestId } from "./state.js";
 import { runStatus, errorKind } from "./status.js";
 
@@ -351,6 +351,21 @@ function bindGraph() {
   $("#graph-log").addEventListener("change", (e) => { e.target.dataset.touched = "1"; renderGraph(); });
 }
 
+function renderLeftMeta() {
+  const el = $("#left-run-meta");
+  const info = state.run?.info;
+  if (!el || !info) { if (el) el.hidden = true; return; }
+  const videoOn = info.analysisMedia === "video";
+  const parts = [];
+  if (info.agent) parts.push(`<span>${esc(info.agent)}</span>`);
+  parts.push(`<span class="meta-badge${videoOn ? " on" : ""}" title="Whether --analysis-media video was enabled for agent calls">Video mode: ${esc(videoModeLabel(info))}</span>`);
+  if (info.metricsFeedback === "minimal") {
+    parts.push(`<span class="meta-badge" title="Validation diagnostics withheld beyond RMSE">minimal metrics</span>`);
+  }
+  el.innerHTML = parts.join("");
+  el.hidden = parts.length === 0;
+}
+
 export function renderLeft(refit = false) {
   const tree = state.leftTab === "tree";
   $("#tree-svg").style.display = tree ? "" : "none";
@@ -358,6 +373,7 @@ export function renderLeft(refit = false) {
   $("#tree-tools").hidden = !tree;
   $("#graph-tools").hidden = tree;
   $("#left-canvas").classList.toggle("graph", !tree);
+  renderLeftMeta();
   if (tree) renderTree(refit); else { renderGraph(); renderColorbar(); renderStrip(); }
 }
 
