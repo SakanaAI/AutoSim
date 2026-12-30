@@ -68,6 +68,51 @@ def _fixed_order(**named):
     return {n: named[n] for n in ("train", "val", "test", "ood") if n in named}
 
 
+@pytest.mark.parametrize("split", ["test", "ood"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_partial_curves_retain_all_available_leads_without_a_terminal_score(split, reverse):
+    short, s = _split(8, 0.0, 1)
+    short[0].update(preds=short[0]["preds"][:2], finite=False)
+    full, f = _split(8, 1.0, 2)
+    pair = (full + short, f + s) if reverse else (short + full, s + f)
+    out = score_splits({split: pair})
+    assert not out["finite"]
+    assert (out["val_n_scored_ic"], out["val_n_total_ic"]) == (1, 2)
+    assert out[split + "_per_step_rmse"] == pytest.approx([0.5, 0.5] + [1.0] * 6)
+    assert out[split + "_rmse"] is None
+    assert out.get(split + "_terminal_rmse") is None
+    assert out.get("terminal_rmse") is None
+
+
+@pytest.mark.parametrize("steps", [(2, 8), (8, 2)])
+def test_terminal_requires_a_common_horizon(steps):
+    (a, s), (b, t) = [_split(k, 1.0, k) for k in steps]
+    out = score_splits({"test": (a + b, s + t)})
+    assert out["rollout_horizon"] == 8
+    assert out["val_n_scored_ic"] == 1
+    assert out.get("test_terminal_rmse") is None
+
+
+def test_clamp_does_not_hide_nonfinite_predictions():
+    rolled, samples = _split(8, 0.0, 1)
+    rolled[0]["preds"][-1] = np.nan
+    out = score_splits({"test": (rolled, samples)})
+    assert out["val_n_scored_ic"] == 0
+    assert out.get("test_terminal_rmse") is None
+
+
+def test_finite_prefix_alone_cannot_certify_completion():
+    rolled, samples = _split(8, 0.0, 1)
+    rolled[0]["preds"] = rolled[0]["preds"][:2]
+    out = score_splits({"test": (rolled, samples)})
+    assert out["val_n_scored_ic"] == 0
+    assert out["test_per_step_rmse"] == [0.0, 0.0]
+    assert out.get("test_terminal_rmse") is None
+    mixed = score_splits({"val": _split(8, 1.0, 2), "test": (rolled, samples)})
+    assert mixed["finite"] and mixed["terminal_rmse"] == pytest.approx(1.0)
+    assert mixed["test_rmse"] is None
+
+
 # --- the shapes that must not change --------------------------------------------------------------
 
 def test_lone_test_split_still_selects_test():

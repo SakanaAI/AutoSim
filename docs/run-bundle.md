@@ -4,6 +4,8 @@ Running `autosim run --kb <dir>/kb.sqlite` creates a run bundle in `<dir>`. Alwa
 
 ## Key files to read first
 
+Held-out rollout scores require every test case to reach the requested horizon. A partial rollout can still produce a diagnostic curve over the cases available at each lead. If only the longer terminal pass fails, the ordinary test score remains available and `terminalFailed` is 1. For the built-in scorer, `testTerminalNScoredIc` and `testTerminalNTotalIc` record how many cases completed that pass.
+
 | Path | What it contains |
 |---|---|
 | `summary.md` | Human-readable result (also printed at the end of `autosim run`): completion/stop status, iterations used per dataset, reported version ID, validation RMSE and explicit held-out test status (`scored_fitted`, `scored_unfitted` with fallback flag, `failed`, or `not_run` with reason) beside the protocol control (`persistence` for `rollout`, `train_mean` for `predict`, plus per-channel RMSE for multi-channel data), fitted values (`parameters()` or `fit()` return, up to 800 chars), links to `candidate.py` and `reply_summary.md`, write-up excerpt, latest dataset description excerpt, token counts, and any skipped lower-scoring versions |

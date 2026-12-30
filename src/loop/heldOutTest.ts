@@ -67,7 +67,12 @@ export function recordHeldOutTest(kb: KB, simulationId: string, report: HeldOutT
     flags.testNotRun = 1;
     flags.testFailed = 0;
   }
-  kb.updateSimulationMetrics(simulationId, flags);
+  // A failed re-evaluation must not leave an earlier score on the row.
+  const stale = report.testRmse == null
+    ? Object.keys(kb.getSimulation(simulationId)?.metrics ?? {}).filter(k =>
+      /^(testRmse|testFrmse|testTerminal|testDyn|testSpectral|testVar|terminalHorizon|terminalFailed)/.test(k))
+    : [];
+  kb.updateSimulationMetrics(simulationId, flags, stale);
 }
 
 /** Read an explicitly recorded held-out test outcome from a simulation, or null when absent. */
