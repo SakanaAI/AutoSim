@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -242,41 +243,16 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
-import inspect
 import json
-import math
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
 
+from _rollout_adapter import call_rollout
+from _rollout_rmse import score_splits
 from load_train import load_metadata, load_train_samples
-
-
-def _accepts_static(fn) -> bool:
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        return False
-    params = list(sig.parameters.values())
-    if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params):
-        return True
-    pos = [
-        p for p in params
-        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    ]
-    return len(pos) >= 5 or "static_fields" in sig.parameters
-
-
-def _pearson(a: np.ndarray, b: np.ndarray) -> float | None:
-    af = a.astype(np.float64).ravel() - float(np.mean(a))
-    bf = b.astype(np.float64).ravel() - float(np.mean(b))
-    da = math.sqrt(float(np.dot(af, af)))
-    db = math.sqrt(float(np.dot(bf, bf)))
-    if da <= 1e-12 or db <= 1e-12:
-        return None
-    return float(np.dot(af, bf) / (da * db))
 
 
 def evaluate_script(script_path: str, max_samples: int | None = None, horizon: int | None = None) -> dict:
@@ -309,87 +285,51 @@ def evaluate_script(script_path: str, max_samples: int | None = None, horizon: i
     if not callable(rollout_fn):
         raise RuntimeError(f"{script_path} does not define callable rollout(...)")
 
-    pass_static = _accepts_static(rollout_fn)
-    sq_errs = []
-    sq_per_step = []
-    sq_per_chan = []
-    ef_ratios = []
-    dyn_pens = []
-    term_corrs = []
+    rolled = []
     shape_ok = True
     finite = True
-
-    field_names = meta.get("field_names") or []
-    raw_n_scored = meta.get("n_scored_fields")
-    n_scored = raw_n_scored if isinstance(raw_n_scored, int) and 0 < raw_n_scored < int(truth_h_shape_ch := (samples[0]["data_out"].shape[-1] if samples else 0)) else None
-    scored_names = list(meta.get("scored_field_names") or (field_names[:n_scored] if n_scored is not None else field_names))
-
     for rec in samples:
         truth = rec["data_out"]
-        h = int(horizon) if horizon and horizon > 0 else int(truth.shape[0])
-        h = min(h, int(truth.shape[0]))
-        truth_h = truth[:h]
-        kwargs = {}
-        if pass_static and "static_fields" in rec:
-            kwargs["static_fields"] = rec["static_fields"]
-        pred = np.asarray(
-            rollout_fn(rec["data_in"], rec["scalars"], rec["dt"], h, **kwargs),
-            dtype=np.float64,
+        h = min(horizon, len(truth)) if horizon and horizon > 0 else len(truth)
+        rec["data_out"] = truth[:h]
+        # Match simulation_runner._drive: float64 working window, transport precision
+        # before checking finiteness, then a singleton batch axis for scoring.
+        pred, _ = call_rollout(
+            rollout_fn, rec["data_in"].astype(np.float64), rec["scalars"],
+            rec["dt"], h, rec.get("static_fields"),
         )
-        if pred.shape != truth_h.shape:
+        if not isinstance(pred, np.ndarray) or pred.shape != rec["data_out"].shape:
             shape_ok = False
             continue
+        pred = pred.astype(truth.dtype, copy=False)
         if not np.isfinite(pred).all():
             finite = False
             continue
-        t64 = truth_h.astype(np.float64)
-        pred_s = pred[..., :n_scored] if n_scored is not None else pred
-        t64_s = t64[..., :n_scored] if n_scored is not None else t64
-        diff = pred_s - t64_s
-        sq_errs.append(float(np.mean(diff * diff)))
-        spatial_axes = tuple(range(1, diff.ndim))
-        sq_per_step.append(np.mean(diff * diff, axis=spatial_axes))
-        chan_axes = tuple(range(diff.ndim - 1))
-        sq_per_chan.append(np.mean(diff * diff, axis=chan_axes))
+        rolled.append({"preds": pred[:, None, ...], "shape_ok": True, "finite": True})
 
-        fl_axes = tuple(range(1, diff.ndim - 1))
-        if fl_axes:
-            t_fl = t64_s - t64_s.mean(axis=fl_axes, keepdims=True)
-            p_fl = pred_s - pred_s.mean(axis=fl_axes, keepdims=True)
-            et = float(np.mean(t_fl * t_fl))
-            ep = float(np.mean(p_fl * p_fl))
-            if et > 1e-12:
-                ef_ratios.append(ep / et)
-        if h >= 2:
-            dp_num = float(np.mean(np.abs(np.diff(pred_s, axis=0))))
-            dt_num = float(np.mean(np.abs(np.diff(t64_s, axis=0))))
-            if dt_num > 1e-12:
-                dyn_pens.append(abs(1.0 - dp_num / dt_num))
-        tc = _pearson(pred_s[-1], t64_s[-1])
-        if tc is not None:
-            term_corrs.append(tc)
-
-    train_rmse = math.sqrt(float(np.mean(sq_errs))) if (shape_ok and finite and sq_errs) else None
-    per_step = [math.sqrt(float(x)) for x in np.mean(sq_per_step, axis=0)] if (shape_ok and finite and sq_per_step) else []
-    per_chan = None
-    if shape_ok and finite and sq_per_chan:
-        chan_mse = np.mean(sq_per_chan, axis=0)
-        names = scored_names if len(scored_names) == len(chan_mse) else [f"c{i}" for i in range(len(chan_mse))]
-        per_chan = {name: math.sqrt(float(v)) for name, v in zip(names, chan_mse)}
+    metrics = {}
+    if shape_ok and finite and rolled:
+        metrics = score_splits(
+            {"train": (rolled, samples)}, field_names=meta["field_names"],
+            n_scored_fields=meta["n_scored_fields"], scoring_profile=meta["scoring_profile"],
+            train_only=True,
+        )
+    per_step = metrics.get("train_per_step_rmse", [])
 
     return {
         "shape_ok": shape_ok and len(samples) > 0,
         "finite": finite,
         "n_samples": len(samples),
         "horizon": len(per_step),
-        "n_scored_fields": n_scored,
-        "scored_field_names": scored_names,
-        "train_rmse": train_rmse,
-        "train_rmse_per_channel": per_chan,
+        "n_scored_fields": meta["n_scored_fields"],
+        "scored_field_names": meta["scored_field_names"],
+        "scoring": "Built-in rollout RMSE on train only. Custom comparisons and metric hooks are not run.",
+        "train_rmse": metrics.get("train_rmse"),
+        "train_rmse_per_channel": metrics.get("train_rmse_per_channel"),
         "per_step_rmse": per_step,
-        "energy_fraction": float(np.mean(ef_ratios)) if ef_ratios else None,
-        "dynamics_penalty": float(np.mean(dyn_pens)) if dyn_pens else None,
-        "terminal_state_correlation": float(np.mean(term_corrs)) if term_corrs else None,
+        "energy_fraction": metrics.get("train_energy_fraction"),
+        "dynamics_penalty": metrics.get("train_dynamics_penalty"),
+        "terminal_state_correlation": metrics.get("train_terminal_state_correlation"),
         "fit_executed": fit_executed,
         "fit_return": fit_return,
         "elapsed_s": round(time.monotonic() - t0, 3),
@@ -594,9 +534,12 @@ def _stage_rollout(
 
     np.savez(dest / "train_samples.npz", **arrays)
 
-    raw_n_scored = getattr(spec, "n_scored_fields", None) if spec is not None else None
+    from .seed.rollout_rmse import _resolve_scored_channels, _scored_field_names
+
+    raw_n_scored = getattr(spec, "n_scored_fields", None)
     n_scored = raw_n_scored if (isinstance(raw_n_scored, int) and 0 < raw_n_scored < len(field_names)) else None
-    scored_field_names = list(field_names[:n_scored]) if n_scored is not None else list(field_names)
+    n_eff, _ = _resolve_scored_channels({"train": ([], train_samples)}, field_names, n_scored)
+    profile = spec.scoring_profile() if spec is not None else {}
 
     sample0 = train_samples[0]
     metadata = {
@@ -606,7 +549,8 @@ def _stage_rollout(
         "n_samples": len(train_samples),
         "field_names": field_names,
         "n_scored_fields": n_scored,
-        "scored_field_names": scored_field_names,
+        "scored_field_names": _scored_field_names(field_names, n_eff),
+        "scoring_profile": {k: profile[k] for k in ("excludeStaticZeroCells", "pressureMode") if k in profile},
         "static_field_names": static_field_names,
         "scalar_names": scalar_names,
         "input_shape": list(np.asarray(sample0["data_in"]).shape),
@@ -619,6 +563,11 @@ def _stage_rollout(
     }
     (dest / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     (dest / "load_train.py").write_text(_LOAD_TRAIN_PY, encoding="utf-8")
+    # Keep the helper runnable without an AutoSim installation. Only stage the built-in
+    # code, never a KB comparison, application metric hook or held-out data.
+    source = Path(__file__).resolve().parent
+    shutil.copyfile(source / "seed" / "rollout_rmse.py", dest / "_rollout_rmse.py")
+    shutil.copyfile(source / "rollout_adapter.py", dest / "_rollout_adapter.py")
     (dest / "eval_train.py").write_text(_EVAL_TRAIN_PY, encoding="utf-8")
     return metadata
 

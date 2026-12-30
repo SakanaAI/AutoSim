@@ -1990,8 +1990,17 @@ def _divergence_residual(rolled, samples):
     return float(np.mean(vals)) if vals else None
 
 
+def _train_facets(rolled, samples):
+    """Lightweight training diagnostics shared with the staged evaluator."""
+    return {
+        "train_dynamics_penalty": _dynamics_penalty(rolled, samples),
+        "train_energy_fraction": _energy_fraction(rolled, samples)[0],
+        "train_terminal_state_correlation": _terminal_state_correlation(*_tail(rolled, samples, 16))[0],
+    }
+
+
 def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
-                 n_scored_fields=None, scoring_profile=None):
+                 n_scored_fields=None, scoring_profile=None, *, train_only=False):
     """Score multiple named splits from precomputed rollouts.
 
     ``by_split`` maps a split name to ``(rolled, samples)``. Roles:
@@ -2007,7 +2016,12 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
     (``dataset_registry.scoring_profile_for``); an absent key means "off", so an older caller that
     passes nothing is byte-identical.
     Returns the camelCase-mappable dict with per-split RMSEs + the gate.
+
+    ``train_only`` is for the staged training helper. Use the same scoring pipeline on the
+    supplied train windows, skipping the expensive selection diagnostics and objective.
     """
+    if train_only and set(by_split) != {"train"}:
+        raise ValueError("train_only requires exactly the training split")
     profile = scoring_profile or {}
     # Single source of the scored channels: slice preds AND targets to the scored channels ONCE,
     # here, so everything below already operates on u,v-only arrays (no per-metric leak).
@@ -2147,6 +2161,14 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
         out["message"] = "rollout returned wrong shape"
         return out
     out["finite"] = bool(finite)
+    if train_only:
+        out["scored_field_names"] = list(_scored_names)
+        out["train_rmse"] = sel_rmse
+        out["train_per_step_rmse"] = sel_profile
+        out["train_rmse_per_channel"] = _name_channels(sel_per_channel, _scored_names)
+        if finite:
+            out.update(_train_facets(rolled_sel, samp_sel))
+        return out
     out["val_rmse"] = sel_rmse
     # Per-step RMSE profile of the selection split (maps to valPerStepRmse) — read
     # rollout quality at any horizon (t+1 … T), not just the horizon-averaged scalar.
@@ -2348,13 +2370,8 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
                 out["train_terminal_rmse"] = profile[-1]
             if s_ok and s_fin:
                 out["train_variance_penalty"] = _variance_penalty(rolled, samp)
-                out["train_dynamics_penalty"] = _dynamics_penalty(rolled, samp)
                 out["train_spectral_penalty"] = _spectral_penalty(rolled, samp)
-                _tef_mean, _, _ = _energy_fraction(rolled, samp)
-                out["train_energy_fraction"] = _tef_mean
-                _ttr, _tts = _tail(rolled, samp, _TW)
-                _ttsc, _, _ = _terminal_state_correlation(_ttr, _tts)
-                out["train_terminal_state_correlation"] = _ttsc
+                out.update(_train_facets(rolled, samp))
 
     # Agent feedback: prefer the train (feedback) split's worst sample, else val.
     src = worst_train if (worst_train and worst_train[1] is not None) else worst_sel

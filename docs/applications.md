@@ -402,6 +402,24 @@ The built-in harness (`py/autosim_eval/seed/rollout_rmse.py`) handles same-grid 
 
 If a candidate defines `parameters()`, the evaluator calls it after scoring and records bounded JSON (up to 64 KiB; oversized arrays are summarized by shape, min/max/mean, and first 8 values) in `trace.jsonl` (`fitParameters`, `fitIdentity`) and `summary.md`.
 
+### Checking rollout error on training data
+
+Run `python ./train_data/eval_train.py simulation.py --samples 4 --horizon 8` to check a
+candidate on the first four training windows and up to eight steps. If present, `fit()`
+still sees the full staged training split. The helper uses the built-in rollout scorer
+and adapter staged beside it as `_rollout_rmse.py` and `_rollout_adapter.py`.
+
+`train_rmse` takes the root mean squared error over the scored cells and channels **at each
+step**, then averages over steps and samples. For example, a uniform error of 0.24 on
+only the last of eight steps contributes 0.03. The helper also reports `per_step_rmse`
+and `train_rmse_per_channel`. A malformed or non-finite rollout fails the check.
+
+Compare results on the same windows with the same scoring settings. The helper applies
+the field prefix, mask and pressure rules, and prediction clamp. If a dataset declares
+static zero-cell exclusion, the helper checks the exclusion threshold on the selected
+training windows. A full evaluation can reach a different decision on validation data.
+Custom comparison code and metric hooks are outside this local check.
+
 ### Sandbox visibility and provenance
 
 - **Shown to agents:** descriptions, rubrics, metric display text, access code text (never raw validation/test contents), and when subprocess evaluation stages the training split, the read-only `./train_data/` workspace (`train_samples.npz`, `metadata.json`, `load_train.py`, and `eval_train.py`) mounted in selection, modification, and write-up calls for both `rollout` and `predict` problems.

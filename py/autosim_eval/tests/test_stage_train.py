@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import runpy
 import sqlite3
 import subprocess
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +15,10 @@ PY = Path(__file__).resolve().parents[2]
 if str(PY) not in sys.path:
     sys.path.insert(0, str(PY))
 
-from autosim_eval.stage_train import stage_train_workspace  # noqa: E402
+from autosim_eval.seed.rollout_rmse import score_splits  # noqa: E402
+from autosim_eval.simulation_runner import _drive  # noqa: E402
+from autosim_eval.stage_train import _stage_rollout, stage_train_workspace  # noqa: E402
+from dataset_registry import ProblemSpec  # noqa: E402
 
 
 _ACCESS_CODE = """
@@ -222,6 +227,117 @@ def test_stage_train_respects_n_scored_fields_and_access_code(tmp_path):
     assert r_base["n_scored_fields"] == 2
     assert list(r_base["train_rmse_per_channel"].keys()) == ["u", "v"]
     assert abs(r_base["train_rmse"] - r_mask["train_rmse"]) < 1e-12
+
+
+def _compare_rollout(tmp_path, spec, samples, candidate, horizon):
+    """Run the standalone helper and the regular train + val scorer on identical windows."""
+    dest = tmp_path / "train_data"
+    dest.mkdir(exist_ok=True)
+    _stage_rollout(dataset_id=spec.problem_id, dest=dest, train_samples=samples,
+                   field_names=spec.field_names, static_field_names=[], scalar_names=[], spec=spec, seed=0)
+    script = tmp_path / "candidate.py"
+    script.write_text(candidate)
+    proc = subprocess.run(
+        [sys.executable, str(dest / "eval_train.py"), str(script), "--horizon", str(horizon)],
+        cwd=tmp_path, check=True, capture_output=True, text=True,
+    )
+    local = json.loads(proc.stdout)
+
+    train = [dict(s, data_out=s["data_out"][:horizon]) for s in samples]
+    inputs = [dict(data_in=s["data_in"], scalars=s["scalars"], dt=s["dt"],
+                   horizon=horizon, expected_step=s["data_out"].shape[1:]) for s in train]
+    rolled, _ = _drive(runpy.run_path(str(script))["rollout"], inputs)
+    official = score_splits(
+        {"train": (rolled, train), "val": deepcopy((rolled, train))},
+        field_names=spec.field_names, n_scored_fields=spec.n_scored_fields,
+        scoring_profile=spec.scoring_profile(),
+    )
+    assert local["scored_field_names"] == official["scored_field_names"]
+    assert local["train_rmse"] == official["train_rmse"]
+    assert local["per_step_rmse"] == official["train_per_step_rmse"]
+    assert local["train_rmse_per_channel"] == official["train_rmse_per_channel"]
+    for key in ("energy_fraction", "dynamics_penalty", "terminal_state_correlation"):
+        assert local[key] == official["train_" + key]
+    return local
+
+
+def test_stage_train_averages_step_rmse_before_samples(tmp_path):
+    spec = ProblemSpec(problem_id="steps", field_names=["u"])
+    frame = np.linspace(-0.5, 0.5, 16, dtype=np.float32).reshape(1, 4, 4, 1)
+    samples = [dict(data_in=frame, data_out=np.repeat(frame, 8, axis=0),
+                    scalars=np.array([scale]), dt=1.0) for scale in (0.5, 1.5)]
+    candidate = """
+import numpy as np
+def rollout(w, scalars, dt, n_steps):
+    assert w.dtype == np.float64
+    out = np.repeat(w, n_steps, axis=0)
+"""
+    steady = _compare_rollout(tmp_path, spec, samples, candidate + "    return out + 0.05 * scalars[0]\n", 8)
+    late = _compare_rollout(tmp_path, spec, samples,
+                            candidate + "    out[-1] += 0.24 * scalars[0]\n    return out\n", 8)
+    # Pooling squared errors across steps would rank the late error worse (0.24 / sqrt(8)).
+    np.testing.assert_allclose([steady["train_rmse"], late["train_rmse"]], [0.05, 0.03], atol=1e-7)
+    np.testing.assert_allclose(late["per_step_rmse"], [0.0] * 7 + [0.24], atol=1e-7)
+
+
+def test_stage_train_applies_pressure_mask_zero_region_and_clamp_on_requested_window(tmp_path):
+    spec = ProblemSpec(problem_id="masked", field_names=["u", "p", "mask"],
+                       exclude_static_zero_cells=True, metric_kind="custom", app_dir="hidden-path")
+    frame = np.ones((4, 4, 3), np.float32)
+    frame[..., 1] = np.arange(16).reshape(4, 4)
+    frame[..., 2] = 0
+    frame[0, 0] = 0
+    frame[0, 1, 2] = 1
+    truth = np.stack([frame, frame, frame * 50])
+    samples = [dict(data_in=frame[None], data_out=truth, scalars=np.array([]), dt=1.0)]
+    local = _compare_rollout(tmp_path, spec, samples, """
+import numpy as np
+def rollout(w, scalars, dt, n_steps):
+    out = np.repeat(w, n_steps, axis=0)
+    out[:, 0, 0, :] = 1000  # static zero region
+    out[:, 1, 1, 0] = 1000  # clipped to 2 over the first two steps
+    out[..., 1] += 12       # pressure gauge
+    out[:, 0, 1, 1] = 1000  # pressure in a solid cell
+    out[..., 2] = 1000      # never score the mask
+    return out
+""", 2)
+    assert local["scored_field_names"] == ["u", "p"]
+    np.testing.assert_allclose(local["train_rmse_per_channel"]["u"], 1 / np.sqrt(15))
+    assert local["train_rmse_per_channel"]["p"] == 0
+    np.testing.assert_allclose(local["train_rmse"], 1 / np.sqrt(15 + 14))
+    assert "metric hooks are not run" in local["scoring"]
+    assert "hidden-path" not in (tmp_path / "train_data" / "metadata.json").read_text()
+
+
+def test_stage_train_applies_field_prefix_to_errors_and_diagnostics(tmp_path):
+    spec = ProblemSpec(problem_id="prefix", field_names=["u", "auxiliary"], n_scored_fields=1)
+    frame = np.arange(32, dtype=np.float32).reshape(4, 4, 2)
+    truth = np.stack([frame + i for i in range(20)])
+    samples = [dict(data_in=frame[None], data_out=truth, scalars=np.array([]), dt=1.0)]
+    local = _compare_rollout(tmp_path, spec, samples, """
+import numpy as np
+def rollout(w, scalars, dt, n_steps):
+    out = np.repeat(w, n_steps, axis=0)
+    out[..., 1] = -1000
+    return out
+""", 20)
+    assert local["train_rmse_per_channel"] == {"u": 9.5}
+    assert local["dynamics_penalty"] == 1.0
+    assert local["energy_fraction"] == 1.0
+
+
+def test_stage_train_rejects_overflow_at_transport_precision(tmp_path):
+    dest = tmp_path / "train_data"
+    stage_train_workspace(dataset_id="scalar_test", out_dir=dest, kb_path=str(_make_kb(tmp_path, [])))
+    script = tmp_path / "overflow.py"
+    script.write_text("import numpy as np\ndef rollout(w, scalars, dt, n_steps):\n"
+                      "    return np.full((n_steps, *w.shape[1:]), 1e50)\n")
+    proc = subprocess.run([sys.executable, str(dest / "eval_train.py"), str(script)],
+                          cwd=tmp_path, capture_output=True, text=True)
+    assert proc.returncode == 1
+    report = json.loads(proc.stdout)
+    assert report["shape_ok"] and not report["finite"]
+    assert report["train_rmse"] is None and report["per_step_rmse"] == []
 
 
 def test_stage_train_predict_single_and_multi_with_extra_outputs(tmp_path):
