@@ -493,12 +493,12 @@ describe("conditional split scoring (eval cost optimization)", () => {
           ran: true, shapeOk: true, finite: true,
           valRmse: hasTest ? null : 0.2,
           testRmse: hasTest ? 0.5 : null,
-          testPerStepRmse: hasTest ? Array.from({ length: 16 }, (_, i) => 0.1 * (i + 1)) : null,
+          testPerStepRmse: hasTest ? Array.from({ length: req.rolloutHorizon ?? 16 }, (_, i) => 0.1 * (i + 1)) : null,
           testTerminalRmse: isTerm ? 0.9 : null,
           terminalDivergedFrac: isTerm ? 0.25 : null,
           terminalSigmaClim: isTerm ? 0.8 : null,
           terminalDynamicsPenalty: isTerm ? 1.0 : null,
-          rolloutHorizon: 16, message: "stub",
+          rolloutHorizon: req.rolloutHorizon ?? 16, message: "stub",
         });
       },
     };
@@ -743,6 +743,36 @@ describe("scoreHeldOutTest fit-at-admission", () => {
       reqs.push(req);
       return EvalResponse.parse({ ran: true, shapeOk: true, finite: true, testRmse: 0.5, rolloutHorizon: 16 });
     },
+  });
+
+  it("rejects a numeric partial test score, including on a re-score", async () => {
+    const kb = kbWith(NO_FIT_CODE, 16);
+    kb.updateSimulationMetrics("s1", { testRmse: 0.1, testTerminalRmse: 0.2 });
+    await scoreHeldOutTest(kb, { async evaluate() {
+      return EvalResponse.parse({ ran: true, shapeOk: true, finite: false, testRmse: 0,
+        valNScoredIc: 0, valNTotalIc: 2, rolloutHorizon: 16 });
+    } }, "d1", 32);
+    const sim = kb.getSimulation("s1")!;
+    expect(readRecordedHeldOutTest(sim)).toMatchObject({ status: "failed", testRmse: null, reason: expect.stringContaining("0/2") });
+    expect(sim.metrics.testRmse).toBeUndefined();
+    expect(sim.metrics.testTerminalRmse).toBeUndefined();
+    kb.close();
+  });
+
+  it.each([
+    { finite: false }, { valNScoredIc: 1, valNTotalIc: 2 },
+    { testPerStepRmse: [0, 0] }, { rolloutHorizon: 16 },
+  ])("keeps the ordinary test score when the long pass is incomplete (%j)", async partial => {
+    const kb = kbWith(NO_FIT_CODE, 16);
+    kb.updateSimulationMetrics("s1", { testTerminalRmse: 0.2 });
+    await scoreHeldOutTest(kb, { async evaluate(req) {
+      return EvalResponse.parse({ ran: true, shapeOk: true, finite: true, testRmse: 0.5, rolloutHorizon: 16,
+        ...(req.rolloutHorizon ? { rolloutHorizon: 32, testTerminalRmse: 0, ...partial } : {}) });
+    } }, "d1", 32);
+    const { metrics } = kb.getSimulation("s1")!;
+    expect(metrics).toMatchObject({ testRmse: 0.5, terminalFailed: 1, terminalHorizon: 32 });
+    expect(metrics.testTerminalRmse).toBeUndefined();
+    kb.close();
   });
 
   it("requests the train split so fit() actually runs, when the candidate defines fit()", async () => {

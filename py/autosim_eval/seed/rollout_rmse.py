@@ -48,6 +48,14 @@ def _per_channel_step_rmse(squared, valid):
     return np.where(cnt > 0, out, np.nan)
 
 
+def _split_horizon(samples):
+    return max((len(s["data_out"]) for s in samples), default=0)
+
+
+def _complete_rollout(rec, sample, horizon):
+    return bool(rec["finite"]) and len(rec["preds"]) == len(sample["data_out"]) == horizon > 0
+
+
 def _score_split(rolled, samples, valid_masks=None):
     """Mean per-sample mean-over-steps RMSE against targets; track worst step-0.
 
@@ -69,11 +77,11 @@ def _score_split(rolled, samples, valid_masks=None):
     The pooled arithmetic above is untouched — this accumulates alongside it and shares no
     intermediate, so `mean` stays bit-for-bit what it was.
     """
-    finite_all = True
+    horizon = _split_horizon(samples)
+    finite_all = len(rolled) == len(samples)
     totals = []
     worst = (-1.0, None, None)
-    step_acc = None  # per-step error sum across samples (non-finite → 1e6, like the scalar)
-    step_cnt = None
+    step_acc, step_cnt = [], []
     ch_totals = None  # per-channel per-sample RMSEs, accumulated exactly as `totals` is
     if valid_masks is None:
         valid_masks = [None] * len(samples)
@@ -84,7 +92,7 @@ def _score_split(rolled, samples, valid_masks=None):
         # Re-validate shape parent-side: a correctly-shaped step is (1,)+expected.
         if not rec["shape_ok"] or (preds.ndim and preds.shape[1:] != (1,) + expected):
             return False, False, None, [], worst, None
-        finite_all = finite_all and bool(rec["finite"])
+        finite_all = finite_all and _complete_rollout(rec, s, horizon)
         k = preds.shape[0]
         per_step = []
         ch_per_step = []
@@ -107,11 +115,11 @@ def _score_split(rolled, samples, valid_masks=None):
                 ch_totals = []
             if not ch_totals or ch_sample.shape == ch_totals[0].shape:
                 ch_totals.append(ch_sample)
-        if step_acc is None:
-            step_acc = [0.0] * k
-            step_cnt = [0] * k
-        for j in range(min(k, len(step_acc))):
-            v = per_step[j]
+        # A later case may reach leads that an earlier one missed.
+        for j, v in enumerate(per_step):
+            if j == len(step_acc):
+                step_acc.append(0.0)
+                step_cnt.append(0)
             step_acc[j] += v if np.isfinite(v) else 1e6
             step_cnt[j] += 1
         if k >= 1 and np.isfinite(per_step[0]) and per_step[0] > worst[0]:
@@ -155,7 +163,10 @@ def _clip_rolled(rolled, samples, m=1.0):
             rng = (hi - lo) or abs(hi) or 1.0
             lo_c, hi_c = lo - m * rng, hi + m * rng
             ch = q[..., c]
-            new = np.clip(np.where(np.isfinite(ch), ch, hi_c), lo_c, hi_c)
+            finite = np.isfinite(ch)
+            if not finite.all():
+                rec["finite"] = False
+            new = np.clip(np.where(finite, ch, hi_c), lo_c, hi_c)
             if not touched and not np.array_equal(new, ch):
                 touched = True
             q[..., c] = new
@@ -2139,7 +2150,7 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
                      f"{_leak if _leak is not None else float('nan'):.6g}")
     if _zero_msg:
         out["message"] = (out["message"] + f"; {_zero_msg}").lstrip("; ")
-    out["rollout_horizon"] = int(samp_sel[0]["data_out"].shape[0]) if samp_sel else 1
+    out["rollout_horizon"] = _split_horizon(samp_sel) or 1
     shape_ok, finite, sel_rmse, sel_profile, worst_sel, sel_per_channel = _score_split(
         rolled_sel, samp_sel, _validity.get(sel_name))
     out["shape_ok"] = bool(shape_ok)
@@ -2160,12 +2171,10 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
     # (splits=["test"] for the end-of-run held-out test pass; splits=["ood"] for benchmark-dev's
     # long-horizon path) populates test_rmse/ood_rmse + the matching per-step — WITHOUT making the
     # requested split the gate/facets target (val stays selection everywhere it's present).
-    if sel_name == "test":
-        out["test_rmse"], out["test_per_step_rmse"] = sel_rmse, sel_profile
-        out["test_rmse_per_channel"] = out["val_rmse_per_channel"]
-    elif sel_name == "ood":
-        out["ood_rmse"], out["ood_per_step_rmse"] = sel_rmse, sel_profile
-        out["ood_rmse_per_channel"] = out["val_rmse_per_channel"]
+    if sel_name in ("test", "ood"):
+        out[sel_name + "_per_step_rmse"] = sel_profile
+        out[sel_name + "_rmse"] = sel_rmse if finite else None
+        out[sel_name + "_rmse_per_channel"] = out["val_rmse_per_channel"] if finite else None
 
     # Configurable objective: the SELECTION score. `rmse` (default) = pointwise val RMSE.
     # `composite` multiplies in a sum of anti-cheat penalties so no single statistical blur wins on
@@ -2256,12 +2265,10 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
     # metric hook defines `objective` replaces it afterwards (`autosim_eval/metric_hooks.py`).
     out["objective_score"] = sel_rmse
 
-    # Terminal metric (rmse@T): RMSE at the FINAL emitted step, + realism facets over the
-    # terminal WINDOW (last _TW frames; dynamics needs >=2). The per-probe rollout horizon
-    # is set by the accessCode; the last per-step entry IS the terminal error. Purely
-    # additive — rmse@{1,4,16} and the val facets are unchanged.
+    # A partial curve remains useful for diagnostics, but its last entry may be
+    # an earlier lead or an average over only the surviving cases.
     _TW = 16
-    if sel_profile:
+    if finite and sel_profile:
         out["terminal_rmse"] = sel_profile[-1]
         if sel_name == "test":
             out["test_terminal_rmse"] = sel_profile[-1]
@@ -2311,10 +2318,10 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
     # over the FINITE ICs only — non-finite (blown-up) ICs are silently dropped, so a mean over 2 easy
     # survivors reads identically to a mean over 16. Emit the count so a reader can weight every dp
     # read. n_scored = ICs finite by the selection horizon; n_total = all ICs.
-    out["val_n_total_ic"] = len(rolled_sel)
+    out["val_n_total_ic"] = len(samp_sel)
     out["val_n_scored_ic"] = sum(
-        1 for rec in rolled_sel
-        if rec.get("finite", True) and np.isfinite(np.asarray(rec.get("preds", []), dtype=np.float64)).all()
+        1 for rec, sample in zip(rolled_sel, samp_sel)
+        if _complete_rollout(rec, sample, out["rollout_horizon"])
     )
 
     # Banded fRMSE (log-only, the_well convention): the per-horizon fRMSE column, on the
@@ -2334,17 +2341,18 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
         if name == sel_name:
             continue
         s_ok, s_fin, rmse, profile, worst, per_channel = _score_split(rolled, samp, _validity.get(name))
+        reportable = name == "train" or (s_ok and s_fin)
         if name in key:
-            out[key[name]] = rmse
+            out[key[name]] = rmse if reportable else None
         if name in profile_key:
             out[profile_key[name]] = profile
         if name in channel_key:
-            out[channel_key[name]] = _name_channels(per_channel, _scored_names)
+            out[channel_key[name]] = _name_channels(per_channel, _scored_names) if reportable else None
         if name in ("test", "ood"):
             _apply_banded_frmse(out, name, rolled, samp)
         if name == "train":
             worst_train = worst
-            if profile:
+            if s_fin and profile:
                 out["train_terminal_rmse"] = profile[-1]
             if s_ok and s_fin:
                 out["train_variance_penalty"] = _variance_penalty(rolled, samp)

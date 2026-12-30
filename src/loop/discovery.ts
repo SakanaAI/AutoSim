@@ -2077,6 +2077,23 @@ export interface DiscoveryOptions {
  */
 const HORIZON_SLICES = [1, 4, 8, 16] as const;
 
+// On a test (+ optional train) pass, the evaluator's selection split is test.
+// Older comparison code can return numeric errors from a finite prefix.
+function incompleteTest(ev: EvalResponse, horizon?: number): string | null {
+  const { valNScoredIc: scored, valNTotalIc: total } = ev;
+  if (total != null && scored != null && (total === 0 || scored !== total)) {
+    return `incomplete test rollout (${scored}/${total} cases completed)`;
+  }
+  if (!ev.ran || !ev.shapeOk || !ev.finite) return ev.message || "incomplete test rollout";
+  if (horizon && ev.rolloutHorizon && ev.rolloutHorizon !== horizon) {
+    return `expected horizon ${horizon}, evaluated ${ev.rolloutHorizon}`;
+  }
+  const steps = ev.testPerStepRmse?.length;
+  const expected = horizon || ev.rolloutHorizon;
+  if (steps != null && expected && steps !== expected) return `incomplete test curve (${steps}/${expected} leads)`;
+  return null;
+}
+
 /** The three agent calls of an iteration, as the progress lines name them. */
 export type AgentCallKind = "selection" | "generation" | "write-up";
 
@@ -2183,8 +2200,9 @@ export async function scoreHeldOutTest(
         staticFieldNames: dataset.staticFieldNames, exposeStaticFields: staticFields,
         ...reqFor(undefined), fit: true, feedback: false, objective: "rmse", nScoredFields,
       });
-      if (ev.testRmse === null || ev.testRmse === undefined || !Number.isFinite(ev.testRmse)) {
-        const msg = (ev.message || "").trim();
+      const incomplete = predictDs ? null : incompleteTest(ev);
+      if (incomplete || ev.testRmse == null || !Number.isFinite(ev.testRmse)) {
+        const msg = (incomplete || ev.message || "").trim();
         let report: HeldOutTestReport;
         if (/no test split/i.test(msg)) {
           report = { status: "not_run", testRmse: null, fitFallback: false, reason: msg };
@@ -2303,11 +2321,14 @@ export async function scoreHeldOutTest(
           rolloutHorizon: terminalHorizon,
         });
         const rt = evT.testTerminalRmse ?? evT.terminalRmse;
-        if (rt == null) {
+        const incomplete = incompleteTest(evT, terminalHorizon);
+        if (evT.valNTotalIc != null) tp.testTerminalNTotalIc = evT.valNTotalIc;
+        if (evT.valNScoredIc != null) tp.testTerminalNScoredIc = evT.valNScoredIc;
+        if (incomplete || rt == null || !Number.isFinite(rt)) {
           tp.terminalFailed = 1;
           process.stderr.write(
             `[terminal] ${datasetId}/${sim.id}: terminal eval @${terminalHorizon} returned NO terminal ` +
-            `metric — ${evT.message || "(no message)"}. Persisting terminalFailed=1; this sim has NO ` +
+            `metric — ${incomplete || evT.message || "(no message)"}. Persisting terminalFailed=1; this sim has NO ` +
             `@${terminalHorizon} number. Do NOT read its absence as a passing or missing-by-design result.\n`,
           );
         } else {
@@ -2319,14 +2340,16 @@ export async function scoreHeldOutTest(
           if (evT.terminalDivergedFrac != null) tp.testTerminalDivergedFrac = evT.terminalDivergedFrac;
           if (evT.terminalSigmaClim != null) tp.testTerminalSigmaClim = evT.terminalSigmaClim;
         }
-        kb.updateSimulationMetrics(sim.id, tp);
+        const stale = Object.keys(sim.metrics).filter(k => k.startsWith("testTerminal") && !(k in tp));
+        kb.updateSimulationMetrics(sim.id, tp, stale);
       } catch (err) {
         tp.terminalFailed = 1;
         process.stderr.write(
           `[terminal] ${datasetId}/${sim.id}: terminal eval @${terminalHorizon} THREW — ` +
           `${err instanceof Error ? err.message : String(err)}. Persisting terminalFailed=1.\n`,
         );
-        try { kb.updateSimulationMetrics(sim.id, tp); } catch { /* KB write itself is best-effort */ }
+        const stale = Object.keys(sim.metrics).filter(k => k.startsWith("testTerminal"));
+        try { kb.updateSimulationMetrics(sim.id, tp, stale); } catch { /* KB write itself is best-effort */ }
       }
     }
   }
