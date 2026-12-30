@@ -150,6 +150,24 @@ const ErrorTrace = z.object({
 });
 export type ErrorTrace = z.infer<typeof ErrorTrace>;
 
+/** Aggregate counts for the selected windows at one held-out rollout depth. */
+const count = z.number().int().nonnegative();
+const draw = z.object({
+  policy: z.enum(["shared", "grouped", "files", "dedicated", "dedicated-train", "dedicated-train-grouped", "unknown"]),
+  horizon: count,
+});
+export const TestFrameOverlap = z.discriminatedUnion("status", [
+  draw.extend({ status: z.literal("unavailable") }),
+  draw.extend({
+    status: z.literal("available"), trainHorizon: count,
+    testWindows: count, testWindowsInTrain: count,
+    testTargets: count, uniqueTestTargets: count, testTargetsInTrain: count,
+    testTargetsInTrainTargets: count, testTargetsInVal: count,
+    valTargets: count.nullable(), valTargetsInTrain: count.nullable(),
+  }),
+]);
+export type TestFrameOverlap = z.infer<typeof TestFrameOverlap>;
+
 /**
  * The scalar verdict + error trace. The framework gates on `ran/finite/shapeOk`
  * (the minimal condition, never KB-mutable); richer fields are advisory.
@@ -166,6 +184,7 @@ export const EvalResponse = z.object({
   trainRmse: z.number().nullable().default(null),
   valRmse: z.number().nullable().default(null),
   testRmse: z.number().nullable().default(null),
+  testFrameOverlap: TestFrameOverlap.optional(),
   oodRmse: z.number().nullable().default(null),
   /** Per-step rollout RMSE profiles (length = horizon) for the val/test/ood splits —
    *  rollout quality at each step (t+1 … T), not just the horizon-averaged scalar above.

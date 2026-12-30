@@ -7,9 +7,44 @@ import { runCommand } from "../cli/commands/run.js";
 import { RunBundle, BundleReuseError, BundleWriteError, sha256 } from "./bundle.js";
 import { KB } from "../kb/store.js";
 import { RunSpec } from "../protocol/runspec.js";
+import { EvalResponse } from "../protocol/evalProtocol.js";
+import { scoreHeldOutTest } from "./discovery.js";
 import { renderAgentSkill, skillContentSha256 } from "../analysis/skill.js";
 
 describe("RunBundle — auditable run artifacts", () => {
+  it("reports both held-out draws, including unavailable provenance", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autosim-bundle-draw-"));
+    const path = join(dir, "kb.sqlite");
+    const kb = new KB(path);
+    const bundle = new RunBundle(path);
+    kb.addDataset({ id: "d", description: "wave" });
+    kb.addSimulation({ id: "d-v1", datasetId: "d", metrics: { valRmse: 0.1 } });
+    const base = {
+      policy: "shared", horizon: 16, status: "available", trainHorizon: 16,
+      testWindows: 8, testWindowsInTrain: 3, testTargets: 128, uniqueTestTargets: 128,
+      testTargetsInTrain: 31, testTargetsInTrainTargets: 29, testTargetsInVal: 34,
+      valTargets: 128, valTargetsInTrain: 4,
+    };
+    const terminal = { policy: "shared", horizon: 64, status: "unavailable" };
+    await scoreHeldOutTest(kb, {
+      async evaluate(req) {
+        return EvalResponse.parse({
+          ran: true, finite: true, shapeOk: true, testRmse: 0.15, testTerminalRmse: 0.25,
+          testFrameOverlap: req.rolloutHorizon ? terminal : base,
+        });
+      },
+    }, "d", 64);
+    bundle.finalize({ runId: "r", admitted: 1, rejected: 0, iterations: [] }, kb);
+    kb.close();
+    const metrics = JSON.parse(readFileSync(join(dir, "metrics.json"), "utf8"));
+    expect(metrics.perDataset.d.testFrameOverlap).toEqual([base, terminal]);
+    const summary = readFileSync(join(dir, "summary.md"), "utf8");
+    expect(summary).toContain("WARNING: Frame overlap at H=16 (shared draw). 31/128 test targets in train");
+    expect(summary).toContain("3/8 test windows");
+    expect(summary).toContain("4/128 validation targets in train");
+    expect(summary).toContain("H=64 (shared draw) unavailable");
+  });
+
   it("writes run.json, trace.jsonl, attempts/, metrics.json, summary.md", async () => {
     const dir = mkdtempSync(join(tmpdir(), "autosim-bundle-"));
     const kb = join(dir, "kb.sqlite");

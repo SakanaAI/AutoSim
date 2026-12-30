@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { KB } from "../kb/store.js";
+import type { TestFrameOverlap } from "../protocol/evalProtocol.js";
 import { applicationDisplays, type MetricDisplay } from "../config/application.js";
 import { forecastSkillDisplayFor } from "../analysis/forecastSkill.js";
 import { formatHeldOutTest, readHeldOutTest, type HeldOutTestStatus } from "./heldOutTest.js";
@@ -29,6 +30,7 @@ export interface DatasetHead {
   testStatus?: HeldOutTestStatus;
   testReason?: string | null;
   testFitFallback?: boolean;
+  testFrameOverlap?: TestFrameOverlap[];
   persistenceValRmse: number | null;
   /** Validation RMSE per scored channel of the reported version, and of the persistence control.
    *  Empty when the dataset has one scored channel (the pooled value is then the channel's). */
@@ -314,6 +316,7 @@ export function datasetHeads(
       testStatus: heldOut.status,
       testReason: heldOut.reason,
       testFitFallback: heldOut.fitFallback,
+      testFrameOverlap: heldOut.testFrameOverlap,
       persistenceValRmse: f?.persistence ?? null,
       valRmsePerChannel: perChannel(metricsPerChannel(best?.metrics), f?.persistencePerChannel),
       metrics: metricRows(best?.metrics, f?.persistenceMetrics),
@@ -361,6 +364,16 @@ function headTestText(h: DatasetHead): string {
   return num(h.testRmse);
 }
 
+function overlapText(a: TestFrameOverlap): string {
+  const label = `Frame overlap at H=${a.horizon} (${a.policy} draw)`;
+  if (a.status === "unavailable") return `${label} unavailable because window provenance is incomplete.`;
+  const warning = a.testTargetsInTrain || a.testTargetsInVal || a.valTargetsInTrain ? "WARNING: " : "";
+  const val = a.valTargets == null ? "" : ` ${a.valTargetsInTrain}/${a.valTargets} validation targets in train.`;
+  return `${warning}${label}. ${a.testTargetsInTrain}/${a.testTargets} test targets in train (H=${a.trainHorizon}, ` +
+    `${a.testTargetsInTrainTargets} also train targets), affecting ${a.testWindowsInTrain}/${a.testWindows} test windows. ` +
+    `${a.uniqueTestTargets} distinct test targets. ${a.testTargetsInVal}/${a.testTargets} test targets in validation.${val}`;
+}
+
 /** The head as Markdown, the first section of `summary.md`. */
 export function headMarkdown(runId: string, result: DiscoveryResult, heads: readonly DatasetHead[]): string[] {
   const lines = [`# Run ${runId}`, "",
@@ -377,6 +390,7 @@ export function headMarkdown(runId: string, result: DiscoveryResult, heads: read
     }
     lines.push(`- reported version: ${versionLabel(h.simulationId)} (\`${h.simulationId}\`)`);
     lines.push(`- val RMSE ${num(h.valRmse)} (persistence ${num(h.persistenceValRmse)}), test RMSE ${headTestText(h)}`);
+    for (const a of h.testFrameOverlap ?? []) lines.push(`- ${overlapText(a)}`);
     if (h.valRmsePerChannel.length) lines.push(`- val RMSE per channel: ${perChannelText(h.valRmsePerChannel)}`);
     if (typeof h.objectiveScore === "number") lines.push(`- ${objectiveText(h.objectiveScore)}`);
     if (h.fitted) {
@@ -408,6 +422,7 @@ export function headText(dir: string, result: DiscoveryResult, heads: readonly D
     }
     lines.push(`  reported version: ${versionLabel(h.simulationId)} (${h.simulationId}), val RMSE ${num(h.valRmse)} (persistence ` +
       `${num(h.persistenceValRmse)}), test RMSE ${headTestText(h)}`);
+    for (const a of h.testFrameOverlap ?? []) lines.push(`  ${overlapText(a)}`);
     if (h.valRmsePerChannel.length) lines.push(`  val RMSE per channel: ${perChannelText(h.valRmsePerChannel)}`);
     if (typeof h.objectiveScore === "number") lines.push(`  ${objectiveText(h.objectiveScore)}`);
     if (h.metrics?.length) lines.push(`  problem metrics (validation): ${h.metrics.map(metricRowText).join(", ")}`);

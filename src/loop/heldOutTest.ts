@@ -13,6 +13,7 @@
 // strip all held-out status records automatically.
 
 import type { KB } from "../kb/store.js";
+import { TestFrameOverlap } from "../protocol/evalProtocol.js";
 import { metricValueKey, type MetricValue, type Simulation } from "../protocol/records.js";
 
 export type HeldOutTestStatus = "scored_fitted" | "scored_unfitted" | "failed" | "not_run";
@@ -22,6 +23,7 @@ export interface HeldOutTestReport {
   testRmse: number | null;
   fitFallback: boolean;
   reason: string | null;
+  testFrameOverlap?: TestFrameOverlap[];
 }
 
 export const HELD_OUT_TEST_MV_KEY = metricValueKey("heldOutTest", "test", "held-out");
@@ -47,6 +49,7 @@ export function recordHeldOutTest(kb: KB, simulationId: string, report: HeldOutT
       status: report.status,
       fitFallback: report.fitFallback,
       reason: report.reason,
+      testFrameOverlap: report.testFrameOverlap,
     }),
   };
   kb.upsertMetricValues(simulationId, { [HELD_OUT_TEST_MV_KEY]: mv });
@@ -76,9 +79,10 @@ export function readRecordedHeldOutTest(sim: Simulation | null): HeldOutTestRepo
   const mv = sim.metricValues?.[HELD_OUT_TEST_MV_KEY];
   if (mv && typeof mv.note === "string" && mv.note.trim().startsWith("{")) {
     try {
-      const parsed = JSON.parse(mv.note) as { status?: unknown; fitFallback?: unknown; reason?: unknown };
+      const parsed = JSON.parse(mv.note) as Record<string, unknown>;
       if (typeof parsed.status === "string" && VALID_STATUSES.has(parsed.status as HeldOutTestStatus)) {
         const status = parsed.status as HeldOutTestStatus;
+        const overlap = TestFrameOverlap.array().safeParse(parsed.testFrameOverlap);
         const rmse = isFiniteNumber(sim.metrics.testRmse)
           ? sim.metrics.testRmse
           : (isFiniteNumber(mv.value) ? mv.value : null);
@@ -86,6 +90,7 @@ export function readRecordedHeldOutTest(sim: Simulation | null): HeldOutTestRepo
           status,
           testRmse: status === "scored_fitted" || status === "scored_unfitted" ? rmse : null,
           fitFallback: Boolean(parsed.fitFallback),
+          ...(overlap.success ? { testFrameOverlap: overlap.data } : {}),
           reason: typeof parsed.reason === "string" && parsed.reason.trim() ? parsed.reason.trim() : null,
         };
       }
