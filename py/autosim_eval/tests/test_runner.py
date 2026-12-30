@@ -71,6 +71,34 @@ def _run(run_code):
     })
 
 
+@pytest.mark.parametrize("splits", [None, ["train", "val"], ["val", "test"]])
+@pytest.mark.parametrize("validation", ["{}", "{'val': []}"])
+def test_requested_validation_must_have_its_own_samples(splits, validation):
+    access = ACCESS + f"""
+def load_samples():
+    return dict(train=_samples(2), test=_samples(2), **{validation})
+"""
+    result = run_eval({
+        "accessCode": access, "comparisonCode": COMPARISON, "runCode": ROTATION,
+        "fieldNames": ["re", "im"], "splits": splits,
+    })
+    assert not result["ran"]
+    assert result["message"].startswith("access code failed: missing or empty validation")
+    assert result["valRmse"] is None and result.get("objectiveScore") is None
+
+
+@pytest.mark.parametrize("splits", [["train"], ["test"], ["train", "test"]])
+def test_reporting_without_requested_validation(splits):
+    result = run_eval({
+        "accessCode": ACCESS + '\ndef load_samples(): return {"train": _samples(2), "test": _samples(2)}',
+        "comparisonCode": COMPARISON, "runCode": ROTATION,
+        "fieldNames": ["re", "im"], "splits": splits,
+    })
+    assert result["ran"] and result["finite"]
+    if "test" in splits:
+        assert result["testRmse"] < 1e-6
+
+
 def test_reroll_from_staged_provenance_matches_selection(tmp_path):
     # Regression: the staged artifact must carry the EXACT inputs the selection child fed
     # rollout() — data_in, scalars, dt, horizon — so an eval-side RE-EXECUTION of the identical

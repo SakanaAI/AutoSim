@@ -371,7 +371,7 @@ Core fields (`field_names`, `scalar_names`, `n_steps_input`, `rollout_horizon`, 
 
 ### Custom data contract (`load_samples`)
 
-Custom `access_file` or `access_code` defines `load_samples()` returning split lists (`train`, `val`, `test`, `ood`) of sample dicts:
+Custom `access_file` or `access_code` defines `load_samples()` returning split lists (`train`, `val`, `test`, `ood`) of sample dicts. When validation is requested (including by default), return a nonempty `val` split. Missing or empty validation data stops evaluation before fitting. Training-only and test-only requests can omit `val`.
 
 ```python
 sample = {

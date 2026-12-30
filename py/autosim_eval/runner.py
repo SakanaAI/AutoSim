@@ -717,8 +717,9 @@ def _run_eval(req: dict[str, Any]) -> dict[str, Any]:
         data, _cache_status = _cached_load(req, load)
         if _cache_status:
             sys.stderr.write(f"[cache] split decode {_cache_status} for {req.get('datasetId')}\n")
-        if "val" not in data and "train" in data:
-            data = {"val": data["train"], **data}  # degenerate single-split datasets
+        # Otherwise the scorer can silently select on train or test instead.
+        if "val" in want and not data.get("val"):
+            return _default_response(message="access code failed: missing or empty validation split (val)")
         by_split = {s: data[s] for s in want if data.get(s)}
         if "test" in want and "val" not in want and "test" not in by_split:
             return _default_response(message="dataset has no test split")
