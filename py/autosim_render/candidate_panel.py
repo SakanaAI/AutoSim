@@ -132,7 +132,9 @@ def candidate_panel(request: dict[str, Any]) -> dict[str, Any]:
         if len(names) != truth.shape[-1]:
             names = [f"field_{index}" for index in range(truth.shape[-1])]
         lowered = [name.strip().lower() for name in names]
-        pressure_fields = [index for index, name in enumerate(lowered) if name in {"p", "pressure"}]
+        # Absolute pressure frames already carry the scorer's mask and physical spatial mean.
+        pressure_fields = ([] if str(artifact.get("pressure_mode", "gauge")) == "absolute" else
+                           [index for index, name in enumerate(lowered) if name in {"p", "pressure"}])
         mask_index = lowered.index("mask") if "mask" in lowered else None
         # Match the evaluator's pressure contract: the visual residual must not turn an arbitrary
         # additive pressure gauge into the dominant apparent error.  This is still an exact replay;

@@ -68,17 +68,48 @@ def test_pressure_is_gauge_aligned_before_lossy_fp16_view_cast(tmp_path):
     stage_rollout_artifact(
         path, [_rec(pred)], [_sample(truth)],
         {"simulationId": "s", "runCode": "c", "datasetId": "wake_sim"},
-        {"valRmse": 0.0}, field_names=["u", "v", "p", "mask"],
+        # A legacy seed still used the gauge convention even if the application changed.
+        {"valRmse": 0.0, "pressureMode": None}, field_names=["u", "v", "p", "mask"],
+        scoring_profile={"pressureMode": "absolute"},
     )
     z = np.load(path, allow_pickle=True)
     # >=, not ==: this asserts the v3 pre-fp16 gauge-alignment guarantee is present, not that the
     # schema has stopped evolving. (v4 added per-channel error_vmax_c.)
     assert int(z["artifact_version"]) >= 3
     assert list(z["pressure_gauge_aligned_fields"]) == ["p"]
+    assert str(z["pressure_mode"]) == "gauge"
     stored_truth = np.asarray(z["truth_0"], dtype=np.float32)[..., 2]
     stored_pred = np.asarray(z["pred_0"], dtype=np.float32)[..., 2]
     assert np.isfinite(stored_truth).all() and np.std(stored_truth) > 0.1
     assert np.allclose(stored_pred, stored_truth, atol=2e-3)
+
+
+def test_absolute_pressure_keeps_the_offset_in_frames_and_curves(tmp_path):
+    truth = np.ones((3, 4, 6, 1))
+    pred = truth + 0.0625
+    path = str(tmp_path / "absolute.npz")
+    stage_rollout_artifact(path, [_rec(pred)], [_sample(truth)], {},
+                           {"pressureMode": "absolute", "valRmse": 0.0625}, field_names=["pressure"])
+    with np.load(path, allow_pickle=True) as z:
+        assert int(z["artifact_version"]) >= 6
+        assert str(z["pressure_mode"]) == "absolute"
+        assert list(z["pressure_gauge_aligned_fields"]) == []
+        np.testing.assert_array_equal(z["truth_0"], truth)
+        np.testing.assert_array_equal(z["pred_0"], pred)
+        np.testing.assert_allclose(z["val_per_step_rmse_0"], 0.0625)
+
+
+def test_absolute_pressure_masks_solid_cells_even_on_a_fully_solid_frame(tmp_path):
+    truth = np.ones((2, 3, 4, 2))
+    truth[0, :, 0, 1] = 0.0
+    pred = truth.copy()
+    pred[..., 0] += 0.0625
+    path = str(tmp_path / "masked.npz")
+    stage_rollout_artifact(path, [_rec(pred)], [_sample(truth)], {}, {}, field_names=["p", "mask"],
+                           scoring_profile={"pressureMode": "absolute"})
+    with np.load(path) as z:
+        np.testing.assert_array_equal(z["truth_0"][..., 0], 1.0 - truth[..., 1])
+        np.testing.assert_array_equal(z["pred_0"][..., 0], (1.0 - truth[..., 1]) * 1.0625)
 
 
 def test_error_vmax_is_fp32_and_survives_fp16_saturation(tmp_path):
@@ -144,7 +175,7 @@ def test_solving_candidate_frames_are_float32(tmp_path):
     z = _stage_dtype(tmp_path, 2.4035695e-07, _SOLVED_BAR)
     assert z["truth_0"].dtype == np.float32 and z["pred_0"].dtype == np.float32
     assert str(z["frame_dtype"]) == "float32"
-    assert int(z["artifact_version"]) == 5
+    assert int(z["artifact_version"]) >= 5
 
 
 def test_non_solving_candidate_frames_stay_float16(tmp_path):

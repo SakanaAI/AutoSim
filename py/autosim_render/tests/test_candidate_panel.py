@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from autosim_render.candidate_panel import candidate_panel
 
@@ -40,20 +41,21 @@ def test_candidate_panel_replays_uvp_and_excludes_mask(tmp_path):
     assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 
 
-def test_candidate_panel_pressure_view_is_invariant_to_per_frame_gauge(tmp_path):
+@pytest.mark.parametrize("mode, aligned", [("gauge", ["p"]), ("absolute", [])])
+def test_candidate_panel_honors_the_stored_pressure_mode(tmp_path, mode, aligned):
     truth = np.zeros((3, 5, 6, 3), dtype=np.float64)
     truth[..., 2] = np.arange(6)[None, None, :]
     pred = truth.copy()
     pred[..., 2] += np.array([100.0, -20.0, 7.0])[:, None, None]
     artifact = tmp_path / "gauge.npz"
     np.savez_compressed(
-        artifact, artifact_version=np.int64(2), n_samples=np.int64(1),
+        artifact, artifact_version=np.int64(6), pressure_mode=np.array(mode), n_samples=np.int64(1),
         truth_0=truth, pred_0=pred, finite_steps=np.array([3]),
         field_names=np.array(["u", "v", "p"], dtype=object),
     )
     result = candidate_panel({"artifactPath": str(artifact), "outPath": str(tmp_path / "gauge.png")})
     assert result["ok"]
-    assert result["pressureGaugeAlignedFields"] == ["p"]
+    assert result["pressureGaugeAlignedFields"] == aligned
 
 
 def test_candidate_panel_draws_a_time_series_without_spatial_axes(tmp_path):

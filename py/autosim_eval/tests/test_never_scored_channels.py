@@ -96,6 +96,19 @@ def test_pressure_score_is_gauge_invariant_and_ignores_solid_and_mask():
     assert shifted["val_pressure_gradient_relative_error"] == pytest.approx(0.0, abs=1e-12)
     assert shifted["val_pressure_gauge_offset_rms"] > 1.0
     assert "PRESSURE_GAUGE" in shifted["message"]
+    assert _to_response(shifted)["pressureMode"] == "gauge"
+
+
+@pytest.mark.parametrize("name", ["p", " Pressure "])
+def test_absolute_pressure_keeps_the_offset_only_on_fluid_cells(name):
+    case = _pressure_case(offsets=(0.0625,) * 4, solid_value=1e5)
+    out = score_splits(case, field_names=["u", "v", name, "mask"],
+                       scoring_profile={"pressureMode": "absolute"})
+    assert _to_response(out)["pressureMode"] == "absolute"
+    assert "PRESSURE_ABSOLUTE" in out["message"] and "PRESSURE_GAUGE" not in out["message"]
+    assert out["val_pressure_centered_rmse"] == pytest.approx(0.0, abs=1e-12)
+    # Pressure is defined on 38 cells. Both velocity fields still use all 42.
+    assert out["val_rmse"] == pytest.approx(0.0625 * np.sqrt(38 / (38 + 2 * 42)))
 
 
 def test_pressure_spatial_pattern_error_is_scored_and_reported():

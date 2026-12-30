@@ -40,6 +40,7 @@ These defaults have no CLI toggle in the public release (details in [design](des
 - Admission requires tier `execution` (the program ran and returned the expected shape).
 - The reported version applies the dynamics gate (`valDynamicsPenalty < 0.7`) and code-copy check unless the application sets `penalties.dynamics: false`.
 - Declared static fields are passed to `rollout()`, and scored channels follow `ProblemSpec.n_scored_fields` (default: all channels).
+- Rollout fields named `p` or `pressure` use `ProblemSpec.pressure_mode="gauge"` by default. The scorer subtracts each frame's mean over fluid cells separately for prediction and truth. Set `pressure_mode="absolute"` when the pressure level is physical, as in the turbulent radiative layer example where temperature is pressure divided by density. Both modes exclude solid pressure using the target mask. Compare scores only within the same convention. Check `pressureMode` in the evaluation response or `pressure_mode` in the retained rollout. Earlier seeds and rollouts used gauge alignment.
 - Every scored rollout of admitted candidates is retained for replay.
 - Extra credential variable names belong in `agent.yaml` under `secret_env` ([coding agents](coding-agents.md)).
 

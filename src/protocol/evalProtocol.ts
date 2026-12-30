@@ -303,10 +303,9 @@ export const EvalResponse = z.object({
    *  ≈0 = incompressible; grows = broken pressure projection / compressible drift. ABSOLUTE (pred-only),
    *  native-cheap, LOG-ONLY (never selection/gate). Null on non-2D-velocity / non-finite preds. */
   valDivergenceResidual: z.number().nullable().default(null),
-  /** Pressure is gauge-invariant in incompressible flow. The aggregate RMSE therefore scores a named
-   *  p/pressure channel only after subtracting independent per-frame spatial means from prediction
-   *  and truth (over fluid cells; solid-mask cells excluded). These LOG-ONLY fields expose the raw
-   *  discarded gauge drift, the centered pressure error, and adjacent-fluid-cell gradient error. */
+  /** Scoring convention for p/pressure. Older seeds always subtracted the per-frame fluid means.
+   *  Both modes report the mean offset, centered error and adjacent-fluid-cell gradient error. */
+  pressureMode: z.enum(["gauge", "absolute"]).nullish(),
   valPressureGaugeOffsetRms: z.number().nonnegative().nullable().default(null),
   valPressureCenteredRmse: z.number().nonnegative().nullable().default(null),
   valPressureGradientRelativeError: z.number().nonnegative().nullable().default(null),
