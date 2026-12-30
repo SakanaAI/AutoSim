@@ -30,6 +30,7 @@ import numpy as np
 
 from . import fit_parameters, sandbox, scratch
 from .decode import DECODE_DTYPE
+from .well_overlap import frame_overlap
 
 
 # P3d — eval-split DECODE CACHE. The drawn evaluation split is re-decoded from the HDF5 on EVERY
@@ -712,9 +713,14 @@ def _run_eval(req: dict[str, Any]) -> dict[str, Any]:
         load = ns.get("load_samples")
         if not callable(load):
             return _default_response(message="access code defines no load_samples()")
+        # Only the held-out pass needs the raw window coordinates. Keep them out of samples.
+        audit_draw = "test" in want and "val" not in want and callable(ns.get("_load_well_draw"))
+        if audit_draw:
+            load = ns["_load_well_draw"]
         # P3d: decode from the per-run split cache when AUTOSIM_INTERNAL_EVAL_SPLIT_CACHE is set (deterministic in
         # the key inputs); else decode fresh. The status is logged so a run's hit-rate is auditable.
         data, _cache_status = _cached_load(req, load)
+        draw = data.pop("_well_draw", None) if audit_draw else None
         if _cache_status:
             sys.stderr.write(f"[cache] split decode {_cache_status} for {req.get('datasetId')}\n")
         if "val" not in data and "train" in data:
@@ -954,6 +960,8 @@ def _run_eval(req: dict[str, Any]) -> dict[str, Any]:
         # it would admit a sim with `admissionHorizon` unset (the seed-baked case `_horizon_mismatch`
         # can't see: no requested horizon to compare). Fail loud (contained by the parent eval try/except).
         _require_rollout_horizon(result)
+        if draw is not None and not req.get("feedback", True):
+            resp["testFrameOverlap"] = frame_overlap(draw, fit_h if "train" in by_split else 0)
 
         # STAGE the scored SELECTION-split rollout for replay-rendering, when the request
         # names a staging path (set by the loop ONLY on the selection eval). Stage unconditionally —

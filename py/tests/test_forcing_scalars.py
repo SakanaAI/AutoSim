@@ -15,6 +15,7 @@ import datetime
 import os
 import pathlib
 import sys
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -117,14 +118,12 @@ def _stage(tmp_path, names=None, forcing_of=None):
 def _run_access(root, spec, want="train,val,test"):
     prev = os.environ.get("AUTOSIM_INTERNAL_EVAL_SPLITS")
     os.environ["AUTOSIM_INTERNAL_EVAL_SPLITS"] = want
-    saved = seed_kb.WELL_BASE
-    seed_kb.WELL_BASE = str(root.parent)
     try:
         ns: dict = {}
-        exec(compile(seed_kb.well_access(spec), "<access>", "exec"), ns)
+        code = seed_kb.well_access(replace(spec, data_root=str(root.parent)))
+        exec(compile(code, "<access>", "exec"), ns)
         return ns["load_samples"]()
     finally:
-        seed_kb.WELL_BASE = saved
         if prev is None:
             os.environ.pop("AUTOSIM_INTERNAL_EVAL_SPLITS", None)
         else:
@@ -152,6 +151,23 @@ def test_file_names_are_substep_major():
     assert len(names) == N_SUB * len(VARS)
     assert names[:3] == ["wave_height_sub0", "water_level_sub0", "wave_height_sub1"]
     assert names[-1] == "water_level_sub6"
+
+
+@pytest.mark.parametrize("order, count", [("", 4), ("file", 4), ("first", 1)])
+def test_file_split_overlap_uses_the_requested_windows(tmp_path, monkeypatch, order, count):
+    pytest.importorskip("the_well")
+    from autosim_eval.well_overlap import frame_overlap
+
+    root, _ = _stage(tmp_path)
+    monkeypatch.setenv("AUTOSIM_INTERNAL_EVAL_SPLITS", "test")
+    ns = {}
+    exec(seed_kb.well_access(_spec(data_root=str(root.parent), split_file_order=order)), ns)
+    data = ns["_load_well_draw"]()
+    report = frame_overlap(data.pop("_well_draw"))
+    assert set(data) == {"test"}
+    assert report["policy"] == "files"
+    assert report["testWindows"] == len(data["test"]) == count
+    assert report["testTargetsInTrain"] == report["testTargetsInVal"] == 0
 
 
 def test_forcing_block_covers_input_window_and_horizon(tmp_path):

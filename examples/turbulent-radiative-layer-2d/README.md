@@ -62,6 +62,23 @@ autosim viz frames ../runs/trl2d-1 --simulation <id> --steps 0,8,15 --field 0
 
 `viz frames` writes images to `../runs/trl2d-1/viz/frames/<id>/`.
 
+### Interpreting frame overlap
+
+The default draw shuffles windows from one pool. Different starts can share frames.
+For each held-out horizon, see `summary.md` and `metrics.json` under
+`perDataset.<dataset>.testFrameOverlap`. The warning counts target occurrences
+also present in another split's inputs or targets, matching file, trajectory and
+time index. A target appearing in two test windows counts twice, but only once
+in `uniqueTestTargets`. Training targets stop at the requested fit depth. A
+test-only pass compares against the training draw even when the program has no
+`fit()`. The counts describe the draw at that horizon. They do not measure
+what the program learned or predict a change in RMSE.
+
+To hold out whole recordings, set `group_aware_split=True` in the problem
+definition in `autosim/__init__.py` and start a fresh run. Each simulation here
+has a different cooling time, so this also tests unseen physical conditions.
+Compare scores only within the same sampling policy.
+
 ## Layout
 
 | Path | Role |

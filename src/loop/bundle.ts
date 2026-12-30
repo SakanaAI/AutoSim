@@ -20,7 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readToolUsage, topN } from "./toolUsage.js";
 import { datasetHeads, headMarkdown, type DatasetHead } from "./runSummary.js";
-import { readHeldOutTest, type HeldOutTestStatus } from "./heldOutTest.js";
+import { readHeldOutTest, type HeldOutTestReport, type HeldOutTestStatus } from "./heldOutTest.js";
 
 import type { KB, SkippedVersion } from "../kb/store.js";
 import type { RunSpec } from "../protocol/runspec.js";
@@ -717,6 +717,7 @@ export class RunBundle {
         simulations: number; bestValRmse: number | null; bestSimulationId: string | null;
         scoredHorizon: number | null; admissionHorizon: number | null; bestTestRmse: number | null;
         testStatus: HeldOutTestStatus; testReason: string | null; testFitFallback: boolean;
+        testFrameOverlap?: HeldOutTestReport["testFrameOverlap"];
         skippedVersions: SkippedVersion[];
       }> = {};
       const notRunReason = result.status && result.status !== "ok"
@@ -738,6 +739,7 @@ export class RunBundle {
           testStatus: heldOut.status,
           testReason: heldOut.reason,
           testFitFallback: heldOut.fitFallback,
+          testFrameOverlap: heldOut.testFrameOverlap,
           // The active versions with a lower selection score than the reported one, each with the
           // reason the selector skipped it (`KB.bestSimulationGate`).
           skippedVersions: reported?.skipped ?? [],

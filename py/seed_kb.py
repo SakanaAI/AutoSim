@@ -66,7 +66,13 @@ DECODE_DTYPE = "float32"
 # on disjoint trajectories — tests generalization beyond the training horizon).
 WELL_ACCESS_TEMPLATE = '''import numpy as np
 import os
-def load_samples():
+
+def _load_well_draw():
+    # The evaluator caches these coordinates with the raw decode, before fit truncation.
+    draw = {{}}
+    return dict(load_samples(draw), _well_draw=draw)
+
+def load_samples(_draw=None):
     from the_well.data import WellDataset
     _static_names = {static_field_names!r}
     _expose_static = os.environ.get("AUTOSIM_INTERNAL_STATIC_FIELDS", "").strip().lower() in (
@@ -177,7 +183,11 @@ def load_samples():
         do = rec["data_out"]
         return max(float(do[..., _c].std(axis=0).mean()) for _c in range(do.shape[-1])) == 0.0
 
-    def _take(source, order, k):
+    if _draw is not None:
+        _draw.update(horizon=_h, nInput={n_in}, train=[], val=[], test=[])
+        _files = {{}}
+
+    def _take(source, order, k, label=None):
         """Walk `order`, decode, drop degenerate windows, return (k live records, excluded count)."""
         kept, excluded = [], 0
         for _i in order:
@@ -187,6 +197,19 @@ def load_samples():
             if _is_degenerate(rec):
                 excluded += 1
                 continue
+            # Record survivors in draw order, even when the shared pool is decoded for test alone.
+            if _draw is not None and label is not None:
+                split = label(len(kept)) if callable(label) else label
+                try:
+                    fi, trajectory, start = _window(source, int(_i))
+                    if (source.min_dt_stride != 1 or source.max_dt_stride != 1
+                            or source.n_windows_per_trajectory[fi] <= 0
+                            or len(rec["data_in"]) != {n_in} or len(rec["data_out"]) != _h):
+                        raise ValueError("unsupported window layout")
+                    path = os.path.realpath(str(source.files_paths[fi]))
+                    _draw[split].append((_files.setdefault(path, len(_files)), trajectory, start))
+                except (AttributeError, IndexError, TypeError, ValueError, OSError):
+                    _draw["unavailable"] = True
             kept.append(rec)
         return kept, excluded
 
@@ -229,10 +252,10 @@ def load_samples():
     # `rng` is deliberately NOT touched before this branch: with the flag off, the permutation below
     # is the FIRST draw from the generator exactly as it was before this feature existed, so the
     # emitted splits are bit-identical. A test pins that.
-    _GROUP_AWARE = {group_aware}{file_split_code}
+    _GROUP_AWARE = {group_aware}
 
-    def _group_of(source, i):
-        """The (file, trajectory) a window belongs to — the RECORDING, not the window.
+    def _window(source, i):
+        """The (file, trajectory, start) of a unit-stride window.
 
         Derived from the loader's OWN index tables rather than from an assumed layout, and verified
         against its private `_load_one_sample` on a 6-file / 20-trajectories-per-file dataset
@@ -243,10 +266,16 @@ def load_samples():
         fi = int(np.searchsorted(o, i, side="right") - 1)
         base = 0 if fi == 0 else int(o[fi])
         w = max(int(source.n_windows_per_trajectory[fi]), 1)
-        return (fi, (int(i) - base) // w)
+        return (fi, *divmod(int(i) - base, w))
 
+    def _group_of(source, i):
+        return _window(source, i)[:2]
+{file_split_code}
     if _has_split_files("train"):
         _has_test = _has_split_files("test")
+        if _draw is not None:
+            _draw["policy"] = "dedicated" if _has_test else (
+                "dedicated-train-grouped" if _GROUP_AWARE else "dedicated-train")
 
         def _draw_dedicated_split(well_split, label, req_count, split_seed):
             _s_ds = make(_h, well_split)
@@ -271,7 +300,7 @@ def load_samples():
                     _s_order.extend(_r_idx[int(_jj)] for _jj in _r_sub)
             else:
                 _s_order = [int(_i) for _i in _s_rng.permutation(_sn)]
-            _got, _exc = _take(_s_ds, _s_order, min(req_count, _sn))
+            _got, _exc = _take(_s_ds, _s_order, min(req_count, _sn), label)
             if _exc:
                 _sys.stderr.write("[access] degenerate-window filter (" + label + "): EXCLUDED "
                                   + str(_exc) + " constant-truth window(s) of "
@@ -318,12 +347,13 @@ def load_samples():
                 for _label, _chunk, _k in zip(("val", "test"), _v_chunks, ({n_val}, {n_test})):
                     _pool = [i for r in _chunk for i in _by_rec[r]]
                     _sub = _v_rng.permutation(len(_pool))
-                    _got, _exc = _take(_v_ds, [_pool[int(j)] for j in _sub], min(_k, len(_pool)))
+                    _got, _exc = _take(_v_ds, [_pool[int(j)] for j in _sub], min(_k, len(_pool)), _label)
                     if _label in _want:
                         splits[_label] = _got
             else:
                 _v_order = _v_rng.permutation(_vn)
-                _v_live, _v_exc = _take(_v_ds, _v_order, min(_v_need, _vn))
+                _v_live, _v_exc = _take(_v_ds, _v_order, min(_v_need, _vn),
+                                        lambda j: "val" if j < {n_val} else "test")
                 if _v_exc:
                     _sys.stderr.write("[access] degenerate-window filter (val/test): EXCLUDED "
                                       + str(_v_exc) + " constant-truth window(s) of "
@@ -335,6 +365,8 @@ def load_samples():
                     splits["test"] = _v_live[{n_val}:{n_val} + {n_test}]
         return _finish_ood(splits)
 
+    if _draw is not None:
+        _draw["policy"] = "grouped" if _GROUP_AWARE else "shared"
     ds = make(_h)
     n = len(ds)
     if n == 0:  # loud feasibility guard: trajectories too short to reach this horizon
@@ -378,7 +410,7 @@ def load_samples():
         for _label, _chunk, _k in zip(("train", "val", "test"), _chunks, _wants):
             _pool = [i for r in _chunk for i in _by_rec[r]]
             _sub = rng.permutation(len(_pool))
-            _got, _exc = _take(ds, [_pool[int(j)] for j in _sub], min(_k, len(_pool)))
+            _got, _exc = _take(ds, [_pool[int(j)] for j in _sub], min(_k, len(_pool)), _label)
             _excluded_total += _exc
             if len(_got) < _k:
                 _sys.stderr.write("[access] WARNING: {name} " + _label + " got " + str(len(_got))
@@ -393,7 +425,9 @@ def load_samples():
         return _finish_ood(splits)
 
     _order = rng.permutation(n)
-    _live, _excluded = _take(ds, _order, min(need, n))
+    a, b, c = {n_train}, {n_train} + {n_val}, {n_train} + {n_val} + {n_test}
+    _live, _excluded = _take(ds, _order, min(need, n),
+                             lambda j: "train" if j < a else "val" if j < b else "test")
     if _excluded:
         # NEVER exclude silently: a survivor mean wearing a full denominator is the defect this
         # filter exists to prevent, so the count is always reported with its denominator.
@@ -406,7 +440,6 @@ def load_samples():
                           "available for a " + str(min(need, n)) + "-window draw on {name} — the "
                           "splits are STARVED after filtering. Absence of windows here is a DATA "
                           "property, not a scoring result.\\n")
-    a, b, c = {n_train}, {n_train} + {n_val}, {n_train} + {n_val} + {n_test}
     splits = {{}}
     if "train" in _want:
         splits["train"] = _live[:a]
@@ -567,6 +600,15 @@ def forcing_code(spec) -> str:
 
 # `split_by_file`: the split directory holds train.hdf5, val.hdf5 and test.hdf5; each split draws
 # only from its own file. A pool smaller than the request is taken whole and reported.
+_FILE_SPLIT_INIT = """
+    # Explicit file assignments take precedence over automatic directory detection.
+    ds = make(_h)
+    n = len(ds)
+    rng = np.random.default_rng(_seed)
+    if _draw is not None:
+        _draw["policy"] = "files"
+"""
+
 _FILE_SPLIT_CODE = """
 
     # ── FILE SPLIT (opt-in, per dataset) ──────────────────────────────────────────────────────
@@ -588,7 +630,7 @@ _FILE_SPLIT_CODE = """
         _sub = rng.permutation(len(_pool))
         if _label not in _want:
             continue
-        _got, _exc = _take(ds, [_pool[int(j)] for j in _sub], min(_k, len(_pool)))
+        _got, _exc = _take(ds, [_pool[int(j)] for j in _sub], min(_k, len(_pool)), _label)
         if _exc:
             _sys.stderr.write("[access] degenerate-window filter: EXCLUDED " + str(_exc)
                               + " constant-truth window(s) from {name} " + _label + ".\\n")
@@ -619,7 +661,7 @@ _FILE_SPLIT_FILE_ORDER_CODE = """
         _sub = {order_expr}
         if _label not in _want:
             continue
-        _got, _exc = _take(ds, [_pool[int(j)] for j in _sub], min(_k, len(_pool)))
+        _got, _exc = _take(ds, [_pool[int(j)] for j in _sub], min(_k, len(_pool)), _label)
         if _exc:
             _sys.stderr.write("[access] degenerate-window filter: EXCLUDED " + str(_exc)
                               + " constant-truth window(s) from {name} " + _label + ".\\n")
@@ -670,7 +712,8 @@ _FILE_SPLIT_FIRST_CODE = """
         if _label not in _want:
             continue
         _order = list(range(len(_pool))) if _ORDERED else [int(j) for j in _sub]
-        _got, _exc = _take(ds, [_pool[j] for j in _order], min(_k, len(_pool)))
+        _got, _exc = _take(ds, [_pool[j] for j in _order], min(_k, len(_pool)),
+                           None if _label == "ood" else _label)
         if _exc:
             _sys.stderr.write("[access] degenerate-window filter: EXCLUDED " + str(_exc)
                               + " constant-truth window(s) from {name} " + _label + ".\\n")
@@ -689,14 +732,14 @@ def file_split_code(spec) -> str:
         return ""
     order = str(spec.split_file_order or "")
     if order == "":
-        return _FILE_SPLIT_CODE.format(name=spec.well_dataset_name, n_train=spec.n_train,
+        return _FILE_SPLIT_INIT + _FILE_SPLIT_CODE.format(name=spec.well_dataset_name, n_train=spec.n_train,
                                        n_val=spec.n_val, n_test=spec.n_test)
     if order == "file":
-        return _FILE_SPLIT_FILE_ORDER_CODE.format(
+        return _FILE_SPLIT_INIT + _FILE_SPLIT_FILE_ORDER_CODE.format(
             name=spec.well_dataset_name, n_train=spec.n_train, n_val=spec.n_val, n_test=spec.n_test,
             order_note=_ORDER_FILE, order_expr="np.arange(len(_pool))")
     if order == "first":
-        return _FILE_SPLIT_FIRST_CODE.format(name=spec.well_dataset_name, n_train=spec.n_train,
+        return _FILE_SPLIT_INIT + _FILE_SPLIT_FIRST_CODE.format(name=spec.well_dataset_name, n_train=spec.n_train,
                                              n_val=spec.n_val, n_test=spec.n_test, n_ood=spec.n_ood,
                                              ordered=True)
     raise ValueError(f"{spec.problem_id}: split_file_order must be '', 'file' or 'first', got {order!r}")

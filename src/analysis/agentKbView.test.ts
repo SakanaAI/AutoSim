@@ -38,7 +38,10 @@ function bundleWithKb(heldOut: boolean): { dir: string; kbPath: string } {
   kb.addSimulation({ id: "ds-s001", datasetId: "ds", mcTier: "error", metrics: { valRmse: VAL_VALUE } });
   if (heldOut) {
     kb.updateSimulationMetrics("ds-s001", { testRmse: TEST_VALUE, testTerminalRmse: TEST_VALUE, oodRmse: TEST_VALUE });
-    recordHeldOutTest(kb, "ds-s001", { status: "scored_fitted", testRmse: TEST_VALUE, fitFallback: false, reason: null });
+    recordHeldOutTest(kb, "ds-s001", {
+      status: "scored_fitted", testRmse: TEST_VALUE, fitFallback: false, reason: null,
+      testFrameOverlap: [{ status: "unavailable", policy: "shared", horizon: 16 }],
+    });
   }
   kb.close();
   return { dir, kbPath };
@@ -62,6 +65,7 @@ describe("createAgentKbView", () => {
       expect(bytes.includes("testRmse")).toBe(false);
       expect(bytes.includes("oodRmse")).toBe(false);
       expect(bytes.includes("heldOutTest")).toBe(false);
+      expect(bytes.includes("testFrameOverlap")).toBe(false);
       expect(bytes.includes("testFitted")).toBe(false);
       expect(bytes.includes("scored_fitted")).toBe(false);
       expect(existsSync(`${view.path}-wal`)).toBe(false);

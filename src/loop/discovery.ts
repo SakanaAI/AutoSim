@@ -2173,7 +2173,7 @@ export async function scoreHeldOutTest(
     // the candidate has no fit()".
     const requestedFit = canFit(undefined);
     if (wantFit && !pinnable) kb.updateSimulationMetrics(sim.id, { terminalFitSkipped: 1 });
-    let testScored = false;
+    let scoredReport: HeldOutTestReport | null = null;
     try {
       const ev = await evalClient.evaluate({
         simulationId: sim.id, datasetId, runCode: sim.runCode, language: sim.language,
@@ -2203,7 +2203,6 @@ export async function scoreHeldOutTest(
         recordHeldOutTest(kb, sim.id, report);
         continue;
       }
-      testScored = true;
       const patch: Record<string, number> = { testRmse: ev.testRmse };
       const curve = ev.testPerStepRmse;
       if (curve) for (const k of HORIZON_SLICES) if (curve.length >= k) patch[`testRmseT${k}`] = curve[k - 1]!;
@@ -2259,7 +2258,9 @@ export async function scoreHeldOutTest(
           reason,
         };
       }
+      if (ev.testFrameOverlap) report.testFrameOverlap = [ev.testFrameOverlap];
       recordHeldOutTest(kb, sim.id, report);
+      scoredReport = report;
       if (report.fitFallback) {
         process.stderr.write(
           `[test] ${datasetId}/${sim.id}: held-out test ${formatHeldOutTest(report, (v) => String(v))}\n`,
@@ -2272,7 +2273,7 @@ export async function scoreHeldOutTest(
         recordHeldOutTest(kb, sim.id, { status: "failed", testRmse: null, fitFallback: false, reason });
       } catch { /* KB write itself is best-effort */ }
     }
-    if (!testScored) continue;
+    if (!scoredReport) continue;
     // rmse@T terminal pass: a SECOND TEST eval at the long horizon T. Kept
     // separate so the horizon-averaged testRmse + {t+1..16} slices above stay at the
     // baked horizon (additive). Persists the terminal metrics (T-agnostic key + the T).
@@ -2313,6 +2314,12 @@ export async function scoreHeldOutTest(
         } else {
           tp.terminalFailed = 0;
           tp.testTerminalRmse = rt;
+          // The available starts and thus the draw can change with rollout depth.
+          const overlap = evT.testFrameOverlap;
+          if (overlap && !scoredReport.testFrameOverlap?.some(a => a.horizon === overlap.horizon)) {
+            scoredReport.testFrameOverlap = [...(scoredReport.testFrameOverlap ?? []), overlap];
+            recordHeldOutTest(kb, sim.id, scoredReport);
+          }
           if (evT.terminalVariancePenalty != null) tp.testTerminalVariancePenalty = evT.terminalVariancePenalty;
           if (evT.terminalSpectralPenalty != null) tp.testTerminalSpectralPenalty = evT.terminalSpectralPenalty;
           if (evT.terminalDynamicsPenalty != null) tp.testTerminalDynamicsPenalty = evT.terminalDynamicsPenalty;
