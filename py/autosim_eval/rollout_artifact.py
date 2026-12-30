@@ -108,15 +108,17 @@ def _preds_2d(rec) -> np.ndarray:
     return p
 
 
-def _gauge_align_pressure_for_view(
-    pred: np.ndarray, truth: np.ndarray, field_names,
+def _prepare_pressure_for_view(
+    pred: np.ndarray, truth: np.ndarray, field_names, mode: str,
 ) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """Center pressure before fp16 so a large gauge cannot quantize away its physical variation."""
+    """Mask solids and remove any arbitrary pressure gauge before the fp16 cast."""
     names = [str(name).strip().lower() for name in (field_names or [])]
     pressure = [index for index, name in enumerate(names) if name in {"p", "pressure"}]
     if not pressure or pred.shape != truth.shape:
         return pred, truth, []
     mask_index = names.index("mask") if "mask" in names else None
+    if mode == "absolute" and mask_index is None:
+        return pred, truth, []
     pred_out, truth_out = pred.copy(), truth.copy()
     for field in pressure:
         if field >= truth.shape[-1]:
@@ -125,13 +127,16 @@ def _gauge_align_pressure_for_view(
             fluid = np.ones(truth.shape[1:-1], dtype=bool)
             if mask_index is not None and mask_index < truth.shape[-1]:
                 fluid = truth[step, ..., mask_index] <= 0.5
-            if not fluid.any():
-                continue
-            pp = pred[step, ..., field] - float(np.mean(pred[step, ..., field][fluid]))
-            pt = truth[step, ..., field] - float(np.mean(truth[step, ..., field][fluid]))
+            pp, pt = pred[step, ..., field], truth[step, ..., field]
+            if mode == "gauge":
+                if not fluid.any():
+                    continue
+                pp = pp - float(np.mean(pp[fluid]))
+                pt = pt - float(np.mean(pt[fluid]))
             pred_out[step, ..., field] = np.where(fluid, pp, 0.0)
             truth_out[step, ..., field] = np.where(fluid, pt, 0.0)
-    return pred_out, truth_out, [str(field_names[index]) for index in pressure]
+    aligned = [str(field_names[index]) for index in pressure] if mode == "gauge" else []
+    return pred_out, truth_out, aligned
 
 
 def _scored_curve_scope(t: np.ndarray, n_scored, exclude_zero: bool):
@@ -167,12 +172,15 @@ def stage_rollout_artifact(path: str, sel_rolled: list, sel_samples: list, req: 
     arrays: dict[str, np.ndarray] = {}
     finite_steps, blowup, evmax_i, evmax_c_i, dts = [], [], [], [], []
     gauge_aligned_fields: list[str] = []
+    # The runner reports the applied mode (null for a legacy gauge-only seed). Standalone
+    # staging without a runner response can use the declared mode directly.
+    pressure_mode = resp.get("pressureMode", (scoring_profile or {}).get("pressureMode")) or "gauge"
     for i in range(n):
         rec, s = sel_rolled[picked[i]], sel_samples[picked[i]]
         p = _preds_2d(rec)                 # [k, *field] fp64
         k = int(p.shape[0])
         t = np.asarray(s["data_out"], dtype=np.float64)[:k]  # matching truth frames
-        p, t, aligned = _gauge_align_pressure_for_view(p, t, field_names)
+        p, t, aligned = _prepare_pressure_for_view(p, t, field_names, pressure_mode)
         gauge_aligned_fields = list(dict.fromkeys(gauge_aligned_fields + aligned))
         finite_steps.append(k)
         # Reroll provenance: the EXACT inputs the selection child fed `rollout()`, so an
@@ -250,7 +258,9 @@ def stage_rollout_artifact(path: str, sel_rolled: list, sel_samples: list, req: 
     # needs no decode change: a consumer must be able to tell "this artifact says fp16" from "this
     # artifact is old enough not to say", because those support different claims about the visual
     # evidence. On a v4-or-earlier artifact, absence of `frame_dtype` means float16.
-    arrays["artifact_version"] = np.int64(5)
+    # v6 permits absolute pressure frames and records the convention for offline replay.
+    arrays["artifact_version"] = np.int64(6)
+    arrays["pressure_mode"] = np.array(pressure_mode)
     # The precision the VIEWER frames were actually stored at. Load-bearing for interpretation, not
     # for decoding: below roughly 1e-5 of the field magnitude an fp16 error panel is quantization
     # noise rather than model error, so a reader needs this before treating a rendered panel as

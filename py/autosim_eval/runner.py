@@ -380,8 +380,9 @@ def _to_response(r: dict[str, Any]) -> dict[str, Any]:
         # Object leak (in-mask pred speed; static-mask cheat detector). Log-only.
         "valObjectLeakFrac": r.get("val_object_leak_frac"),
         "valDivergenceResidual": r.get("val_divergence_residual"),  # |∇·u| incompressibility residual
-        # Pressure diagnostics of a channel named p or pressure. Pointwise scoring uses the gauge-aligned pattern;
-        # the discarded raw gauge offset and native-grid gradient error remain separately auditable.
+        # The seed's comparison code reports the convention it actually used. Older seeds
+        # always gauge-aligned pressure, even if the current application requests absolute.
+        "pressureMode": r.get("pressure_mode"),
         "valPressureGaugeOffsetRms": r.get("val_pressure_gauge_offset_rms"),
         "valPressureCenteredRmse": r.get("val_pressure_centered_rmse"),
         "valPressureGradientRelativeError": r.get("val_pressure_gradient_relative_error"),

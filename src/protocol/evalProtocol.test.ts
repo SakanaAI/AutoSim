@@ -7,10 +7,12 @@ describe("pressure diagnostics protocol", () => {
   it("accepts gauge-separated diagnostics from the Python wire response", () => {
     const parsed = EvalResponse.parse({
       ran: true, shapeOk: true, finite: true,
+      pressureMode: "absolute",
       valPressureGaugeOffsetRms: 8,
       valPressureCenteredRmse: 0.12,
       valPressureGradientRelativeError: 0.34,
     });
+    expect(parsed.pressureMode).toBe("absolute");
     expect(parsed.valPressureGaugeOffsetRms).toBe(8);
     expect(parsed.valPressureCenteredRmse).toBe(0.12);
     expect(parsed.valPressureGradientRelativeError).toBe(0.34);

@@ -280,6 +280,8 @@ class ProblemSpec:
     # a declared target (for example {"y_sd": "y"} for a predictive standard deviation). RMSE ignores
     # them; problem and goal metrics read them. With extra outputs the entry function returns a dict.
     extra_outputs: dict = field(default_factory=dict)
+    # Rollout channels named p or pressure. Retain the spatial mean when it has physical meaning.
+    pressure_mode: str = "gauge"
 
     def protocol_record(self) -> Optional[dict]:
         """The protocol as the seed and the knowledge base record it, or None for `rollout`.
@@ -291,6 +293,8 @@ class ProblemSpec:
     def __post_init__(self) -> None:
         if not self.well_dataset_name:
             self.well_dataset_name = self.problem_id
+        if self.pressure_mode not in ("gauge", "absolute"):
+            raise ValueError(f"{self.problem_id}: pressure_mode must be 'gauge' or 'absolute', got {self.pressure_mode!r}")
         n = self.n_scored_fields
         if n is not None and (n < 1 or (self.field_names and n > len(self.field_names))):
             raise ValueError(f"{self.problem_id}: n_scored_fields must be between 1 and the number of field_names "
@@ -361,6 +365,8 @@ class ProblemSpec:
             "excludeStaticZeroCells": bool(self.exclude_static_zero_cells),
             "constraintIdentities": [dict(i) for i in self.constraint_identities],
         }
+        if self.pressure_mode != "gauge":
+            profile["pressureMode"] = self.pressure_mode
         # Present only when declared, so every other dataset's profile is unchanged. The harness
         # ignores it; the eval runner reads it (`autosim_eval/metric_hooks.py`).
         hook = self.metric_profile()

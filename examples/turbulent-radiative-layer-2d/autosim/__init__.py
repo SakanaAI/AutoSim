@@ -26,6 +26,7 @@ def problems(registry):
         physics_tags=["compressible", "euler", "radiative-cooling", "turbulence"],
         # The order the_well delivers: t0_fields [density, pressure], then t1_fields [velocity].
         field_names=["density", "pressure", "velocity_x", "velocity_y"],
+        pressure_mode="absolute",  # Temperature is P / density, so a pressure shift changes cooling.
         scalar_names=["t_cool"],
         # 101 frames per trajectory, minus 6 input frames.
         max_horizon=95,

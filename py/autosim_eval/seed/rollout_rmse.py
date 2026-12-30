@@ -1303,7 +1303,7 @@ def _name_channels(values, names):
 def _slice_scored_fields(by_split, n_scored_fields):
     """Slice EVERY split's rolled preds AND targets to the first ``n_scored_fields``
     POSITIONAL channels ``[..., :N]`` — the single-source-of-truth channel knob. Pressure may be
-    included; a preceding preparation step gauge-aligns it. Named masks are excluded before this call.
+    included. A preceding step applies its scoring policy and excludes named masks.
 
     Slicing HERE, once, at the top of ``score_splits`` means every downstream metric —
     the per-step RMSE profile, terminal_rmse/rmse@T + the terminal clamp + sigma_clim +
@@ -1338,13 +1338,14 @@ def _slice_scored_fields(by_split, n_scored_fields):
     return sliced
 
 
-def _prepare_pressure_for_scoring(by_split, field_names, n_scored_fields, excluded=None):
-    """Gauge-align a named pressure field and exclude solid cells from its error.
+def _prepare_pressure_for_scoring(by_split, field_names, n_scored_fields, excluded=None, mode="gauge"):
+    """Apply the dataset's pressure convention and exclude solid cells from its error.
 
     In incompressible flow pressure is defined only up to an additive constant.  Comparing raw
     ``p`` therefore makes an arbitrary per-frame gauge offset look like physical error.  When a
     named pressure channel is in the scored prefix, this helper subtracts the prediction and truth
-    spatial means independently on every frame.  If a truth ``mask`` is available, those means use
+    spatial means independently on every frame by default. In absolute mode only the diagnostic
+    centered RMSE uses this subtraction. If a truth ``mask`` is available, those means use
     fluid cells only and pressure error inside the solid is set to zero.  Velocity and every other
     channel are copied byte-for-byte.
 
@@ -1354,6 +1355,8 @@ def _prepare_pressure_for_scoring(by_split, field_names, n_scored_fields, exclud
     non-finite records are left untouched so the existing parent-side shape/finite gates retain
     their exact behavior.
     """
+    if mode not in ("gauge", "absolute"):
+        raise ValueError(f"pressureMode must be 'gauge' or 'absolute', got {mode!r}")
     names = [str(n).strip().lower() for n in (field_names or [])]
     pressure_indices = [i for i, name in enumerate(names[:n_scored_fields])
                         if name in {"p", "pressure"}]
@@ -1408,6 +1411,11 @@ def _prepare_pressure_for_scoring(by_split, field_names, n_scored_fields, exclud
                     fluid = np.ones(spatial_shape, dtype=bool)
                     if mask_idx is not None and mask_idx < truth.shape[-1]:
                         fluid = truth[step, ..., mask_idx] <= 0.5
+                        # Absolute pressure needs only the solid mask, even on all-solid frames.
+                        # Keep static zero-region predictions for the separate leak metric.
+                        if mode == "absolute":
+                            pred_view[step, ..., pidx][~fluid] = 0.0
+                            truth_out[step, ..., pidx][~fluid] = 0.0
                     if excluded_region is not None and excluded_region.shape == spatial_shape:
                         fluid = fluid & ~excluded_region
                     valid[step, ..., pidx] = fluid
@@ -1439,10 +1447,9 @@ def _prepare_pressure_for_scoring(by_split, field_names, n_scored_fields, exclud
 
                     # Pressure inside a solid is not a target.  Equal zero values on both sides make
                     # it contribute no pointwise error and keep later diagnostics finite.
-                    pred_centered = np.where(fluid, pred_centered, 0.0)
-                    truth_centered = np.where(fluid, truth_centered, 0.0)
-                    pred_view[step, ..., pidx] = pred_centered
-                    truth_out[step, ..., pidx] = truth_centered
+                    if mode == "gauge":
+                        pred_view[step, ..., pidx] = np.where(fluid, pred_centered, 0.0)
+                        truth_out[step, ..., pidx] = np.where(fluid, truth_centered, 0.0)
 
             pred_out[:k] = pred_view.reshape(pred[:k].shape)
             rec_out = {**rec, "preds": pred_out}
@@ -1472,8 +1479,13 @@ def _prepare_pressure_for_scoring(by_split, field_names, n_scored_fields, exclud
         if mask_idx is not None else
         "no mask channel declared, so the means are over the whole frame and NO cells were excluded"
     )
-    message = (f"PRESSURE_GAUGE aligned fields={fields} by subtracting independent per-frame "
-               f"spatial means from prediction and truth; {mask_note}")
+    if mode == "absolute":
+        message = f"PRESSURE_ABSOLUTE scored fields={fields} without subtracting spatial means"
+        if mask_idx is not None:
+            message += f"; {mask_note}"
+    else:
+        message = (f"PRESSURE_GAUGE aligned fields={fields} by subtracting independent per-frame "
+                   f"spatial means from prediction and truth; {mask_note}")
     return prepared, diagnostics, message, validity
 
 
@@ -2001,8 +2013,8 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
       - ``test`` / ``ood`` are reporting-only (in-distribution accuracy and
         out-of-distribution / longer-horizon generalization).
     ``n_scored_fields`` (default None) restricts EVERY metric to the first N positional
-    channels of both preds and targets.  A named pressure field in that prefix is scored after
-    per-frame gauge alignment; a named mask is never scored.  None means all named physics fields.
+    channels of both preds and targets. Named pressure fields are gauge-aligned unless the dataset
+    declares ``pressureMode="absolute"``. A named mask is never scored. None means all named physics fields.
     ``scoring_profile`` (default None) carries the DATASET-DECLARED scoring policy
     (``dataset_registry.scoring_profile_for``); an absent key means "off", so an older caller that
     passes nothing is byte-identical.
@@ -2029,8 +2041,9 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
     _zero_regions, _zero_frac, _zero_msg = (None, None, None)
     if profile.get("excludeStaticZeroCells") and _raw_sel:
         _zero_regions, _zero_frac, _zero_msg = _decide_zero_regions(by_split, _n_eff, _raw_sel)
+    pressure_mode = profile.get("pressureMode", "gauge")
     by_split, _pressure_diagnostics, _pressure_msg, _validity = _prepare_pressure_for_scoring(
-        by_split, field_names, _n_eff, excluded=_zero_regions)
+        by_split, field_names, _n_eff, excluded=_zero_regions, mode=pressure_mode)
     if _zero_regions is not None:
         _validity = _merge_zero_region_validity(by_split, _validity, _zero_regions, _n_eff)
     if _pressure_msg:
@@ -2096,6 +2109,8 @@ def score_splits(by_split, field_names=None, feedback=False, objective="rmse",
     # survive the final val_rmse prepend and any later `; <err>` appends.
     if _channel_msgs:
         out["message"] = "; ".join(_channel_msgs)
+    if _pressure_msg or pressure_mode == "absolute":
+        out["pressure_mode"] = pressure_mode
 
     # Gate + selection come from val; then TEST; then the first split.
     #
